@@ -8,10 +8,12 @@ window.WorkflowChat = (() => {
     failed:'失败', skipped:'已跳过', canceled:'已取消', degraded:'已降级', waiting:'等待执行', needs_input:'等待用户处理'};
   const flows = new Map(), workspaces = new Map(), runs = new Map(), articles = new Map();
   let root, directoryRoot, shortcut, canvasShortcut, current = '', fields = {}, timer, catalogRequest, identity = '', failedCatalog = '';
+  let typedInputs;
   let stopSpeech;
   const mk = (tag, className) => Object.assign(document.createElement(tag), {className:className || ''});
   const el = id => root.querySelector('#workflow-chat-' + id);
   const scope = () => ({...AnalysisMode.capture(), mode});
+  const canChat = item => Boolean(item && item.chat_start!==false && WorkflowNodeUI.entryKind(WorkflowNodeUI.startConfig(item.graph))==='manual');
   const active = () => root && !root.hidden;
   const directoryActive = () => directoryRoot && !directoryRoot.hidden;
   const flow = () => flows.get(current);
@@ -108,6 +110,7 @@ window.WorkflowChat = (() => {
     const openBlank = () => enterCanvas(null, {empty:true});
     const add = button('新建流程', event => { event.stopPropagation(); openBlank(); }, 'wfcat-create-title');
     add.id = 'wfcat-new'; createHead.append(add);
+    text(createHead,'span',WorkflowNodeUI.flowName(true),'wfcat-meta');
     const createActions = mk('div', 'actions wfcat-actions');
     createActions.append(button('分析模板', event => { event.stopPropagation(); enterCanvas(null); }));
     create.append(createHead, createActions); create.onclick = openBlank; grid.append(create);
@@ -117,6 +120,7 @@ window.WorkflowChat = (() => {
       appendFlowImage(head, item, 'wfcat-image');
       const title = text(heading, 'h3', item.name); title.title = item.name;
       const meta = text(heading, 'p', item.updated_at ? '更新于 ' + fmt(item.updated_at) : '版本 ' + item.revision.slice(0,8), 'wfcat-meta');
+      text(meta,'span',WorkflowNodeUI.flowName(WorkflowNodeUI.isVariable(item.graph)),'wfcat-state');
       const state = text(meta, 'span', item.runnable ? '可运行' : '草稿', 'wfcat-state');
       state.dataset.state = item.runnable ? 'ready' : 'invalid';
       if (!item.runnable) state.title = item.reason || '配置未完成';
@@ -129,7 +133,12 @@ window.WorkflowChat = (() => {
       card.append(head);
       if (item.description) text(card, 'p', item.description, 'hint wfcat-description');
       const actions = mk('div', 'actions wfcat-actions');
-      actions.append(button('打开画布', event => { event.stopPropagation(); enterCanvas(item); }), button('编辑卡片', event => { event.stopPropagation(); editCard(item); }), button('在对话中使用', event => { event.stopPropagation(); select(item.id); setSurface('chat'); }));
+      actions.append(button('打开画布', event => { event.stopPropagation(); enterCanvas(item); }), button('编辑卡片', event => { event.stopPropagation(); editCard(item); }));
+      if(item.runnable && canChat(item))actions.append(button('在对话中使用', event => { event.stopPropagation(); select(item.id); setSurface('chat'); }));
+      if(!canChat(item))text(meta,'span',WorkflowNodeUI.entryNames[WorkflowNodeUI.entryKind(WorkflowNodeUI.startConfig(item.graph))],'wfcat-state');
+      if(item.schedule_revision)text(meta,'span','定时已启用 · '+item.schedule_revision.slice(0,8),'wfcat-state');
+      if(item.webhook_revision)text(meta,'span','Webhook 已启用 · '+item.webhook_revision.slice(0,8),'wfcat-state');
+      if(item.integration_revision)text(meta,'span','GitHub 已启用 · '+item.integration_revision.slice(0,8),'wfcat-state');
       card.append(actions); card.onclick = () => enterCanvas(item); grid.append(card);
     });
   }
@@ -366,12 +375,14 @@ window.WorkflowChat = (() => {
     if (!layer.open) return;
     listing.replaceChildren();
     if (failedCatalog) text(listing, 'p', failedCatalog, 'warn');
-    for (const item of flows.values()) {
+    const runnable=[...flows.values()].filter(item=>item.runnable && canChat(item));
+    if(!runnable.length && !failedCatalog)text(listing,'p','当前没有可运行的对话流程。请到画布检查流程配置。','hint');
+    for (const item of runnable) {
       const row = button('', () => { layer.close(); select(item.id); }, 'wfchat-choice');
       row.setAttribute('aria-pressed', String(item.id === current));
       appendFlowImage(row, item);
       text(row, 'strong', item.name);
-      text(row, 'span', item.runnable ? '可运行 · '+item.revision.slice(0, 8) : item.reason, 'hint');
+      text(row, 'span', '可运行 · '+item.revision.slice(0, 8), 'hint');
       listing.append(row);
     }
   }
@@ -425,27 +436,39 @@ window.WorkflowChat = (() => {
     const item = flow(), data = state();
     el('form').dataset.signature = item ? item.id + item.revision : '';
     el('message').value = data.draft.message;
+    el('message').required = !Array.isArray(item?.fields);
     el('knowledge').value = data.draft.knowledge || 'local';
     const host = el('parameters');
     host.replaceChildren();
+    typedInputs=null;
     const custom = Array.isArray(item?.fields), parameters = inputFields(item);
     const knowledge = custom ? WorkflowNodeUI.needsLibrary(item.graph) : true;
     el('inputs').hidden = !parameters.length && !knowledge;
     el('knowledge').closest('label').hidden = !knowledge;
     el('fill').hidden = custom;
-    const requiredCount = parameters.filter(field=>field.required && field.default===undefined).length;
+    const requiredCount = parameters.filter(field=>field.required && (field.default===undefined || field.default==='') && !field.prefill).length;
     el('parameter-toggle').lastElementChild.textContent = requiredCount ? '参数 · ' + requiredCount + ' 项必填' : '补充参数';
-    for (const field of parameters) {
+    if(custom) {
+      typedInputs=WorkflowNodeUI.runFields(host,parameters,data.draft.values,{
+        idPrefix:'workflow-chat-input-',context:()=>({...scope(),knowledgeScope:el('knowledge').value,knowledgeLibrary:'default'}),
+        changed:(name,value)=>{
+          data.draft.values[name]=value;
+          if(!data.pending)data.error='';
+          persist(item.id);renderFeedback();
+        }
+      });
+      typedInputs.loadFiles();
+    }
+    for (const field of custom?[]:parameters) {
       const {name, required}=field;
-      const checkbox=field.type==='boolean' && !custom, list=['object','list','lines'].includes(field.type);
+      const checkbox=field.type==='boolean', list=['object','list','lines'].includes(field.type);
       const label = mk('label', checkbox ? 'check' : 'field');
-      const input = mk(field.type === 'choice' || (custom && field.type==='boolean') ? 'select' : list ? 'textarea' : 'input');
+      const input = mk(field.type === 'choice' ? 'select' : list ? 'textarea' : 'input');
       input.name = name; input.id = 'workflow-chat-input-' + name;
       if (checkbox) {
         input.type = 'checkbox'; input.checked = Boolean(data.draft.values[name]);
       } else {
         if (field.type === 'choice') input.append(new Option('请选择', ''), ...Object.entries(field.options).map(([key, value]) => new Option(value, key)));
-        if (custom && field.type==='boolean') input.append(new Option('未填写',''),new Option('是','true'),new Option('否','false'));
         if (field.type === 'object' || field.type==='list') { input.rows = 3; input.placeholder = '粘贴 '+field.label+' JSON'; input.spellcheck = false; }
         if (field.type === 'lines') { input.rows = 2; input.placeholder = '每行一项'; }
         if (field.type==='number') { input.type='number';input.step='any'; }
@@ -483,6 +506,7 @@ window.WorkflowChat = (() => {
     renderForm();
   }
   function readParameters(item) {
+    if(Array.isArray(item.fields))return typedInputs.read();
     const parameters = {};
     for (const field of inputFields(item)) {
       const {name, required}=field, input = el('input-' + name);
@@ -510,10 +534,11 @@ window.WorkflowChat = (() => {
     const running = data.ids.some(id => runs.get(id)?.task && !terminal(runs.get(id).task.status.state));
     el('feedback').textContent = data.error || failedCatalog || (data.pending
       ? '提交尚未确认。可用原提交标识恢复。' : !item ? '请选择一个流程。'
+      : !canChat(item) ? '此版本由自动触发入口执行，可在画布测试和查看运行记录。'
       : !item.runnable ? item.reason : running ? '此流程正在处理上一条需求。' : '');
     el('feedback').classList.toggle('warn', Boolean(data.error || failedCatalog || (item && !item.runnable)));
-    el('send').disabled = !item?.runnable || Boolean(catalogRequest || data.waiting || data.pending || running);
-    el('message').disabled = !item;
+    el('send').disabled = !canChat(item) || !item.runnable || Boolean(catalogRequest || data.waiting || data.pending || running);
+    el('message').disabled = !canChat(item);
     el('resume').hidden = !data.pending || data.waiting;
     el('edit').hidden = !item || (item.runnable && !data.issues?.length);
     el('edit').textContent='定位流程问题';
@@ -542,18 +567,22 @@ window.WorkflowChat = (() => {
   }
   function receiptOf(task) {
     const spec = task.metadata.workflow, info = spec.flow || {};
-    return {id:task.id, task, status:task.status, input:info.input, choices:info.choices, version:info.revision || spec.version,
+    return {id:task.id, task, status:task.status, input:info.input, choices:info.choices, trigger:info.trigger, version:info.revision || spec.version,
       started_at:spec.started_at, summary:info.input?.message || task.metadata.request?.subject || '分析运行'};
   }
   async function send(retryEntry = null) {
     const id = current, item = flow(), data = state();
-    if (!item || data.waiting || data.viewing || catalogRequest || (!data.pending && !item.runnable)) return;
+    if (!canChat(item) || data.waiting || data.viewing || catalogRequest || (!data.pending && !item.runnable)) return;
     stopSpeech();
     if (!data.pending) {
       try {
         const message = retryEntry?.input?.message ?? el('message').value.trim();
-        if (!message) { el('message').focus(); throw Error('请输入本轮需求。'); }
-        const parameters = retryEntry?.input?.parameters ?? readParameters(item);
+        if (!message && !Array.isArray(item.fields) && !retryEntry) { el('message').focus(); throw Error('请输入本轮需求。'); }
+        const parameters = retryEntry?.input?.parameters ? {...retryEntry.input.parameters} : readParameters(item);
+        if(retryEntry && parameters.notify && !retryEntry.task?.metadata?.workflow?.variables) {
+          delete parameters.notify;
+          delete parameters.recipients;
+        }
         const picked = retryEntry?.receipt?.choices || {...choices(), reasoning_effort:effort()};
         const {knowledge_scope, ...runChoices} = picked;
         data.pending = {knowledgeScope:knowledge_scope || el('knowledge').value, fromDraft:!retryEntry, body:{revision:retryEntry?.receipt?.version || item.revision,
@@ -570,6 +599,10 @@ window.WorkflowChat = (() => {
       if (!data.ids.includes(task.id)) data.ids.push(task.id);
       data.ids = data.ids.slice(-20);
       if (outgoing.fromDraft && data.draft.message.trim() === outgoing.body.message) data.draft.message = '';
+      if (outgoing.fromDraft && outgoing.body.parameters?.notify === true && !Array.isArray(item.fields)) {
+        delete data.draft.values.notify;
+        if(matches(id) && el('input-notify'))el('input-notify').checked=false;
+      }
       data.pending = null;
       recordLoaded = false;
       if (matches(id)) {
@@ -580,8 +613,10 @@ window.WorkflowChat = (() => {
       if (context.key !== memoryKey) return;
       if (error.status && error.status < 500) data.pending = null;
       data.error = error.message;
-      data.issues=error.issues;
-      if(error.issues?.length && matches(id) && enterCanvas(item))window.DesktopWorkbench?.showWorkflowIssues(error.issues);
+      const inputIssue=error.issues?.find(issue=>issue.node===item.start && issue.code!=='INVALID_WORKFLOW' && issue.field);
+      data.issues=inputIssue?null:error.issues;
+      if(matches(id) && inputIssue)typedInputs?.issueAt(inputIssue.field);
+      if(data.issues?.length && matches(id) && enterCanvas(item))window.DesktopWorkbench?.showWorkflowIssues(data.issues);
     } finally {
       data.waiting = false;
       if (context.key === memoryKey) persist(id);
@@ -693,6 +728,8 @@ window.WorkflowChat = (() => {
         item.note = '已检索到 '+hits.length+' 段知识库资料';
       } else if (event.kind === 'node_result' && event.summary?.selected && event.summary?.label && WorkflowNodeUI.branched(type)) {
         item.note = '命中 '+event.summary.label;
+      } else if (event.kind === 'extraction') {
+        item.note = '已提取 '+event.extracted.length+' 项 · 待补齐 '+event.missing.length+' 项';
       } else if (event.kind === 'node_result' && type === 'report') item.note = '分析报告已生成';
       else if (event.reason || ['tool','report','knowledge','forecast'].includes(event.kind)) item.note = event.reason || event.label;
     }
@@ -716,6 +753,7 @@ window.WorkflowChat = (() => {
       details.append(row);
       for (const event of node.events) {
         const sections = [['输入摘要', event.input_summary], ['输出摘要', event.summary], ['来源', event.source],
+          ['字段提取',event.kind==='extraction'?{'已提取':event.extracted,'待补齐':event.missing,'校验失败':event.invalid}:null],
           ['工具调用', event.kind==='tool'?event.label:null], ['原因', event.reason], ['错误', event.code]];
         for (const [label,value] of sections) if (value != null && value !== '') {
           text(details, 'span', label, 'wfchat-detail-label');
@@ -781,6 +819,7 @@ window.WorkflowChat = (() => {
     const head = mk('header', 'wfchat-run-head');
     text(head, 'strong', stateLabel[task.status.state] || task.status.state);
     text(head, 'span', '版本 '+version, 'wfchat-version');
+    if(receipt.trigger)text(head,'span',WorkflowNodeUI.triggerLabel(receipt.trigger),'wfchat-meta');
     text(head, 'time', shortTime(receipt.started_at || task.status.timestamp), 'wfchat-meta');
     if (!readonly && !terminal(task.status.state)) {
       const stop = button('取消运行', () => cancel(entry)); stop.disabled = Boolean(entry.canceling); head.append(stop);
@@ -789,14 +828,22 @@ window.WorkflowChat = (() => {
     trace(entry, progress, opened);
     if(!readonly)WorkflowNodeUI.humanAction(progress,task,[...entry.events.values()].sort((a,b)=>a.seq-b.seq),
       values=>api('tasks/'+encodeURIComponent(id)+'/continue','POST',values,undefined,scope()));
-    const analysis = task.artifacts?.[0]?.parts?.[0]?.data?.analysis;
+    const data = task.artifacts?.[0]?.parts?.[0]?.data;
+    const analysis = data?.analysis;
+    const replies = data?.workflow_replies ?? [...entry.events.values()].filter(event=>event.kind==='workflow_reply').sort((a,b)=>a.seq-b.seq);
+    for (const reply of replies) {
+      const result=mk('section','wfchat-output');
+      text(result,'strong',reply.label);
+      text(result,'pre',reply.value);
+      progress.append(result);
+    }
     if (analysis) {
       const result = mk('div', 'wfchat-result');
       text(result, 'strong', (analysis.prediction?.subject || '分析')+' · '+(analysis.status === 'degraded' ? '报告已生成，分析存在降级' : '报告已生成'));
       result.append(button('打开报告', () => showTaskReport(entry.id, scope(), () => matches(entry.flowId)), 'btn'));
       progress.append(result);
-    } else if (task.artifacts?.[0]?.parts?.[0]?.data?.workflow_outputs) {
-      for (const output of task.artifacts[0].parts[0].data.workflow_outputs) {
+    } else if (data?.workflow_outputs) {
+      for (const output of data.workflow_outputs) {
         const result=mk('section','wfchat-output');
         text(result,'strong',output.label);
         text(result,'pre',output.format==='json'?JSON.stringify(output.value,null,2):output.value);
@@ -813,7 +860,7 @@ window.WorkflowChat = (() => {
         const item=flow();
         if(enterCanvas(item))window.DesktopWorkbench?.openRecordedRun(item.id,task.id);
       }));
-      if (!readonly && entry.input && task.metadata.workflow.flow && ['failed','canceled'].includes(task.status.state)) {
+      if (!readonly && entry.input && !receipt.trigger && task.metadata.workflow.flow && ['failed','canceled'].includes(task.status.state)) {
         actions.append(button('重试此版本', () => send(entry)));
       }
       progress.append(actions);
@@ -1040,7 +1087,7 @@ window.WorkflowChat = (() => {
     el('inputs').ontoggle = () => {
       if (active() && current) { state().draft.inputsOpen = el('inputs').open; persist(); }
     };
-    el('knowledge').onchange = () => { state().draft.knowledge = el('knowledge').value; persist(); };
+    el('knowledge').onchange = () => { state().draft.knowledge = el('knowledge').value; persist();typedInputs?.loadFiles(true); };
     el('fill').onclick = () => {
       try { applyParameters(JSON.parse($('task-data').value)); }
       catch (_) { state().error = '请先在分析资料中准备可用的预测数据。'; renderFeedback(); }

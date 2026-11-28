@@ -475,6 +475,44 @@ class VariableWorkflowTests(unittest.TestCase):
         self.assertTrue(any(item.get("model_id") == self.f.model["id"] and item.get("step") == "main" and
                             item.get("model_source") == "main" for item in self.events(task)))
 
+    def test_manual_reply_order_and_final_output_follow_actual_branches(self):
+        self.access()
+        graph = classification()
+        graph["nodes"][2] = node("quote", "answer", template="报价 {{start.count}}")
+        graph["nodes"][3] = node("filing", "answer", template="财报 {{start.message}}")
+        graph["nodes"].insert(1, node("notice", "answer", template="开始"))
+        graph["edges"][:1] = [edge("start", "notice"), edge("notice", "route")]
+        flow = self.save("对话文本交付", graph)
+        for message, answer in (("行情", "报价 2"), ("财报", "财报 财报")):
+            with self.subTest(message=message):
+                task = self.run_flow(flow, message)
+                self.assertEqual(self.result(task), [answer])
+                data = task["artifacts"][0]["parts"][0]["data"]
+                self.assertEqual([item["value"] for item in data["workflow_replies"]], ["开始", answer])
+                self.assertEqual([item["value"] for item in self.events(task) if item["kind"] == "workflow_reply"], ["开始", answer])
+
+    def test_named_aggregate_and_list_operations_preserve_typed_values(self):
+        self.access()
+        value = {"version": 2, "nodes": [
+            node("start", "input", fields=[{"name": "items", "type": "list", "required": True}]),
+            node("filtered", "list", source="start.items", operation="filter", value=0),
+            node("sorted", "list", source="start.items", operation="sort"),
+            node("sliced", "list", source="start.items", operation="slice", start=0, end=2),
+            node("first", "list", source="start.items", operation="item", start=0),
+            node("join", "aggregate", mode="object", empty="error", entries=[
+                {"name": key, "source": f"{key}.value"} for key in ("filtered", "sorted", "sliced", "first")]),
+            node("out", "output", source="join.value", format="json")],
+            "edges": [edge("start", key) for key in ("filtered", "sorted", "sliced", "first")] +
+            [edge(key, "join") for key in ("filtered", "sorted", "sliced", "first")] + [edge("join", "out")]}
+        flow = self.save("列表与对象聚合", value)
+        result = self.result(self.run_flow(flow, "列表", items=[3, 0, 2]))
+        empty = self.result(self.run_flow(flow, "空列表", items=[]))
+        for name, expected, expected_empty in (("filtered", [0], []), ("sorted", [0, 2, 3], []),
+                                                ("sliced", [3, 0], []), ("first", 3, None)):
+            with self.subTest(operation=name):
+                self.assertEqual(result[name], expected)
+                self.assertEqual(empty[name], expected_empty)
+
     def test_document_and_knowledge_follow_the_run_scope(self):
         token = self.access()
         memory = self.server.engine.memory

@@ -28,6 +28,19 @@ def push(repository="demo/project", branch="main", after="1"):
             "commits": [{"message": "raw commit details are filtered"}]}
 
 
+def release_graph(*, include_prereleases=False):
+    flow = graph(branch="")
+    config = flow["nodes"][0]["data"]["config"]["integration"]
+    config.update(event="release", include_prereleases=include_prereleases)
+    return flow
+
+
+def release(*, action="published", draft=False, prerelease=False, tag="v1.0/qa"):
+    return {"repository": {"id": 42, "full_name": "Demo/Project"}, "action": action,
+            "release": {"id": 99, "tag_name": tag, "name": None, "draft": draft, "prerelease": prerelease,
+                        "published_at": "2026-11-28T20:00:00+08:00", "body": "Raw notes", "assets": []}}
+
+
 class GitHubTriggerTests(unittest.TestCase):
     setUp = test_workflow_chat.WorkflowChatTests.setUp
     tearDown = test_workflow_chat.WorkflowChatTests.tearDown
@@ -147,3 +160,70 @@ class GitHubTriggerTests(unittest.TestCase):
         value["nodes"][0]["data"]["config"]["fields"] = [{"name": "event", "type": "object", "required": False}]
         draft = self.save("保留事件变量", value, draft=True)
         self.assertEqual(draft["issues"][0]["field"], "event")
+
+    def test_release_defaults_and_records_normalized_publication(self):
+        self.access()
+        flow = self.save("Release 发布", release_graph())
+        path, hook = self.activate(flow)
+        self.assertEqual(hook["event"], "release")
+        self.assertFalse(hook["include_prereleases"])
+        ping = {"repository": {"id": 42, "full_name": "demo/project"}, "zen": "verified",
+                "hook": {"events": ["push"]}}
+        self.assertEqual(self.send(hook, ping, kind="ping").json(), {"status": "ignored"})
+        self.assertIsNone(self.client.get(path, headers=MODE).json()["verified_at"])
+        ping["hook"]["events"] = ["release"]
+        self.assertEqual(self.send(hook, ping, kind="ping").json(), {"status": "verified"})
+        self.assertIsNotNone(self.client.get(path, headers=MODE).json()["verified_at"])
+        for packet in (release(action="edited"), release(action="released"), release(draft=True), release(prerelease=True)):
+            self.assertEqual(self.send(hook, packet, kind="release").json(), {"status": "ignored"})
+        self.assertEqual(self.send(hook, release(), kind="push").json(), {"status": "ignored"})
+        self.assertEqual(self.send({**hook, "secret": "wrong"}, release(), kind="release").status_code, 403)
+        bad = release()
+        bad["release"]["published_at"] = None
+        self.assertEqual(self.send(hook, bad, kind="release").status_code, 400)
+        self.assertEqual(self.history(flow), [])
+        response = self.send(hook, release(), kind="release")
+        self.assertEqual(response.status_code, 202, response.text)
+        receipt = response.json()
+        output = self.output(receipt["id"])
+        self.assertEqual(output, {"provider": "github", "type": "release", "repository": "demo/project", "repository_id": 42,
+                                  "action": "published", "release_id": 99, "tag": "v1.0/qa", "name": "v1.0/qa", "prerelease": False,
+                                  "published_at": "2026-11-28T12:00:00+00:00",
+                                  "url": "https://github.com/demo/project/releases/tag/v1.0%2Fqa"})
+        self.assertEqual(self.send(hook, release(), kind="release", event="replayed-header").json(), {**receipt, "duplicate": True})
+        run, = self.history(flow)
+        self.assertEqual(run["trigger"]["event"], output)
+
+    def test_release_retry_uses_original_event_type_and_prerelease_policy(self):
+        self.access()
+        flow = self.save("Release 重试", release_graph(include_prereleases=True))
+        path, hook = self.activate(flow)
+        packet = release(prerelease=True, tag="v2.0.0-rc1")
+        with patch.object(self.server.engine, "submit", side_effect=ServiceError("BUSY", "任务容量已满", True)):
+            self.assertEqual(self.send(hook, packet, kind="release").status_code, 503)
+        updated = self.client.put(f"{BASE}/{flow['id']}", headers=MODE, json={
+            "name": flow["name"], "graph": graph(), "base_revision": flow["revision"]}).json()
+        _, status = self.activate(updated)
+        self.assertEqual(status["event"], "push")
+        self.assertNotIn("secret", status)
+        self.assertIsNone(self.client.get(path, headers=MODE).json()["verified_at"])
+        self.assertEqual(self.send(hook, release(tag="v2.0.0"), kind="release", event="new-release").json(), {"status": "ignored"})
+        retried = self.send(hook, packet, kind="release")
+        self.assertEqual(retried.status_code, 202, retried.text)
+        self.assertTrue(self.output(retried.json()["id"])["prerelease"])
+        previous, = self.history(flow)
+        self.assertEqual(previous["version"], flow["revision"])
+        self.assertIsNone(self.client.get(path, headers=MODE).json()["verified_at"])
+        push_run = self.send(hook, push(), event="new-push")
+        self.assertEqual(self.output(push_run.json()["id"])["type"], "push")
+
+    def test_release_configuration_rejects_branch_filter_and_invalid_prerelease_option(self):
+        self.access()
+        value = release_graph()
+        value["nodes"][0]["data"]["config"]["integration"]["branch"] = "main"
+        draft = self.save("Release 分支冲突", value, draft=True)
+        self.assertIn("分支筛选仅适用于推送事件", draft["issues"][0]["message"])
+        value = release_graph()
+        value["nodes"][0]["data"]["config"]["integration"]["include_prereleases"] = "false"
+        draft = self.save("无效预发布配置", value, draft=True)
+        self.assertEqual(draft["issues"][0]["field"], "integration")

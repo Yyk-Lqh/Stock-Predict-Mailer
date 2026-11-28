@@ -1,15 +1,16 @@
 """GitHub repository subscriptions using GitHub's native signed payload."""
 
 import re
+from urllib.parse import quote
 
-from ..agent_service.contracts import ServiceError, decode, utcnow
+from ..agent_service.contracts import ServiceError, decode, instant, utcnow
 from . import workflow_entry
 from .workflow_webhook import IDENT, WorkflowWebhook, denied
 
 BODY_LIMIT = 1024 * 1024
 REPOSITORY = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/[A-Za-z0-9_.-]{1,100}")
 SHA = re.compile(r"[a-f0-9]{40}")
-EVENTS = ("push",)
+EVENTS = ("push", "release")
 
 
 def validate(config):
@@ -50,6 +51,28 @@ def push_fields(raw, config):
     if branch == ref or not branch or config.get("branch") and config["branch"] != branch:
         return None
     return {"ref": ref, "branch": branch, **{key: raw[key] for key in ("before", "after", *changes)}}
+
+
+def release_fields(raw, config, repo):
+    if raw.get("action") != "published":
+        return None
+    release = raw.get("release")
+    if (not isinstance(release, dict) or type(release.get("id")) is not int or not 0 < release["id"] < 2**63
+            or type(release.get("draft")) is not bool or type(release.get("prerelease")) is not bool):
+        raise ServiceError("INVALID_INPUT", "GitHub Release 发布投递缺少版本 ID、草稿或预发布标记")
+    if release["draft"] or release["prerelease"] and not config.get("include_prereleases"):
+        return None
+    tag, name = release.get("tag_name"), release.get("name")
+    if (not isinstance(tag, str) or not 1 <= len(tag) <= 240 or tag in (".", "..") or re.search(r"[\s\x00-\x1f\x7f]", tag)
+            or name is not None and (not isinstance(name, str) or len(name) > 512)):
+        raise ServiceError("INVALID_INPUT", "GitHub Release 发布投递的标签或名称无效")
+    try:
+        published = instant(release.get("published_at")).isoformat()
+    except ServiceError:
+        raise ServiceError("INVALID_INPUT", "GitHub Release 发布投递需要有效的发布时间") from None
+    return {"action": "published", "release_id": release["id"], "tag": tag, "name": name or tag,
+            "prerelease": release["prerelease"], "published_at": published,
+            "url": f"https://github.com/{repo}/releases/tag/{quote(tag, safe='')}"}
 
 
 class GitHubIntegration(WorkflowWebhook):
@@ -118,7 +141,7 @@ class GitHubIntegration(WorkflowWebhook):
         expected = config.get("event", "push")
         if name != config["repository"].lower() or event_type is not None and event_type != expected:
             return None, {}
-        fields = push_fields(raw, config)
+        fields = push_fields(raw, config) if expected == "push" else release_fields(raw, config, name)
         if fields is None:
             return None, {}
         event = {"provider": "github", "type": expected, "repository": name, "repository_id": rid, **fields}

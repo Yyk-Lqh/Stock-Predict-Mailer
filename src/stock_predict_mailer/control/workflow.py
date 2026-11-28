@@ -33,7 +33,7 @@ STEP_ID = dict(zip(SYSTEM_STEPS, ("input", "validate", "forecast", "knowledge", 
 CONDITIONS = {"always": "始终", "has_facts": "有已校验事实", "no_facts": "没有已校验事实", "notify": "启用邮件通知", "no_notify": "未启用邮件通知"}
 TRIGGERS = {
     "schedule": {"label": "定时触发", "available": True, "reason": "每日按所选时区运行保存的变量流程"},
-    "integration": {"label": "GitHub 集成事件", "available": True, "reason": "订阅 GitHub 仓库的分支推送"},
+    "integration": {"label": "GitHub 集成事件", "available": True, "reason": "订阅 GitHub 仓库的分支推送或 Release 发布"},
     "webhook": {"label": "Webhook 触发", "available": True, "reason": "接收经过签名校验的 JSON 事件"},
 }
 PASS_THROUGH = {"forecast", "knowledge", "retrieval", "merge", "chart", "database", "tool"}

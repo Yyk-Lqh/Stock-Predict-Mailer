@@ -36,6 +36,8 @@ from .orchestrator import Orchestrator
 from .store import Store
 from .task_records import listing as task_records
 from .workflow_chat import WorkflowChat
+from .workflow_github import BODY_LIMIT as GITHUB_BODY_LIMIT
+from .workflow_github import GitHubIntegration
 from .workflow_schedule import WorkflowSchedule
 from .workflow_webhook import BODY_LIMIT as WEBHOOK_BODY_LIMIT
 from .workflow_webhook import WorkflowWebhook
@@ -50,7 +52,8 @@ def make_server(root, port=8767, master_key=None, market=None):
     workflow_chat = WorkflowChat(engine)
     schedules = WorkflowSchedule(workflow_chat)
     webhooks = WorkflowWebhook(workflow_chat)
-    signed_triggers = {trigger.kind: trigger for trigger in (webhooks,)}
+    github = GitHubIntegration(workflow_chat)
+    signed_triggers = {trigger.kind: trigger for trigger in (webhooks, github)}
     knowledge_sources = KnowledgeSources(engine.knowledge)
     market = MarketFeed(store.root) if market is None else market
     session, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -160,13 +163,15 @@ def make_server(root, port=8767, master_key=None, market=None):
                 self.output({"error": {"code": "METHOD_NOT_ALLOWED", "message": "Webhook 只接收 POST"}}, 405)
                 return
             parsed = urlsplit(self.path)
-            limit = WEBHOOK_BODY_LIMIT
+            github = trigger.kind == "integration"
+            limit = GITHUB_BODY_LIMIT if github else WEBHOOK_BODY_LIMIT
             lengths = self.headers.get_all("Content-Length", [])
             if (parsed.query or self.headers.get_all("Transfer-Encoding") or len(lengths) != 1
                     or not re.fullmatch(r"[0-9]{1,7}", lengths[0]) or not 1 <= int(lengths[0]) <= limit
                     or self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json"):
                 raise ServiceError("INVALID_INPUT", f"Webhook 需要不超过 {limit // 1024} KiB 的 JSON 请求体")
-            names = ("X-Workflow-Timestamp", "X-Workflow-Event-Id", "X-Workflow-Signature")
+            names = (("X-GitHub-Event", "X-GitHub-Delivery", "X-Hub-Signature-256") if github else
+                     ("X-Workflow-Timestamp", "X-Workflow-Event-Id", "X-Workflow-Signature"))
             headers = [self.headers.get_all(name, []) for name in names]
             if any(len(values) != 1 for values in headers):
                 raise ServiceError("FORBIDDEN", "Webhook 不可用或签名无效")

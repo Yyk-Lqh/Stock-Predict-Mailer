@@ -72,6 +72,8 @@ class WorkflowWebhook:
                         con.execute(f"INSERT INTO {self.table}(owner,flow,endpoint,revision,enabled,secret) VALUES (?,?,?,?,1,?)",
                                     (owner, flow_id, secrets.token_hex(16), flow["revision"], self.store.cipher.encrypt(secret.encode())))
                     con.execute("UPDATE workflow_schedules SET next_at=NULL WHERE owner=? AND flow=?", (owner, flow_id))
+                    other = "workflow_integrations" if self.kind == "webhook" else "workflow_webhooks"
+                    con.execute(f"UPDATE {other} SET enabled=0 WHERE owner=? AND flow=?", (owner, flow_id))
             else:
                 with self.store.db() as con:
                     con.execute(f"UPDATE {self.table} SET enabled=0 WHERE owner=? AND flow=?", (owner, flow_id))

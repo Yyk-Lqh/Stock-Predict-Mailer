@@ -95,6 +95,10 @@ class WorkflowChat:
                     endpoint TEXT NOT NULL, event TEXT NOT NULL, digest TEXT NOT NULL,
                     revision TEXT NOT NULL, task TEXT, PRIMARY KEY(endpoint, event));
                 CREATE INDEX IF NOT EXISTS workflow_webhook_digest ON workflow_webhook_events(endpoint,digest);
+                CREATE TABLE IF NOT EXISTS workflow_integrations (
+                    owner TEXT NOT NULL, flow TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL,
+                    revision TEXT NOT NULL, enabled INTEGER NOT NULL, secret BLOB NOT NULL, verified_at TEXT,
+                    PRIMARY KEY(owner, flow));
             """)
 
     def system(self):
@@ -127,6 +131,7 @@ class WorkflowChat:
                 SELECT max(rowid) FROM workflow_definitions WHERE owner=? GROUP BY id) ORDER BY rowid DESC""", (owner,)).fetchall()
             enabled = dict(con.execute("SELECT flow,revision FROM workflow_schedules WHERE owner=? AND next_at IS NOT NULL", (owner,)))
             hooks = dict(con.execute("SELECT flow,revision FROM workflow_webhooks WHERE owner=? AND enabled=1", (owner,)))
+            subscriptions = dict(con.execute("SELECT flow,revision FROM workflow_integrations WHERE owner=? AND enabled=1", (owner,)))
         flows = [self.system(), *(json.loads(row[0]) for row in rows)]
         for flow in flows:
             flow["chat_start"] = workflow_entry.kind(flow["graph"]) == "manual"
@@ -134,6 +139,8 @@ class WorkflowChat:
                 flow["schedule_revision"] = enabled[flow["id"]]
             if flow["id"] in hooks:
                 flow["webhook_revision"] = hooks[flow["id"]]
+            if flow["id"] in subscriptions:
+                flow["integration_revision"] = subscriptions[flow["id"]]
             try:
                 if flow.get("draft_edits"):
                     raise WiringError([issue("NODE_DRAFT", "请先保存节点参数", node=node) for node, _ in flow["draft_edits"]])
@@ -273,6 +280,8 @@ class WorkflowChat:
         spec = freeze(self.submission(flow, "trigger-check"), self.engine, self.store.settings())
         if kind == "schedule":
             request = {"message": config.get("message", "")}
+        if kind == "integration" and request is None:
+            request = {}
         if request is not None:
             scope = workflow_entry.knowledge_owner(owner, config, default="local" if kind == "schedule" else "private")
             prepare(spec["graph"], request, scope, self.engine.knowledge)

@@ -9,7 +9,7 @@ from collections import defaultdict
 from datetime import date
 
 from ..agent_service.contracts import ServiceError, decode, utcnow
-from . import workflow_expression, workflow_http, workflow_schedule
+from . import workflow_expression, workflow_github, workflow_http, workflow_schedule
 from .execution import LABELS, PRESETS
 from .models import valid_workflow_parameter
 
@@ -39,7 +39,7 @@ KINDS = {
     "http": ("HTTP 请求", "请求后端已授权的 HTTPS 目标"),
 }
 CONFIG = {
-    "input": {"fields", "schedule", "webhook"}, "classifier": {"source", "cases", "fallback"}, "branch": {"source", "cases", "fallback"},
+    "input": {"fields", "schedule", "webhook", "integration"}, "classifier": {"source", "cases", "fallback"}, "branch": {"source", "cases", "fallback"},
     "template": {"template"}, "aggregate": {"sources", "entries", "empty", "mode", "value_type"}, "assign": {"source", "name", "value_type"},
     "extract": {"source", "fields"}, "document": {"source", "mode"}, "list": {"source", "operation", "start", "end", "value"},
     "knowledge": {"source", "limit", "library", "as_of", "start_date", "stock_code", "entity"},
@@ -258,7 +258,7 @@ def validate_config(kind, config, key):
         fields({**config, "_input": kind == "input"}, key)
     if kind == "input":
         declared = config["fields"]
-        if len({"schedule", "webhook"} & config.keys()) > 1:
+        if len({"schedule", "webhook", "integration"} & config.keys()) > 1:
             error(key, "流程必须选择唯一的自动触发入口", field="entry")
         if any(field["name"] == "value" for field in declared if field["type"] in FILE_TYPES):
             error(key, "文件引用不能使用通用依赖端口 value", field="value")
@@ -272,6 +272,14 @@ def validate_config(kind, config, key):
             hook = config["webhook"]
             if not isinstance(hook, dict) or set(hook) - {"knowledge_scope"} or hook.get("knowledge_scope", "private") not in ("local", "private"):
                 error(key, "Webhook 需要有效的资料范围", field="webhook")
+        if "integration" in config:
+            try:
+                workflow_github.validate(config["integration"])
+            except ServiceError as exc:
+                error(key, exc.message, field="integration")
+            if any(field["name"] == "event" for field in declared):
+                error(key, "集成入口预留 event 变量", field="event")
+            bind_fields(declared, {}, key, "INVALID_WORKFLOW")
     if kind in ("llm", "analysis") and "fields" in config:
         if (config.get("format") != "json" or not fields(config, key)
                 or any(field["name"] == "value" for field in config["fields"])):
@@ -416,6 +424,7 @@ def outputs(node):
     kind, config = node["type"], node["config"]
     if kind in ("input", "extract"):
         return {**({"message": "text"} if kind == "input" else {}),
+                **({"event": "object"} if kind == "input" and "integration" in config else {}),
                 **{field["name"]: field["type"] for field in config["fields"]}}
     if kind in ("classifier", "branch"):
         return {"selected": "text", "label": "text"}
@@ -636,6 +645,8 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
     kind, cfg = node["type"], node["config"]
     if kind == "input":
         output = {"message": request["message"], **request["parameters"]}
+        if "integration" in cfg:
+            output["event"] = spec["flow"]["trigger"]["event"]
         return output
     if kind == "human":
         reply = await engine.wait_for_workflow_input(key, node["label"], cfg, budget)

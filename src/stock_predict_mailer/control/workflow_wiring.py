@@ -170,7 +170,7 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
     outputs = {key for key, node in nodes.items() if node.get("type") in (("output", "answer") if typed else ("report",))}
     if typed and len(starts) == 1:
         entry = nodes[starts[0]].get("config", {})
-        if any(name in entry for name in ("schedule", "webhook")):
+        if any(name in entry for name in ("schedule", "webhook", "integration")):
             issues.extend(issue("DELIVERY", "直接回复需要手动入口，请为自动触发流程使用输出节点", node=key)
                           for key in outputs if nodes[key]["type"] == "answer")
     if not debug and (not outputs or not typed and len(outputs) != 1):

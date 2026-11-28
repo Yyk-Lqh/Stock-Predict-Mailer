@@ -136,7 +136,7 @@
     await wait(()=>$('workflow-canvas-empty')&&!$('workflow-canvas-empty').hidden,'Empty canvas did not open');
     $('workflow-canvas-empty').click();
     await wait(()=>library().querySelector('[data-node-type="input"]:not(:disabled)'),'Library not initialized');
-    assert([...library().querySelectorAll('h4')].map(row=>row.textContent).join()=== '基础节点,问题理解,逻辑节点,转换节点,工具节点','Groups are wrong');
+    assert([...library().querySelectorAll('h4')].map(row=>row.textContent).join()=== '基础节点,问题理解,逻辑节点,转换节点,工具节点,自动触发器','Groups are wrong');
     for (const kind of ['human','iteration','loop','code','http']) {
       assert(!library().querySelector(`[data-node-type="${kind}"]`).disabled,kind+' was not added to the executable node library');
     }
@@ -145,7 +145,7 @@
     const start=getNode('input');
     press(config(),'添加字段').click();
     set(field('变量名'),'count');
-    set(field('显示名称或说明'),'数量');
+    set(field('显示标签'),'数量');
     set(field('值类型'),'number');
     set(field('默认值（JSON，可留空）'),'3');
     save();

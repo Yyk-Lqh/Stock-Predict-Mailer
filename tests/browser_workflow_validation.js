@@ -58,8 +58,15 @@
     if(!restored) {
       applyTheme('light',false);
       DesktopWorkbench.setMode('hall');set($('conversation-message'),'普通模式独立的验收草稿');
-      DesktopWorkbench.setMode('focus');await $('try-sample').onclick();
-      DesktopWorkbench.useDefinition(null,{empty:true});WorkflowChat.showCanvas();
+      await DesktopWorkbench.setMode('focus');
+      const mock=await api('models','POST',{name:'并行验收 Mock',provider:'mock'});
+      const config=await api('settings');
+      await api('settings','PUT',{...config,default_model_id:mock.id});
+      $('workflow-canvas-nav').click();
+      const fresh=await wait(()=>$('wfcat-new')&&!$('wfcat-new').closest('.workflow-catalog').hidden&&$('wfcat-new'),
+        'Workflow directory unavailable');
+      fresh.click();
+      await wait(()=>document.body.classList.contains('workflow-mobile-canvas'),'New canvas unavailable');
       const nodes=[
         node('start','input','用户输入',55,105,{fields:[{name:'count',type:'number',required:true,default:2}]}),
         node('model','llm','生成摘要',345,70,{template:'摘要 {{start.message}}',format:'text'}),
@@ -84,6 +91,14 @@
       $('desktop-node-close').click();
       if(!$('workflow-node-library').hidden)$('workflow-library-toggle').click();
       fit();await stage('many');
+      connect('detail','reply','value','summary');
+      assert(!await DesktopWorkbench.checkWorkflow(),'A second parallel writer to the same single-value port was accepted');
+      check();
+      const conflict=await wait(()=>[...problems()?.querySelectorAll('.desktop-flow-issue') || []]
+        .find(item=>item.textContent.includes('单值端口')),'Missing parallel single-value port conflict');
+      conflict.click();
+      assert($('desktop-workflow-inspector').dataset.node==='reply','Single-value conflict did not locate the target');
+      $('desktop-workflow-undo').click();
       connect('start','reply','count','summary');
       assert(edgeIds().includes('start.count.reply.summary'),'Incompatible edge was discarded');
       check();

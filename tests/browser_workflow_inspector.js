@@ -48,7 +48,7 @@
     aggregate:[{sources:['input.items'],empty:'omit'},'聚合来源'],
     assign:[{source:'input.message',name:'result',value_type:'text'},'目标变量名'],
     extract:[{source:'input.message',fields:[]},'添加字段'],
-    document:[{source:'input.message'},'已处理的知识库文件'],
+    document:[{source:'input.message'},'上游文件引用'],
     knowledge:[{source:'input.message',limit:4},'检索条数'],
     list:[{source:'input.items',operation:'slice',start:0,end:5},'切片结束索引'],
     llm:[{template:'分析 {{input.message}}',format:'text'},'提示词'],

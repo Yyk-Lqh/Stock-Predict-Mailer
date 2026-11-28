@@ -56,7 +56,7 @@
     const loop=add(code,'loop');set(field('上游变量'),code.id+'.value');set(field('更新状态'),'state + 1');
     set(field('停止条件（布尔值）'),'state >= 12');save();
     const human=add(loop,'human');set(field('处理说明'),'请填写复核人后继续。');press(config(),'添加字段');
-    set(field('变量名'),'reviewer');set(field('显示名称或说明'),'复核人');save();
+    set(field('变量名'),'reviewer');set(field('显示标签'),'复核人');save();
     const http=add(human,'http');set(field('授权目标'),'demo_QUOTES');save();
     const template=add(http,'template');
     set(field('模板'),`计算结果 {{${loop.id}.value}}，复核人 {{${human.id}.reviewer}}，行情 {{${http.id}.value}}`);save();

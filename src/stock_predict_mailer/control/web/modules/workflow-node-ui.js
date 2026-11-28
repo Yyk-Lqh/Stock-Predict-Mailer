@@ -2,7 +2,7 @@
 window.WorkflowNodeUI = (() => {
   const groups = [
     ['基础节点', '#446bc3', [['input','用户输入','↳'], ['llm','LLM','✦'], ['knowledge','知识检索','▤'], ['analysis','Agent','◎'],
-      ['output','输出','→'], ['validation','资料校验','✓'], ['merge','结果汇总','⋈'], ['forecast','预测归档','◷'],
+      ['answer','直接回复','↩'], ['output','输出','→'], ['validation','资料校验','✓'], ['merge','结果汇总','⋈'], ['forecast','预测归档','◷'],
       ['chart','图表','▥'], ['report','报告','▧'], ['delivery','邮件交付','✉']]],
     ['问题理解', '#258466', [['classifier','问题分类器','⋮']]],
     ['逻辑节点', '#327e92', [['branch','条件分支','⤴'], ['human','人工介入','◇'], ['iteration','迭代','↻'], ['loop','循环','∞']]],
@@ -15,14 +15,24 @@ window.WorkflowNodeUI = (() => {
   for (const [kind,label,glyph] of [['model','模型','◎'],['trained','模型版本','◷'],['review','风险复核','✓'],['custom','自定义','◇']]) {
     appearance.set(kind,{color:'#687990',label,glyph});
   }
-  const variableTypes = ['classifier','branch','template','aggregate','assign','extract','document','list','llm','output',
+  const variableTypes = ['classifier','branch','template','aggregate','assign','extract','document','list','llm','answer','output',
     'human','iteration','loop','code','http'];
   const sourceTypes = {classifier:'text',branch:'any',assign:'any',extract:'text',knowledge:'text',document:'text',list:'list',
-    output:'any',iteration:'list',loop:'any',code:'any',http:'object'};
-  const types = {text:'文本', number:'数值', boolean:'布尔', object:'对象', list:'列表', any:'任意 JSON'};
-  const isVariable = graph => graph.nodes.some(node => node.data.type === 'input' && Array.isArray(node.data.config?.fields));
+    output:'any',iteration:'list',loop:'any',code:'any',http:'object',tool:'object',analysis:'object'};
+  const types = {text:'文本', number:'数值', boolean:'布尔', object:'对象', list:'列表', file:'单文件', file_list:'文件列表', any:'任意 JSON'};
+  const valueTypes = Object.fromEntries(Object.entries(types).slice(0,5));
+  const files = type => type==='file' || type==='file_list';
+  const isVariable = graph => graph.nodes.some(node => node.data.type === 'input' && Object.hasOwn(node.data.config || {},'fields'));
+  const startConfig = graph => graph?.nodes?.find(node=>node.data.type==='input')?.data.config;
+  const flowName = variables => variables?'通用变量流程':'预测分析流程';
+  const entryKind = config => ['schedule','webhook','integration'].find(key=>config?.[key]) || 'manual';
+  const entryNames = {manual:'用户输入',schedule:'定时触发',webhook:'Webhook 触发',integration:'GitHub 集成事件'};
+  const githubEvents = {push:'分支推送',release:'Release 发布'};
+  const scheduleDefaults = () => ({time:'09:00',timezone:'Asia/Shanghai',message:'',knowledge_scope:'local'});
+  const triggerLabel = trigger => ({...entryNames,schedule_test:'定时测试',webhook_test:'Webhook 测试',integration_test:'GitHub 集成测试'}[trigger?.kind] || '');
   const branched = kind => kind === 'classifier' || kind === 'branch';
-  const needsLibrary = graph => graph.nodes.some(node => ['knowledge','document'].includes(node.data.type));
+  const needsLibrary = graph => graph.nodes.some(node => ['knowledge','document'].includes(node.data.type) ||
+    (node.data.type==='input' && configRows(node.data.config?.fields).some(field=>files(field.type))));
   const element = (tag, name) => Object.assign(document.createElement(tag), {className:name || ''});
   function icon(kind) {
     const node=element('span','workflow-node-glyph'), style=appearance.get(kind);
@@ -46,25 +56,30 @@ window.WorkflowNodeUI = (() => {
     const kind=node.data.type, cfg=node.data.config || {};
     if(variables && kind==='output' && Array.isArray(cfg.fields))return cfg.fields.filter(field=>field?.name)
       .map(field=>({id:field.name,label:field.label || field.name,type:field.type,required:field.required}));
-    const type=kind==='assign' ? cfg.value_type || 'any' : kind==='branch' && configRows(cfg.cases).some(item=>item.operation==='contains')
-      ? 'text' : sourceTypes[kind];
+    if(variables && kind==='output' && Object.hasOwn(cfg,'template'))return [{id:'value',label:'依赖',type:'any'}];
+    const type=kind==='assign' ? cfg.value_type || 'any' : kind==='document' ? (cfg.mode==='list'?'file_list':'file') :
+      kind==='branch' && configRows(cfg.cases).some(item=>item.operation==='contains') ? 'text' : sourceTypes[kind];
     return [{id:'value',label:variables?'依赖':'输入',type:'any'},
-      ...(variables && type?[{id:'source',label:kind==='http'?'请求参数':'数据输入',type,required:kind!=='http'}]:[]),
-      ...(variables && kind==='aggregate'?[{id:'sources',label:'聚合输入',type:'list',required:true}]:[])];
+      ...(variables && type?[{id:'source',label:['http','tool','analysis'].includes(kind)?'参数对象':'数据输入',
+        type,required:!['http','tool','analysis'].includes(kind)}]:[]),
+      ...(variables && kind==='aggregate' && cfg.mode!=='object'?[{id:'sources',label:'聚合输入',type:'list',itemType:cfg.value_type,required:true}]:[])];
   }
   const configRows = value => Array.isArray(value) ? value.filter(item=>item!=null) : [];
   function outputs(node, variables) {
     const kind=node.data.type, cfg=node.data.config || {};
     if (!variables) return {};
     if (kind === 'input' || kind === 'extract') return {...(kind==='input'?{message:'text'}:{}),
+      ...(kind==='input'&&cfg.integration?{event:'object'}:{}),
       ...Object.fromEntries(configRows(cfg.fields).filter(field=>field.name).map(field=>[field.name,field.type]))};
     if (branched(kind)) return {selected:'text',label:'text'};
     if (kind === 'assign') return cfg.name ? {[cfg.name]:cfg.value_type} : {};
     if (kind === 'knowledge') return {hits:'list'};
-    if (kind === 'document') return {value:'text',source:'object'};
-    if (kind === 'aggregate') return {value:'list'};
+    if (kind === 'document') return cfg.mode==='list'?{value:'list',source:'list',files:'file_list'}:{value:'text',source:'object',file:'file'};
+    if (kind === 'aggregate') return {value:cfg.mode==='exclusive'?cfg.value_type || 'any':cfg.mode==='object'?'object':'list'};
     if (kind === 'list') return {value:cfg.operation==='item'?'any':'list'};
-    if (kind === 'llm') return {value:cfg.format==='json'?'object':'text'};
+    if (kind === 'llm' || kind === 'analysis') return {value:cfg.format==='json'?'object':'text',
+      ...Object.fromEntries(configRows(cfg.fields).filter(field=>field.name && field.name!=='value').map(field=>[field.name,field.type]))};
+    if (kind === 'tool') return {value:'object'};
     if (kind === 'human') return {value:'object',...Object.fromEntries(configRows(cfg.fields)
       .filter(field=>field.name && field.name!=='value').map(field=>[field.name,field.type]))};
     if (kind === 'iteration') return {value:'list',processed:'number',skipped:'number'};
@@ -84,7 +99,7 @@ window.WorkflowNodeUI = (() => {
     const result=[];
     for (const node of graph.nodes.filter(node=>node.id!==id&&seen.has(node.id))) {
       for (const [field,type] of Object.entries(outputs(node,true))) {
-        result.push({ref:node.id+'.'+field,type,label:node.data.label+' · '+field+' · '+(types[type] || type)});
+        result.push({ref:node.id+'.'+field,type,kind:node.data.type,label:node.data.label+' · '+field+' · '+(types[type] || type)});
       }
     }
     return result;
@@ -93,7 +108,8 @@ window.WorkflowNodeUI = (() => {
     if (kind==='input' || kind==='extract') return {fields:[]};
     if (branched(kind)) return {source:'',cases:[{id:'case_'+crypto.randomUUID().slice(0,8),label:'类别 1',description:'',match:'',
       ...(kind==='branch'?{operation:'equals'}:{})}],fallback:true};
-    return {template:{template:''},llm:{template:'',format:'text'},aggregate:{sources:[],empty:'omit'},
+    return {template:{template:''},answer:{template:''},llm:{template:'',format:'text'},analysis:{template:'',format:'text',tools:[],source:''},
+      tool:{binding:'',source:''},aggregate:{sources:[],empty:'omit'},
       assign:{source:'',name:'result',value_type:'text'},knowledge:{source:'',limit:4},
       list:{source:'',operation:'slice',start:0,end:5},output:{source:'',format:'text'},
       human:{prompt:'请确认后继续。',fields:[],wait_seconds:300}, iteration:{source:'',expression:'item',limit:20,on_error:'stop'},
@@ -110,17 +126,23 @@ window.WorkflowNodeUI = (() => {
       if(kind==='report') return ['输出分析报告'];
       return [];
     }
-    if(kind==='input') return ['message · 文本',...configRows(cfg.fields).map(field=>field.name+' · '+(types[field.type]||'待配置')).slice(0,3)];
+    if(kind==='input') return [...(cfg.schedule?[`每日 ${cfg.schedule.time} · ${cfg.schedule.timezone}`]:[]),
+      ...(cfg.integration?[cfg.integration.repository || '待配置 · 仓库',githubEvents[cfg.integration.event || 'push']] : []),
+      'message · 文本',...configRows(cfg.fields).map(field=>field.name+' · '+(types[field.type]||'待配置')).slice(0,3)];
     if(branched(kind)) return [...(!cfg.source?['待配置 · 上游变量']:[]),...(!cfg.cases?.length?['待配置 · 添加出口']:[])];
-    if(kind==='llm') return [model(cfg.model),cfg.template ? (cfg.format==='json'?'输出 JSON 对象':'输出文本') : '待配置 · 提示词'];
+    if(kind==='llm'||kind==='analysis') return [model(cfg.model),
+      cfg.template ? (cfg.format==='json'?'输出 JSON 对象':'输出文本') : '待配置 · 提示词'];
+    if(kind==='tool') return [cfg.binding || '待配置 · 授权工具'];
     if(kind==='knowledge') return ['运行所选资料库',cfg.source?'最多 '+cfg.limit+' 段':'待配置 · 查询变量'];
     if(kind==='template') return [cfg.template || '待配置 · 模板'];
-    if(kind==='aggregate') return [cfg.sources?.length ? cfg.sources.length+' 个来源 · 列表' : '待配置 · 来源'];
+    if(kind==='answer') return ['向流程对话交付文本',cfg.template || '待配置 · 回复内容'];
+    if(kind==='aggregate') return [cfg.mode==='exclusive'?'互斥分支 · '+types[cfg.value_type]:cfg.mode==='object'?'对象聚合':'列表聚合',
+      cfg.mode==='object'?`${cfg.entries?.length || 0} 个命名来源`:cfg.sources?.length?cfg.sources.length+' 个配置来源':'通过连线选择来源'];
     if(kind==='human') return [cfg.prompt || '待配置 · 处理说明',`${cfg.wait_seconds ?? 300} 秒内确认`];
     if(kind==='iteration'||kind==='loop') return [kind==='iteration'?`最多 ${cfg.limit ?? 20} 项`:`最多 ${cfg.limit ?? 10} 轮`,cfg.expression].filter(Boolean);
     if(kind==='code') return [cfg.expression || '待配置 · 表达式',types[cfg.value_type]].filter(Boolean);
     if(kind==='http') return [cfg.target || '待配置 · 授权目标'];
-    if(kind==='output') return [Array.isArray(cfg.fields)?'返回 '+cfg.fields.length+' 个字段':
+    if(kind==='output') return [Object.hasOwn(cfg,'template')?'文本模板':Array.isArray(cfg.fields)?'返回 '+cfg.fields.length+' 个字段':
       cfg.source ? (cfg.format==='json'?'返回 JSON':'返回文本')+' · '+cfg.source.split('.').at(-1) : '选择返回变量或连接数据输入'];
     return [cfg.source ? cfg.source.split('.').at(-1) : '待配置 · 上游变量'];
   }
@@ -140,14 +162,14 @@ window.WorkflowNodeUI = (() => {
   }
   function refField(host, title, refs, value, expected) {
     const options={'':'选择上游变量'};
-    for(const item of refs) if(!expected || item.type===expected || item.type==='any') options[item.ref]=item.label;
+    for(const item of refs) if(!expected || [expected].flat().includes(item.type) || item.type==='any') options[item.ref]=item.label;
     const wrongType=refs.find(item=>item.ref===value);
     const unavailable=value && !Object.hasOwn(options,value);
     if(unavailable) options[value]=(wrongType?'类型不匹配':'失效引用')+' · '+value;
     const field=control(host,title,'select',value || '',options);
     field.dataset.reference='';
     if(unavailable) {
-      const message=text(field.parentElement,'small',wrongType ? `需要${types[expected]}，当前为${types[wrongType.type]}` : '请选择仍然可访问的上游字段。','warn');
+      const message=text(field.parentElement,'small',wrongType ? `需要${[expected].flat().map(kind=>types[kind]).join('或')}，当前为${types[wrongType.type]}` : '请选择仍然可访问的上游字段。','warn');
       field.setAttribute('aria-invalid','true');
       field.addEventListener('change',()=>{
         field.toggleAttribute('aria-invalid',field.value===value);
@@ -165,6 +187,39 @@ window.WorkflowNodeUI = (() => {
   function jsonField(field) {
     try {return field.value.trim() ? JSON.parse(field.value) : undefined;}
     catch (_) {throw Object.assign(Error('请检查此字段的 JSON 格式。'),{field});}
+  }
+  function validateValue(spec,value) {
+    const kind=spec.type, label=spec.label || spec.name;
+    const typeOK={text:()=>typeof value==='string',number:()=>Number.isFinite(value),boolean:()=>typeof value==='boolean',
+      object:()=>value!==null && typeof value==='object' && !Array.isArray(value),list:()=>Array.isArray(value)};
+    if (typeOK[kind] && !typeOK[kind]()) throw Error(label+'需要'+types[kind]);
+    const limit={short:256,select:80,long:4000}[spec.widget];
+    if(limit && kind==='text' && [...value].length>limit)throw Error(label+'最多 '+limit+' 字');
+    if(spec.widget==='select' && !spec.options?.includes(value))throw Error(label+'需要选择有效选项');
+    if(new TextEncoder().encode(JSON.stringify(value)).length>12000)throw Error(label+'超过 12 KB');
+  }
+  function validateFields(specs, host, kind) {
+    const names=new Set([...(kind==='input'?['message']:[]),...(['analysis','llm','human','output'].includes(kind)?['value']:[]),
+      '__proto__','constructor','prototype']);
+    for(const [index,spec] of specs.entries()) {
+      const row=host.querySelectorAll('details.workflow-config-row')[index];
+      const fail=(key,message)=>{throw Object.assign(Error(message),{field:row?.querySelector('[data-config-key="'+key+'"]')});};
+      if(!/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(spec.name) || names.has(spec.name))fail('fields','变量名无效或重复 · '+spec.name);
+      names.add(spec.name);
+      if(spec.widget==='select' && (!spec.options.length || spec.options.length>20 ||
+        new Set(spec.options).size!==spec.options.length || spec.options.some(option=>[...option].length>80))) {
+        fail('options','请填写 1 至 20 个不同选项，每项最多 80 字。');
+      }
+      if(spec.prefill && spec.default===undefined)fail('default','预填字段需要默认值。');
+      if(spec.default!==undefined) {
+        try {
+          if(spec.prefill && spec.required && spec.default==='')throw Error('必填预填字段需要有效的默认值。');
+          validateValue(spec,spec.default);
+        } catch(error){fail('default',error.message);}
+      }
+    }
+    const defaults=Object.fromEntries(specs.filter(spec=>Object.hasOwn(spec,'default')).map(spec=>[spec.name,spec.default]));
+    if(new TextEncoder().encode(JSON.stringify(defaults)).length>12000)throw Error('默认参数合计超过 12 KB。');
   }
   function editableRows(host, title, initial, draw, fresh, max, readConfig, caption) {
     const group=element('fieldset','workflow-config-rows'), list=element('div'), rows=[];
@@ -198,52 +253,228 @@ window.WorkflowNodeUI = (() => {
     configRows(initial).forEach(append);
     readConfig.push(draft=>rows.map(item=>item.get(draft)));
   }
-  function settings(host, node, graph, config, models, inputs=host, options={}) {
+  function modelSettings(host, parameters, output, cfg, catalog) {
+    const {items, state, inherited, source, manage, retry}=catalog;
+    const options={'':'跟随工作区模型'};
+    const caption=model=>`${model.name} · ${model.provider} / ${model.model}`;
+    for(const model of items.filter(item=>item.enabled))options[model.id]=caption(model);
+    const saved=items.find(item=>item.id===cfg.model);
+    if(cfg.model && !Object.hasOwn(options,cfg.model)) {
+      options[cfg.model]=saved?`已停用 · ${caption(saved)}`:`已绑定 · ${cfg.model}`;
+    }
+    const select=control(host,'分析模型','select',cfg.model,options);
+    select.dataset.configKey='model';
+    select.dataset.modelValidation='';
+    const status=text(host,'p','','hint');status.role='status';
+    const outputMode=text(output,'p','','hint');
+    const manageButton=text(host,'button','管理模型');manageButton.type='button';manageButton.onclick=manage;
+    const retryButton=text(host,'button','重新读取模型');retryButton.type='button';retryButton.onclick=retry;
+    retryButton.hidden=state!=='failed';
+    const parameterNames={temperature:'温度（Temperature）',top_p:'Top P',max_tokens:'最大输出 Token',
+      max_completion_tokens:'最大输出 Token（max_completion_tokens）'};
+    const fields=parameters?Object.entries(parameterNames).map(([name,label])=>{
+      const field=control(parameters,label,'input',cfg.parameters?.[name]);
+      field.type='number';
+      field.step=name.startsWith('max_')?'1':'any';
+      field.dataset.configKey='parameters.'+name;
+      field.dataset.modelValidation='';
+      return {name,field,note:text(field.parentElement,'small','','hint')};
+    }):[];
+    const sync=()=>{
+      const id=select.value || inherited, profile=items.find(item=>item.id===id);
+      const configured=profile?.provider==='mock' || (profile?.has_secret && modelConfigured(profile));
+      select.disabled=state==='loading' && !cfg.model;
+      status.textContent=state==='loading'?'正在读取模型配置…':state==='failed'?'模型配置读取失败，请重试。':
+        id && !profile?`模型已删除 · ${id}。请重新选择。`:
+        profile && !profile.enabled?`模型已停用 · ${caption(profile)}。请重新选择或在设置中启用。`:
+        profile?`${select.value?'节点指定':source} · ${caption(profile)}${configured?'':profile.has_secret?' · 缺少模型报价':' · 缺少 API Key'}`:
+        items.some(item=>item.enabled)?'尚未配置继承模型。请选择指定模型或设置工作区默认模型。':'工作区暂无启用的模型。';
+      if(state==='ready' && id && (!profile?.enabled || !configured))select.setAttribute('aria-invalid','true');
+      else select.removeAttribute('aria-invalid');
+      const usesJson=output.querySelector('[data-config-key="format"]')?.value==='json' || output.querySelector('input[type=checkbox]')?.checked;
+      outputMode.hidden=!usesJson || !profile?.enabled;
+      outputMode.textContent=profile?.provider!=='mock' && profile?.supported_parameters?.includes('response_format')?
+        '模型原生 JSON 对象，声明字段在本地校验。':'提示词约束 JSON，在本地解析并校验声明字段。';
+      for(const {name,field,note} of fields) {
+        const supported=profile?.supported_parameters?.includes(name);
+        field.parentElement.hidden=!supported && field.value==='';
+        const token=name.startsWith('max_');
+        field.min=token?1:name==='temperature'?(profile?.temperature_min ?? 0):0;
+        field.max=token?32768:name==='temperature'?(profile?.temperature_max ?? 2):1;
+        field.placeholder=name==='temperature'?'继承模型或工作区温度':String(profile?.parameters?.[name] ?? '继承模型档案');
+        const invalid=Boolean(field.value && (!supported || !field.validity.valid));
+        if(invalid)field.setAttribute('aria-invalid','true');
+        else field.removeAttribute('aria-invalid');
+        note.textContent=field.value && !supported?'所选模型不支持此覆盖。清空此值以修复。':
+          invalid?`允许范围 ${field.min} 至 ${field.max}`:'';
+      }
+      if(parameters)parameters.hidden=fields.every(({field})=>field.parentElement.hidden);
+    };
+    host.closest('form').addEventListener('input',sync);
+    sync();
+    return {model:()=>select.value || undefined, ...(parameters?{parameters:draft=>{
+      const values=Object.fromEntries(fields.filter(({field})=>field.value!=='').map(({name,field})=>{
+        if(!draft && field.getAttribute('aria-invalid')==='true')throw Object.assign(Error('请修正模型参数覆盖。'),{field});
+        return [name,draft?field.value:Number(field.value)];
+      }));
+      return Object.keys(values).length?values:undefined;
+    }}:{})};
+  }
+  function templateField(host, label, value, refs, required=false) {
+    const template=control(host,label,'textarea',value);
+    template.rows=required?5:3;template.maxLength=4000;
+    if(required)markRequired(template);
+    const picker=refField(host,'插入上游变量',refs,'');
+    picker.onchange=()=>{
+      if(!picker.value)return;
+      template.setRangeText('{{'+picker.value+'}}',template.selectionStart,template.selectionEnd,'end');
+      picker.value='';template.focus();template.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    return template;
+  }
+  function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models}={}) {
     const kind=node.data.type, cfg={...defaults(kind),...config}, refs=upstream(graph,node.id);
     const readers={};
-    const named=kind==='output'?checkbox(host,'返回多个字段',Array.isArray(cfg.fields)):null;
+    const modelNode=['llm','analysis'].includes(kind);
+    const usesTool=['analysis','tool'].includes(kind);
+    const output=sections.output || host;
+    const named=modelNode || kind==='output'?checkbox(output,modelNode?'校验 JSON 字段':'返回多个字段',Array.isArray(cfg.fields)):null;
+    const compose=kind==='output'?checkbox(host,'使用文本模板',Object.hasOwn(config,'template')):null;
+    if(compose) {
+      const sync=()=>{
+        compose.disabled=named.checked;
+        named.disabled=compose.checked;
+      };
+      compose.addEventListener('input',sync);named.addEventListener('input',sync);sync();
+    }
     const read=(name,field,convert=x=>x)=>{
       field.dataset.configKey=name;
       readers[name]=draft=>convert(field.value,draft);
     };
+    if(kind==='input') {
+      const mode=control(host,'入口方式','select',entryKind(cfg),entryNames);
+      const timing=element('div');
+      const current={...scheduleDefaults(),...cfg.schedule};
+      const time=control(timing,'每日时刻','input',current.time);
+      time.type='time';time.value=current.time;
+      const zone=control(timing,'IANA 时区','input',current.timezone);zone.maxLength=80;
+      const message=control(timing,'触发消息','textarea',current.message);message.maxLength=4000;
+      const knowledge=control(timing,'资料范围','select',current.knowledge_scope,{local:'本机资料',private:'私有资料'});
+      text(timing,'p','运行时使用触发消息与字段默认值。请填写所有必填字段的默认值。','hint');
+      const hook=element('div');
+      const scope=control(hook,'Webhook 资料范围','select',cfg.webhook?.knowledge_scope || 'private',{private:'私有资料',local:'本机资料'});
+      text(hook,'p','签名事件提供 message 和 parameters。保存后可启用入口和签名密钥。','hint');
+      const integration=element('div');
+      const repo=control(integration,'GitHub 仓库','input',cfg.integration?.repository);repo.placeholder='owner/repository';repo.maxLength=140;
+      const event=control(integration,'GitHub 事件','select',cfg.integration?.event || 'push',githubEvents);
+      const branch=control(integration,'分支（可留空）','input',cfg.integration?.branch);branch.placeholder='main';branch.maxLength=240;
+      const prereleases=checkbox(integration,'包含预发布',cfg.integration?.include_prereleases);
+      const library=control(integration,'集成资料范围','select',cfg.integration?.knowledge_scope || 'private',{private:'私有资料',local:'本机资料'});
+      text(integration,'p','GitHub 事件提供 event 对象。额外必填字段使用默认值。','hint');
+      const syncGithub=()=>{
+        branch.closest('label').hidden=event.value!=='push';
+        prereleases.closest('label').hidden=event.value!=='release';
+      };
+      event.addEventListener('input',syncGithub);syncGithub();
+      host.append(timing,hook,integration);
+      const sync=()=>{
+        timing.hidden=mode.value!=='schedule';
+        hook.hidden=mode.value!=='webhook';
+        integration.hidden=mode.value!=='integration';
+        mode.dataset.configKey=mode.value;
+      };
+      mode.addEventListener('input',sync);sync();
+      readers.schedule=()=>mode.value==='schedule'?
+        {time:time.value,timezone:zone.value.trim(),message:message.value,knowledge_scope:knowledge.value}:undefined;
+      readers.webhook=()=>mode.value==='webhook'?{knowledge_scope:scope.value}:undefined;
+      readers.integration=()=>mode.value==='integration'?
+        {provider:'github',repository:repo.value.trim(),event:event.value,knowledge_scope:library.value,
+          ...(event.value==='release'?{include_prereleases:prereleases.checked}:{branch:branch.value.trim()})}:undefined;
+    }
     if(kind==='input'||kind==='extract'||kind==='human'||named) {
-      if(kind==='input') text(host,'p','对话需求自动提供 message（文本）。','hint');
+      if(kind==='input') text(host,'p','对话正文或触发消息提供 message（文本）。','hint');
       const rows=[];
       const fieldHost=named?element('div'):host;
       if(named) {
-        fieldHost.hidden=!named.checked;host.append(fieldHost);
-        text(fieldHost,'p','从画布连接各字段。列表字段按连线顺序收集激活路径的值。','hint');
+        fieldHost.hidden=!named.checked;output.append(fieldHost);
+        text(fieldHost,'p',modelNode?'按此定义校验模型返回的 JSON 对象。':
+          '从画布连接各字段。列表字段按连线顺序收集激活路径的值。','hint');
       }
       editableRows(fieldHost,'字段',cfg.fields || [],(row,field)=>{
         const name=control(row,'变量名','input',field.name);
         name.pattern='[A-Za-z_][A-Za-z_0-9]{0,39}';markRequired(name);
-        const caption=control(row,'显示名称或说明','input',field.label);
-        const type=control(row,'值类型','select',field.type || 'text',Object.fromEntries(Object.entries(types).slice(0,5)));
+        const caption=control(row,'显示标签','input',field.label);
+        caption.maxLength=80;
+        const description=control(row,'说明','textarea',field.description);
+        description.maxLength=240;
+        const entry=kind==='input';
+        const widgets={'':'文本',short:'短文本',long:'长文本',select:'单选'};
+        const type=control(row,'值类型','select',field.widget || field.type || 'text',
+          entry?{...valueTypes,short:widgets.short,long:widgets.long,select:widgets.select,file:types.file,file_list:types.file_list}:valueTypes);
+        const optionsInput=entry?control(row,'选项（每行一项）','textarea',configRows(field.options).join('\n')):null;
+        if(optionsInput)optionsInput.dataset.configKey='options';
         const required=checkbox(row,'必填',field.required);
+        const prefill=entry?checkbox(row,'隐藏并预填',field.prefill):null;
         const initial=control(row,'默认值（JSON，可留空）','input',field.defaultRaw ?? (field.default===undefined?'':JSON.stringify(field.default)));
         name.dataset.configKey='fields';initial.dataset.configKey='default';
-        return draft=>({name:name.value.trim(),label:caption.value.trim(),type:type.value,required:required.checked,
-          ...(initial.value.trim()?(draft?{defaultRaw:initial.value}:{default:jsonField(initial)}):{})});
+        const update=()=>{
+          initial.closest('label').hidden=files(type.value);
+          if(prefill)prefill.closest('label').hidden=files(type.value);
+          if(optionsInput)optionsInput.closest('label').hidden=type.value!=='select';
+        };
+        type.addEventListener('input',update);update();
+        return draft=>{
+          const widget=entry && Object.hasOwn(widgets,type.value)?type.value:null;
+          return {name:name.value.trim(),label:caption.value.trim(),type:widget?'text':type.value,required:required.checked,
+            ...(description.value.trim()?{description:description.value.trim()}:{}),
+            ...(widget?{widget}:{}),
+            ...(widget==='select'?{options:optionsInput.value.split(/\r?\n/).map(value=>value.trim()).filter(Boolean)}:{}),
+            ...(!files(type.value) && prefill?.checked?{prefill:true}:{}),
+            ...(!files(type.value) && initial.value.trim()?(draft?{defaultRaw:initial.value}:{default:jsonField(initial)}):{})};
+        };
       },()=>({name:'',type:'text',required:true}),12,rows,
-      field=>`${field.name||'新字段'} · ${types[field.type] || field.type}${field.required?' · 必填':''}${field.defaultRaw?' · 默认 '+field.defaultRaw:''}`);
-      readers.fields=draft=>!named || named.checked?rows[0](draft):undefined;
+      field=>[field.label || field.name || '新字段',field.label && field.name,types[field.widget] || types[field.type],
+        field.required && '必填',field.prefill && '预填',field.defaultRaw && '默认 '+field.defaultRaw].filter(Boolean).join(' · '));
+      readers.fields=draft=>{
+        if(named && !named.checked)return undefined;
+        const specs=rows[0](draft);
+        if(!draft)validateFields(specs,fieldHost,kind);
+        return specs;
+      };
       if(named)named.addEventListener('input',()=>{fieldHost.hidden=!named.checked;});
     }
-    if(Object.hasOwn(sourceTypes,kind)) {
-      const expected=sourceTypes[kind];
-      const source=refField(inputs,kind==='http'?'参数对象（可留空）':'上游变量',refs,cfg.source,expected==='any'?null:expected);
-      const linked=graph.edges.some(edge=>edge.target===node.id&&edge.input==='source');
-      if(!linked && kind!=='http')markRequired(source);
+    if(kind==='document') {
+      const mode=control(host,'读取方式','select',cfg.mode,{single:'单文件',list:'文件列表'});
+      if(!cfg.mode)mode.value='single';
+      read('mode',mode,value=>value==='single' && !config.mode?undefined:value);
+      const slot=element('div');inputs.append(slot);
+      let source;
       const update=()=>{
-        source.closest('label').hidden=Boolean(named?.checked);
-        source.disabled=Boolean(named?.checked);
+        const value=source?.value ?? cfg.source;
+        slot.replaceChildren();
+        source=refField(slot,'上游文件引用',refs,value,mode.value==='list'?'file_list':['file','text']);
+        source.dataset.configKey='source';
       };
-      named?.addEventListener('input',update);update();
-      read('source',source,value=>named?.checked?undefined:value);
-      if(!refs.length && kind!=='http')text(inputs,'p','先连接产生变量的上游节点。','hint');
+      update();mode.addEventListener('input',update);
+      readers.source=()=>source.value;
+    } else if(Object.hasOwn(sourceTypes,kind)) {
+      const expected=sourceTypes[kind];
+      const optional=kind==='http' || usesTool;
+      const source=refField(inputs,optional?'参数对象（可留空）':'上游变量',refs,cfg.source,expected==='any'?null:expected);
+      const linked=graph.edges.some(edge=>edge.target===node.id&&edge.input==='source');
+      if(!linked && !optional)markRequired(source);
+      const update=()=>{
+        source.closest('label').hidden=kind==='output' && Boolean(named?.checked || compose?.checked);
+        source.disabled=source.closest('label').hidden;
+      };
+      named?.addEventListener('input',update);compose?.addEventListener('input',update);update();
+      read('source',source,value=>source.disabled?undefined:value);
+      if(!refs.length && !optional)text(inputs,'p','先连接产生变量的上游节点。','hint');
     }
     if(branched(kind)) {
       const rows=[];
+      const comparisonSource=inputs.querySelector('[data-config-key="source"]');
+      text(host,'small','按显示顺序使用首个匹配出口。变量来自本轮连线可达的上游。','hint');
       editableRows(host,kind==='classifier'?'分类出口':'条件出口',cfg.cases || [],(row,item)=>{
         const title=control(row,'出口名称','input',item.label);
         markRequired(title);title.maxLength=80;
@@ -253,8 +484,15 @@ window.WorkflowNodeUI = (() => {
           item.matchRaw ?? (op?.value==='equals'&&item.match!==undefined?JSON.stringify(item.match):item.match));
         title.dataset.configKey='cases';value.dataset.configKey='match';
         markRequired(value);
-        const updateOperation=()=>{value.disabled=value.closest('label').hidden=op?.value==='exists';};
-        if(op)op.oninput=updateOperation;
+        const updateOperation=()=>{
+          value.disabled=value.closest('label').hidden=op?.value==='exists';
+          if(!op)return;
+          const type=refs.find(ref=>ref.ref===comparisonSource?.value)?.type;
+          const contains=op.querySelector('[value="contains"]');
+          contains.disabled=Boolean(type && !['text','any'].includes(type) && op.value!=='contains');
+          value.placeholder=op.value==='equals'?({text:'"示例"',number:'0',boolean:'false',object:'{}',list:'[]'}[type] || 'JSON 值'):'';
+        };
+        if(op){op.oninput=updateOperation;comparisonSource?.addEventListener('input',updateOperation);}
         updateOperation();
         return draft=>({id:item.id,label:title.value.trim(),description:description.value.trim(),
           ...(op?{operation:op.value}:{}),...(op?.value==='exists'?{}:op?.value==='equals' ?
@@ -265,33 +503,84 @@ window.WorkflowNodeUI = (() => {
       const fallback=checkbox(host,'启用默认出口',cfg.fallback);
       readers.fallback=()=>fallback.checked;
     }
-    if(kind==='llm') read('model',control(host,'分析模型','select',cfg.model,{'':'跟随工作区模型',...models}),value=>value||undefined);
-    if(kind==='template'||kind==='llm') {
-      const template=control(host,kind==='llm'?'提示词':'模板','textarea',cfg.template);
-      template.rows=6;template.maxLength=4000;markRequired(template);
-      const picker=refField(host,'插入上游变量',refs,'');
-      picker.onchange=()=>{
-        if(!picker.value)return;
-        template.setRangeText('{{'+picker.value+'}}',template.selectionStart,template.selectionEnd,'end');
-        picker.value='';template.focus();template.dispatchEvent(new Event('input',{bubbles:true}));
-      };
-      read('template',template);
+    if(kind==='template'||kind==='answer'||modelNode||compose) {
+      const area=compose?element('div'):sections.prompt || host;
+      if(compose) {
+        host.append(area);area.hidden=!compose.checked;
+        compose.addEventListener('input',()=>{area.hidden=!compose.checked;});
+      }
+      const template=templateField(area,kind==='llm'?'用户提示词':modelNode?'提示词':kind==='answer'?'回复文本':'模板',cfg.template,refs,true);
+      read('template',template,value=>compose && !compose.checked?undefined:value);
+      if(kind==='template'||kind==='answer')text(area,'small','使用 {{节点ID.字段名}} 插入上游值。对象和列表按 JSON 渲染，可单节点调试预览。','hint');
     }
-    if(kind==='llm'||kind==='output') {
-      const format=control(host,'输出格式','select',cfg.format,{text:'文本',json:'结构化 JSON'});
-      const update=()=>{format.disabled=Boolean(named?.checked);};
-      named?.addEventListener('input',update);update();
-      read('format',format,value=>named?.checked?'json':value);
+    if(kind==='llm') {
+      for(const [name,label] of [['system','系统消息'],['assistant','助手示例消息']]) {
+        read(name,templateField(sections.prompt,label,cfg[name],refs),value=>value.trim()?value:undefined);
+      }
+      const context=refField(sections.context,'知识检索结果',refs.filter(item=>item.kind==='knowledge' && item.ref.endsWith('.hits')),cfg.context,'list');
+      context.options[0].textContent='不附加知识上下文';
+      read('context',context,value=>value||undefined);
+      text(sections.context,'small','所选检索片段会随本节点请求发送给模型，来源记录在上次运行。','hint');
+    }
+    if(modelNode||kind==='output') {
+      const format=control(output,'输出格式','select',cfg.format,{text:'文本',json:'结构化 JSON'});
+      const update=()=>{format.disabled=Boolean(named?.checked || compose?.checked);};
+      named?.addEventListener('input',update);compose?.addEventListener('input',update);update();
+      read('format',format,value=>named?.checked?'json':compose?.checked?'text':value);
+    }
+    if(modelNode) Object.assign(readers,modelSettings(sections.model,sections.modelParameters,output,cfg,models));
+    if(usesTool) {
+      const select=control(host,kind==='tool'?'授权工具':'授权上下文工具','select','',kind==='tool'?{'':'请选择'}:{});
+      select.multiple=kind==='analysis';
+      const current=kind==='tool'?[cfg.binding].filter(Boolean):configRows(cfg.tools);
+      for(const item of current)select.append(new Option(item,item,true,true));
+      if(kind==='tool')read('binding',select);
+      else readers.tools=()=>Array.from(select.selectedOptions).map(option=>option.value);
+      const status=text(host,'small', '工具参数使用上游 JSON 对象，留空时传入空对象。','hint');
+      api('workflows/tools/mcp').then(({bindings})=>{
+        for(const [id,label] of Object.entries(bindings)) {
+          const option=Array.from(select.options).find(item=>item.value===id);
+          if(option)option.textContent=label;
+          else select.append(new Option(label,id));
+        }
+        const invalid=current.filter(id=>!Object.hasOwn(bindings,id));
+        for(const option of select.options)if(invalid.includes(option.value))option.textContent='授权已失效 · '+option.value;
+        if(invalid.length)status.textContent='已保存的工具绑定失效。请重新授权或选择可用工具。';
+        else if(!Object.keys(bindings).length)status.textContent='工作区暂无授权的只读 MCP 工具。';
+      }).catch(error=>{status.textContent=error.message;});
     }
     if(kind==='aggregate') {
-      const sources=[];
-      editableRows(host,'聚合来源',cfg.sources || [],(row,ref)=>{
+      const mode=control(host,'汇合方式','select',cfg.mode || 'list',{list:'列表聚合',exclusive:'互斥分支 · 单值',object:'命名对象'});
+      read('mode',mode,value=>value==='list'&&!cfg.mode?undefined:value);
+      const valueType=control(host,'汇合输出类型','select',cfg.value_type || 'text',valueTypes);
+      read('value_type',valueType,value=>mode.value==='exclusive'?value:undefined);
+      const sources=[], entries=[];
+      const sourceList=element('div'), namedList=element('div');
+      host.append(sourceList,namedList);
+      editableRows(sourceList,'聚合来源',cfg.sources || [],(row,ref)=>{
         const input=refField(row,'上游变量',refs,ref);
         return ()=>input.value;
       },()=>'',12,sources,ref=>refs.find(item=>item.ref===ref)?.label || ref || '选择来源');
-      readers.sources=sources[0];
-      read('empty',control(host,'缺失或跳过的来源','select',cfg.empty,{omit:'省略',null:'保留 null',error:'报错'}));
-      text(host,'p','按来源顺序生成列表。','hint');
+      editableRows(namedList,'命名来源',cfg.entries || [],(row,item)=>{
+        const name=control(row,'结果键','input',item.name);
+        name.maxLength=40;name.dataset.configKey='entries';
+        const source=refField(row,'上游变量',refs,item.source);
+        return ()=>({name:name.value.trim(),source:source.value});
+      },()=>({name:'',source:''}),12,entries,item=>item.name || '命名来源');
+      readers.sources=draft=>mode.value==='object'?undefined:sources[0](draft);
+      readers.entries=draft=>mode.value==='object'?entries[0](draft):undefined;
+      const empty=control(host,'缺失的来源','select',cfg.empty,{omit:'省略',null:'保留 null',error:'报错'});
+      read('empty',empty,value=>mode.value==='exclusive'?'omit':value);
+      const hint=text(host,'p','','hint');
+      const update=()=>{
+        valueType.closest('label').hidden=mode.value!=='exclusive';
+        empty.closest('label').hidden=mode.value==='exclusive';
+        sourceList.hidden=mode.value==='object';
+        namedList.hidden=mode.value!=='object';
+        hint.textContent=mode.value==='exclusive'?'读取本次激活分支的一个同类型值。':
+          mode.value==='object'?'按唯一键收集连接的上游结果。缺失值按所选规则处理。':'按配置或连线顺序收集本轮结果。';
+      };
+      update();mode.addEventListener('input',update);
     }
     if(kind==='assign') {
       read('name',control(host,'目标变量名','input',cfg.name));
@@ -302,9 +591,30 @@ window.WorkflowNodeUI = (() => {
       const limit=control(host,'检索条数（1–8）','input',cfg.limit);
       limit.type='number';limit.min=1;limit.max=8;limit.required=true;
       read('limit',limit,(value,draft)=>draft?value:Number(value));
-      text(host,'p','使用运行时选定且有权限访问的资料库。','hint');
+      const library=control(host,'知识库','select',cfg.library || 'default',
+        {default:'所选资料范围的默认知识库',...(cfg.library && cfg.library!=='default'?{[cfg.library]:'已保存的知识库 · '+cfg.library}:{})});
+      read('library',library,value=>value==='default'&&!cfg.library?undefined:value);
+      const status=text(host,'p','','hint');
+      api('knowledge/libraries','GET',undefined,undefined,AnalysisMode.capture()).then(result=>{
+        for(const item of result.items.filter(item=>item.id!=='default')) {
+          const existing=Array.from(library.options).find(option=>option.value===item.id);
+          if(existing)existing.textContent=item.name;
+          else library.append(new Option(item.name,item.id));
+        }
+        if(cfg.library && cfg.library!=='default' && !result.items.some(item=>item.id===cfg.library)) {
+          status.textContent='当前资料范围无法访问已绑定知识库。请核对授权或重新选择。';
+        }
+      }).catch(error=>{status.textContent=error.message;});
+      for(const [key,label] of [['as_of','截止日期（默认运行日）'],['start_date','起始日期（可留空）']]) {
+        const day=control(host,label,'input',cfg[key]);day.type='date';day.value=cfg[key] || '';
+        read(key,day,value=>value || undefined);
+      }
+      for(const [key,label,max] of [['stock_code','股票代码过滤（可留空）',80],['entity','实体过滤（可留空）',200]]) {
+        const filter=control(host,label,'input',cfg[key]);filter.maxLength=max;
+        read(key,filter,value=>value.trim() || undefined);
+      }
     }
-    if(kind==='document') text(host,'p','变量应为已处理的知识库文件 ID。','hint');
+    if(kind==='document') text(host,'p','从所选资料范围读取已处理的文件，输出提取文本与来源版本。','hint');
     const integer=(key,label,min,max)=>{
       const field=control(host,label,'input',cfg[key]);
       field.type='number';field.min=min;field.max=max;markRequired(field);
@@ -367,7 +677,129 @@ window.WorkflowNodeUI = (() => {
     return draft=>Object.fromEntries(Object.entries(readers).map(([name,get])=>[name,get(draft)]).filter(([,value])=>value!==undefined));
   }
   function references(config) {
-    return [config?.source,...configRows(config?.sources),...Array.from(String(config?.template || '').matchAll(/\{\{\s*([\w-]+\.[\w-]+)\s*\}\}/g),match=>match[1])].filter(Boolean);
+    const templates=[config?.template,config?.system,config?.assistant];
+    return [config?.source,config?.context,...configRows(config?.sources),...configRows(config?.entries).map(entry=>entry.source),...templates.flatMap(value=>
+      Array.from(String(value || '').matchAll(/\{\{\s*([\w-]+\.[\w-]+)\s*\}\}/g),match=>match[1]))].filter(Boolean);
+  }
+  const documentStatus={pending:'待处理',processing:'处理中',review:'待审核',ready:'可读取',failed:'处理失败'};
+  function runFields(host, specs, values, {context, changed, idPrefix='', showPrefill=false}={}) {
+    const inputs=new Map();
+    const fileInputs=[];
+    let generation=0;
+    for(const spec of configRows(specs)) {
+      if(spec.prefill && !showPrefill)continue;
+      const json=['object','list'].includes(spec.type), multiple=spec.type==='file_list', file=files(spec.type);
+      const choice=spec.widget==='select';
+      const options=spec.type==='boolean'?{'':'未填写',true:'是',false:'否'}:choice?{'':'请选择',
+        ...Object.fromEntries((spec.options || []).map(value=>[value,value]))}:file?{'':'选择已处理的文件'}:null;
+      const label=(spec.label || spec.name)+(spec.prefill?' · 预填':spec.required?' · 必填':'');
+      const field=control(host,label,options?'select':json || spec.widget==='long'?'textarea':'input','',options);
+      if(idPrefix)field.id=idPrefix+spec.name;
+      field.name=spec.name;
+      if(spec.type==='number'){field.type='number';field.step='any';}
+      if(spec.required)field.setAttribute('aria-required','true');
+      if(spec.description)text(field.parentElement,'small',spec.description,'hint');
+      if(json)field.placeholder=spec.type==='list'?'JSON 列表':'JSON 对象';
+      if(spec.prefill)field.disabled=true;
+      const value=spec.prefill?spec.default:values[spec.name] ?? spec.default;
+      const raw=value===undefined?'':typeof value==='string'?value:JSON.stringify(value);
+      let fileInput;
+      if(file) {
+        field.multiple=multiple;
+        const status=text(field.parentElement,'small','正在读取文件状态…','hint');
+        fileInput={field,status,multiple,raw};
+        fileInputs.push(fileInput);
+      } else field.value=raw;
+      function rawValue() {
+        return multiple?JSON.stringify(Array.from(field.selectedOptions).map(option=>option.value).filter(Boolean)):field.value;
+      }
+      inputs.set(spec.name,{spec,field,rawValue});
+      field.addEventListener('input',()=>{
+        field.removeAttribute('aria-invalid');
+        const value=rawValue();
+        if(fileInput)fileInput.raw=value;
+        changed?.(spec.name,value);
+      });
+    }
+    if(fileInputs.length) {
+      const refresh=text(host,'button','刷新文件状态','btn tiny');
+      refresh.type='button';refresh.onclick=()=>loadFiles();
+    }
+    async function loadFiles(reset=false) {
+      if(!fileInputs.length)return;
+      const requested=++generation, selected=context();
+      for(const item of fileInputs) {
+        item.field.disabled=true;
+        item.status.textContent='正在读取所选范围默认知识库的文件…';
+        if(reset)item.raw='';
+      }
+      try {
+        const docs=[];
+        let offset=0;
+        do {
+          const page=await api('knowledge/documents?limit=100&offset='+offset,'GET',undefined,undefined,selected);
+          if(requested!==generation || !host.isConnected)return;
+          docs.push(...page.items);offset+=page.items.length;
+          if(!page.items.length || offset>=page.total)break;
+        } while(true);
+        for(const item of fileInputs) {
+          const {field,status,multiple,raw}=item;
+          const stored=multiple?parseStored(raw):[raw].filter(Boolean);
+          const selectedIds=Array.isArray(stored)?stored:[];
+          field.replaceChildren(...(multiple?[]:[new Option('选择已处理的文件','')]));
+          for(const doc of docs) {
+            const option=new Option(doc.filename+' · '+(documentStatus[doc.status] || doc.status)+' · '+(doc.hash || doc.id).slice(0,8),doc.id);
+            option.disabled=doc.status!=='ready';
+            option.selected=!option.disabled && selectedIds.includes(doc.id);
+            field.append(option);
+          }
+          const available=Array.from(field.options).some(option=>option.value && !option.disabled);
+          field.disabled=false;
+          status.textContent=selectedIds.some(id=>!Array.from(field.options).some(option=>option.value===id&&!option.disabled))?
+            '原文件不可访问或尚未处理，请重新选择。':available?
+            (multiple?'最多选择 5 个已处理文件。':'请选择已处理文件。'):'请先在所选范围的默认知识库添加并处理文件。';
+          if(reset)changed?.(field.name,'');
+        }
+      } catch(error) {
+        if(requested!==generation)return;
+        for(const {status} of fileInputs)status.textContent=error.message;
+      }
+    }
+    function parseStored(raw) {
+      try {return JSON.parse(raw);} catch(_){return null;}
+    }
+    function issueAt(name) {
+      const input=inputs.get(name);
+      if(!input || input.spec.prefill)return false;
+      for(let parent=input.field.closest('details');parent;parent=parent.parentElement.closest('details'))parent.open=true;
+      input.field.setAttribute('aria-invalid','true');input.field.focus();
+      return true;
+    }
+    function read() {
+      const parameters=Object.create(null);
+      for(const [name,{spec,field,rawValue}] of inputs) {
+        if(spec.prefill)continue;
+        const raw=rawValue(), file=files(spec.type), label=spec.label || name;
+        try {
+          if(file && field.disabled)throw Error(label+'的文件状态尚不可用');
+          if(raw==='' || spec.type==='file_list' && raw==='[]' && spec.required) {
+            if(spec.required && (spec.default===undefined || spec.default===''))throw Error('请填写 '+label);
+            continue;
+          }
+          const value=['list','object','boolean','number','file_list'].includes(spec.type)?JSON.parse(raw):raw;
+          if(spec.type==='file_list' && value.length>5)throw Error(label+'最多选择 5 个文件');
+          validateValue(spec,value);
+          parameters[name]=value;
+        } catch(error) {
+          issueAt(name);
+          if(error instanceof SyntaxError)throw Error(label+'的输入格式无效');
+          throw error;
+        }
+      }
+      if(new TextEncoder().encode(JSON.stringify(parameters)).length>12000)throw Error('参数合计超过 12 KB。');
+      return parameters;
+    }
+    return {read, loadFiles, issueAt};
   }
   function humanAction(host, task, events, submit) {
     if(task?.status.state!=='working')return;
@@ -407,6 +839,7 @@ window.WorkflowNodeUI = (() => {
     };
     host.append(form);
   }
-  return {groups, icon, label, appearance, isVariable, needsLibrary, variableTypes, sourceTypes, branched, ports, inputPorts, outputs,
-    defaults, summary, settings, types, references, upstream, humanAction};
+  return {groups, icon, label, appearance, isVariable, flowName, needsLibrary, variableTypes, sourceTypes, branched, ports, inputPorts, outputs,
+    defaults, summary, settings, types, references, upstream, humanAction, runFields, scheduleDefaults, triggerLabel,
+    entryKind, entryNames, githubEvents, startConfig};
 })();

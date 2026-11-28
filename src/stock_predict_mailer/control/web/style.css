@@ -2619,6 +2619,13 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-p
 #desktop-workflow-validation[role="button"] { cursor: pointer; }
 .workflow-run-dialog [data-workflow-run-fields] { display: grid; gap: 8px; }
 .workflow-run-dialog label { display: grid; gap: 4px; }
+.workflow-trigger-status { display: grid; gap: 3px; padding: 7px 9px; color: var(--ink-2); }
+.workflow-trigger-status small { line-height: 1.4; }
+#workflow-node-library [data-workflow-other-contract] { display: block; width: 100%; margin: 6px 0; }
+#workflow-node-library [data-workflow-other-contract][hidden] { display: none; }
+#workflow-node-library button[data-analysis-only] { display: grid; grid-template-columns: auto 1fr; }
+#workflow-node-library button[data-analysis-only] small { grid-column: 2; white-space: normal; }
+#workflow-canvas-contract { flex: none; }
 
 #knowledge-library-cards { display: contents; }
 .knowledge-create-main { padding-block: 24px 48px; }

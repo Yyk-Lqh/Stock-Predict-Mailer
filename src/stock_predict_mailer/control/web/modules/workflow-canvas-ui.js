@@ -278,7 +278,7 @@ window.WorkflowCanvasUI = (() => {
       if(node){
         api.select(node.id);
         showMenu([['运行此步骤','',()=>api.debug(node),api.debugReason(node)],
-          ['更改节点','',()=>api.replace(node,anchor),node.data.type==='input'?'流程入口需保留':''],
+          ['更改节点','',()=>api.replace(node,anchor)],
           ['拷贝','Ctrl/Cmd + C',()=>saveCopy(node)],['复制','Ctrl/Cmd + D',()=>api.duplicate(node)],
           ['删除','Delete',()=>api.remove(node.id)]],anchor);
       } else {

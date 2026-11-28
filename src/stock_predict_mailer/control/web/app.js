@@ -476,11 +476,25 @@ document.addEventListener('click', event => {
 
 /* ---------- load ---------- */
 let configRead = 0;
+let consoleConfigState = 'loading';
 async function refresh() {
   const revision = ++configRead;
-  const values = await Promise.all([api('models'), api('mcp'), api('agents'), api('settings')]);
+  consoleConfigState = 'loading';
+  window.DesktopWorkbench?.modelCatalogChanged();
+  let values;
+  try {
+    values = await Promise.all([api('models'), api('mcp'), api('agents'), api('settings')]);
+  } catch (error) {
+    if (revision === configRead) {
+      consoleConfigState = 'failed';
+      window.DesktopWorkbench?.modelCatalogChanged();
+    }
+    throw error;
+  }
   if (revision !== configRead) return;
   [profiles, servers, endpoints, settings] = values;
+  consoleConfigState = 'ready';
+  window.DesktopWorkbench?.modelCatalogChanged();
   renderModels();
   renderServers();
   renderSettings();

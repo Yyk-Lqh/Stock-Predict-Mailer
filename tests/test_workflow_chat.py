@@ -48,6 +48,21 @@ class WorkflowChatTests(unittest.TestCase):
     def history(self, flow):
         return self.client.get(f"{BASE}/{flow['id']}/runs", headers=MODE).json()["items"]
 
+    def test_prediction_chat_delivery_requires_this_runs_explicit_authorization(self):
+        self.access()
+        settings = self.server.store.settings()
+        settings["mail"].update(transport="file", recipient_allowlist=["qa@example.invalid"], allow_synthetic=True)
+        self.server.store.save_settings(settings)
+        flow = self.save("邮件回执", inputs={"prediction": True, "notify": False, "recipients": False})
+        endpoint = f"{BASE}/{flow['id']}/runs"
+        denied = self.client.post(endpoint, headers=MODE, json=self.payload(flow, notify=True, recipients=["other@example.invalid"]))
+        self.assertEqual(denied.status_code, 403)
+        task = self.terminal(self.submit(flow, self.payload(flow, notify=True, recipients=["qa@example.invalid"])))
+        self.assertEqual(task["artifacts"][0]["parts"][0]["data"]["mail"]["status"], "simulated")
+        later = self.terminal(self.submit(flow, self.payload(flow, recipients=["qa@example.invalid"])))
+        self.assertEqual(later["status"]["state"], "completed")
+        self.assertIsNone(later["artifacts"][0]["parts"][0]["data"]["mail"])
+
     def test_canvas_annotations_follow_the_owner_and_revision_without_changing_execution(self):
         owner_key = self.access()
         value = graph()

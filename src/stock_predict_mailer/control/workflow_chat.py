@@ -25,6 +25,8 @@ FIELDS = {
     "goal": {"label": "分析目标", "type": "choice", "options": {"overview": "综合解读", "risk": "风险分析", "comparison": "历史预测对比"}},
     "knowledge_query": {"label": "知识库检索问题", "type": "text"},
     "knowledge_to_model": {"label": "允许向模型提供检索证据", "type": "boolean"},
+    "notify": {"label": "授权本次邮件交付", "type": "boolean"},
+    "recipients": {"label": "已授权收件人", "type": "lines"},
 }
 DEFAULT_INPUTS = {"prediction": True, "context": False, "chart_data": False, "constraints": False,
                   "knowledge_query": False, "knowledge_to_model": False}

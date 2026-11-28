@@ -168,6 +168,11 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
         if key not in starts:
             issues.append(issue("UNREACHABLE", "节点没有可达的上游，请连接到流程入口", node=key))
     outputs = {key for key, node in nodes.items() if node.get("type") in (("output", "answer") if typed else ("report",))}
+    if typed and len(starts) == 1:
+        entry = nodes[starts[0]].get("config", {})
+        if any(name in entry for name in ("schedule",)):
+            issues.extend(issue("DELIVERY", "直接回复需要手动入口，请为自动触发流程使用输出节点", node=key)
+                          for key in outputs if nodes[key]["type"] == "answer")
     if not debug and (not outputs or not typed and len(outputs) != 1):
         issues.append(issue("OUTPUT", "变量流程至少需要一个输出或直接回复节点" if typed else "分析流程需要且仅需要一个报告节点"))
     if strict and typed and order and not any(item["severity"] == "error" for item in issues):

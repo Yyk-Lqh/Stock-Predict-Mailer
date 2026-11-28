@@ -31,6 +31,9 @@ SYSTEM_STEPS = ("prediction", "evidence", "forecast", "knowledge", "context", "m
 SYSTEM_TYPES = ("input", "validation", "forecast", "knowledge", "retrieval", "analysis", "merge", "chart", "report", "delivery")
 STEP_ID = dict(zip(SYSTEM_STEPS, ("input", "validate", "forecast", "knowledge", "tools", "main", "merge", "charts", "report", "mail"), strict=True))
 CONDITIONS = {"always": "始终", "has_facts": "有已校验事实", "no_facts": "没有已校验事实", "notify": "启用邮件通知", "no_notify": "未启用邮件通知"}
+TRIGGERS = {
+    "schedule": {"label": "定时触发", "available": True, "reason": "每日按所选时区运行保存的变量流程"},
+}
 PASS_THROUGH = {"forecast", "knowledge", "retrieval", "merge", "chart", "database", "tool"}
 TEST_BLOCKED = {"forecast", "delivery"}
 _IDENT = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -71,7 +74,7 @@ def catalog():
         "knowledge-retrieval-v2": {"label": "Agent 知识检索",
                                    "reason": "缺少 Agent 知识库和对应查询执行器。可使用经典知识检索。"},
     }
-    return {"nodes": nodes, "unavailable_nodes": unavailable_nodes, "conditions": CONDITIONS, "system": graph}
+    return {"nodes": nodes, "unavailable_nodes": unavailable_nodes, "triggers": TRIGGERS, "conditions": CONDITIONS, "system": graph}
 
 
 def graph_error(message, node=None):

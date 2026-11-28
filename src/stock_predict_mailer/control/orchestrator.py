@@ -266,10 +266,13 @@ class Orchestrator:
                         "knowledge_scope": workflow_ref["choices"].get("knowledge_scope")}}
             variables = workflow and workflow.get("variables")
             if variables:
+                from .workflow_entry import kind
                 from .workflow_values import prepare
 
                 if not owner:
                     raise ServiceError("FORBIDDEN", "变量流程运行需要所属工作区")
+                if kind(workflow["graph"]) != "manual" and not (workflow_ref and workflow_ref.get("trigger")):
+                    raise ServiceError("WORKFLOW_TRIGGER_REQUIRED", "请保存版本后从流程配置的触发入口运行")
                 request = {**prepare(workflow["graph"], raw, knowledge_owner, self.knowledge), "_mode": mode}
             else:
                 request = self.prepare(raw, owner, knowledge_owner=knowledge_owner, mode=mode)

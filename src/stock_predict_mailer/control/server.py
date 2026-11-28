@@ -36,6 +36,7 @@ from .orchestrator import Orchestrator
 from .store import Store
 from .task_records import listing as task_records
 from .workflow_chat import WorkflowChat
+from .workflow_schedule import WorkflowSchedule
 
 STATIC = Path(__file__).with_name("web")
 BROWSER_MEMORY_MAX_AGE = 365 * 24 * 60 * 60
@@ -45,6 +46,7 @@ def make_server(root, port=8767, master_key=None, market=None):
     store = Store(root, master_key)
     engine = Orchestrator(store)
     workflow_chat = WorkflowChat(engine)
+    schedules = WorkflowSchedule(workflow_chat)
     knowledge_sources = KnowledgeSources(engine.knowledge)
     market = MarketFeed(store.root) if market is None else market
     session, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -252,6 +254,12 @@ def make_server(root, port=8767, master_key=None, market=None):
                         elif len(route) == 2 and route[1] == "runs" and method == "POST":
                             body = self.body()
                             self.output(workflow_chat.submit(owner, route[0], body, knowledge_owner=self.knowledge_owner), 202)
+                        elif route[1:] == ["schedule"] and method == "GET":
+                            self.output(schedules.status(owner, route[0]))
+                        elif route[1:] == ["schedule"] and method == "PUT":
+                            self.output(schedules.set(owner, route[0], self.body()))
+                        elif route[1:] == ["schedule", "test"] and method == "POST":
+                            self.output(schedules.test(owner, route[0], self.body()), 202)
                         else:
                             raise ServiceError("NOT_FOUND", "流程对话接口不存在")
                     elif method == "GET" and parts[2:] == ["catalog"]:
@@ -734,9 +742,16 @@ def make_server(root, port=8767, master_key=None, market=None):
             except Exception:
                 self.output({"error": {"code": "INTERNAL_ERROR", "message": "本地操作失败，请检查配置或工作区", "retryable": False}}, 500)
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    class ConsoleServer(ThreadingHTTPServer):
+        def server_close(self):
+            schedules.close()
+            super().server_close()
+
+    server = ConsoleServer(("127.0.0.1", port), Handler)
     server.store, server.engine = store, engine
     server.knowledge_sources = knowledge_sources
+    server.workflow_schedules = schedules
+    schedules.worker.start()
     return server
 
 

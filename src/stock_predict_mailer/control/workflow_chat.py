@@ -8,12 +8,13 @@ from datetime import datetime
 
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
+from . import workflow_entry
 from .execution import PRESETS
 from .memory import LOCAL_KNOWLEDGE_OWNER
 from .modes import PROFESSIONAL, TASK_MODE_SQL
 from .workflow import STEP_ID, check_system_analysis, freeze, workflow_issues
 from .workflow_annotations import canvas_details
-from .workflow_values import bind_fields, dataflow, needs_knowledge
+from .workflow_values import bind_fields, dataflow, needs_knowledge, prepare
 from .workflow_wiring import WiringError, draft_graph, issue
 
 FIELDS = {
@@ -80,6 +81,12 @@ class WorkflowChat:
                     owner TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, graph_version TEXT NOT NULL,
                     body TEXT NOT NULL, PRIMARY KEY(owner,id,revision));
                 CREATE INDEX IF NOT EXISTS workflow_definition_graph ON workflow_definitions(owner,graph_version,id);
+                CREATE TABLE IF NOT EXISTS workflow_schedules (
+                    owner TEXT NOT NULL, flow TEXT NOT NULL, revision TEXT NOT NULL,
+                    next_at REAL, last_at REAL, last_status TEXT, last_task TEXT, last_error TEXT,
+                    PRIMARY KEY(owner, flow));
+                CREATE INDEX IF NOT EXISTS workflow_schedules_due ON workflow_schedules(next_at)
+                    WHERE next_at IS NOT NULL;
             """)
 
     def system(self):
@@ -110,8 +117,12 @@ class WorkflowChat:
         with self.store.db() as con:
             rows = con.execute("""SELECT body FROM workflow_definitions WHERE rowid IN (
                 SELECT max(rowid) FROM workflow_definitions WHERE owner=? GROUP BY id) ORDER BY rowid DESC""", (owner,)).fetchall()
+            enabled = dict(con.execute("SELECT flow,revision FROM workflow_schedules WHERE owner=? AND next_at IS NOT NULL", (owner,)))
         flows = [self.system(), *(json.loads(row[0]) for row in rows)]
         for flow in flows:
+            flow["chat_start"] = workflow_entry.kind(flow["graph"]) == "manual"
+            if flow["id"] in enabled:
+                flow["schedule_revision"] = enabled[flow["id"]]
             try:
                 if flow.get("draft_edits"):
                     raise WiringError([issue("NODE_DRAFT", "请先保存节点参数", node=node) for node, _ in flow["draft_edits"]])
@@ -238,7 +249,25 @@ class WorkflowChat:
                             (owner, value["id"], value["revision"], value["graph_version"], json.dumps(value, ensure_ascii=False)))
             return value
 
-    def submit(self, owner, flow_id, raw, *, knowledge_owner=None):
+    def current(self, owner, flow_id, revision):
+        flow = self.get(owner, flow_id)
+        if flow["revision"] != revision:
+            raise ServiceError("WORKFLOW_CONFLICT", "流程版本已更新，请重新打开画布")
+        return flow
+
+    def validate_trigger(self, owner, flow, kind, *, request=None):
+        config = workflow_entry.config(flow["graph"], kind)
+        if config is None or flow.get("draft") or flow.get("draft_edits"):
+            raise ServiceError("INVALID_WORKFLOW", "请先保存可运行的触发流程版本")
+        spec = freeze(self.submission(flow, "trigger-check"), self.engine, self.store.settings())
+        if kind == "schedule":
+            request = {"message": config.get("message", "")}
+        if request is not None:
+            scope = workflow_entry.knowledge_owner(owner, config, default="local" if kind == "schedule" else "private")
+            prepare(spec["graph"], request, scope, self.engine.knowledge)
+        return config
+
+    def submit(self, owner, flow_id, raw, *, knowledge_owner=None, trigger=None):
         if set(raw) - {"revision", "key", "message", "parameters", "model_id", "tools", "reasoning_effort"}:
             raise ServiceError("INVALID_INPUT", "提交包含未知字段")
         effort = raw.get("reasoning_effort")
@@ -249,6 +278,10 @@ class WorkflowChat:
                 or not isinstance(message, str) or len(message.strip()) > 4000 or not isinstance(params, dict)):
             raise ServiceError("INVALID_INPUT", "需要流程版本、提交标识、参数以及最多 4000 字的需求")
         flow = self.get(owner, flow_id, revision)
+        entry_kind = workflow_entry.kind(flow["graph"])
+        actual = "manual" if trigger is None else trigger["kind"].removesuffix("_test")
+        if entry_kind != actual:
+            raise ServiceError("WORKFLOW_TRIGGER_REQUIRED", "请从此流程版本配置的入口运行")
         if flow.get("draft_edits"):
             raise WiringError([issue("NODE_DRAFT", "请先保存节点参数", node=node) for node, _ in flow["draft_edits"]])
         if flow.get("draft"):
@@ -270,6 +303,8 @@ class WorkflowChat:
             ref = {"id": flow_id, "name": flow["name"], "revision": revision,
                    "input": {"message": message.strip(), "parameters": params},
                    "choices": {field: raw[field] for field in ("model_id", "tools", "reasoning_effort") if field in raw}}
+            if trigger is not None:
+                ref["trigger"] = trigger
             request = {**({"parameters": params} if variables else params), **ref["choices"], "message": message.strip(), "conversation_id": cid,
                        "workflow": self.submission(flow, key)}
             if callable(knowledge_owner):
@@ -330,6 +365,8 @@ class WorkflowChat:
                   "version": flow.get("revision", workflow["version"]), "graph_version": workflow["version"],
                   "summary": (provided or {}).get("message", "")[:140] or brief.get("subject") or "历史分析",
                   "started_at": workflow.get("started_at")}
+        if "trigger" in flow:
+            result["trigger"] = flow["trigger"]
         if result["started_at"] and task["status"]["state"] in ("completed", "failed", "canceled"):
             started = datetime.fromisoformat(result["started_at"])
             result["duration_ms"] = max(0, round((datetime.fromisoformat(task["status"]["timestamp"]) - started).total_seconds() * 1000))

@@ -9,7 +9,7 @@ from collections import defaultdict
 from datetime import date
 
 from ..agent_service.contracts import ServiceError, decode, utcnow
-from . import workflow_expression, workflow_http
+from . import workflow_expression, workflow_http, workflow_schedule
 from .execution import LABELS, PRESETS
 from .models import valid_workflow_parameter
 
@@ -39,7 +39,7 @@ KINDS = {
     "http": ("HTTP 请求", "请求后端已授权的 HTTPS 目标"),
 }
 CONFIG = {
-    "input": {"fields"}, "classifier": {"source", "cases", "fallback"}, "branch": {"source", "cases", "fallback"},
+    "input": {"fields", "schedule"}, "classifier": {"source", "cases", "fallback"}, "branch": {"source", "cases", "fallback"},
     "template": {"template"}, "aggregate": {"sources", "entries", "empty", "mode", "value_type"}, "assign": {"source", "name", "value_type"},
     "extract": {"source", "fields"}, "document": {"source", "mode"}, "list": {"source", "operation", "start", "end", "value"},
     "knowledge": {"source", "limit", "library", "as_of", "start_date", "stock_code", "entity"},
@@ -260,6 +260,12 @@ def validate_config(kind, config, key):
         declared = config["fields"]
         if any(field["name"] == "value" for field in declared if field["type"] in FILE_TYPES):
             error(key, "文件引用不能使用通用依赖端口 value", field="value")
+        if "schedule" in config:
+            try:
+                workflow_schedule.validate(config["schedule"])
+            except ServiceError as exc:
+                error(key, exc.message, field="schedule")
+            bind_fields(declared, {}, key, "INVALID_WORKFLOW")
     if kind in ("llm", "analysis") and "fields" in config:
         if (config.get("format") != "json" or not fields(config, key)
                 or any(field["name"] == "value" for field in config["fields"])):

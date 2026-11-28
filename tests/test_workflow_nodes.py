@@ -374,6 +374,107 @@ class VariableWorkflowTests(unittest.TestCase):
         invalid = next(event for event in self.events(wrong) if event["kind"] == "extraction")
         self.assertEqual(invalid["invalid"], ["items"])
 
+    def test_llm_binding_parameters_roles_context_and_runtime_errors(self):
+        from stock_predict_mailer.control.workflow import workflow_issues
+
+        owner = self.server.engine.memory.owner(self.access())
+        kb = self.server.engine.knowledge
+        doc = kb.upload(owner, "context.txt", b"Steel inventory changed during October.",
+                        {"document_date": "2026-10-01", "available_date": "2026-10-01"})
+        self.assertEqual(kb.process_one()["status"], "ready")
+        store = self.server.store
+        base_model = {"provider": "openai_compatible", "api_key": "test-only", "input_usd_per_million": 0.0,
+                      "output_usd_per_million": 0.0, "base_url": "http://127.0.0.1:1/v1"}
+        a = store.put("models", {**base_model, "name": "Model A", "model": "served-a",
+                                 "supported_parameters": ["temperature", "top_p", "max_tokens", "response_format"]})
+        b = store.put("models", {**base_model, "name": "Model B", "model": "served-b", "supported_parameters": ["max_tokens"]})
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[]),
+            node("search", "knowledge", source="start.message", as_of="2026-10-10", limit=1),
+            node("model", "llm", model=a["id"], template="Q {{start.message}}", system="System {{start.message}}",
+                 assistant="Example", context="search.hits", parameters={"temperature": 0, "top_p": .4, "max_tokens": 71},
+                 format="json", fields=[{"name": "count", "type": "number", "required": True, "description": "Item count"}]),
+            node("out", "output", source="model.count", format="json"),
+        ], "edges": [edge("start", "search"), edge("search", "model"), edge("model", "out")]}
+        flow = self.save("模型参数与来源", graph)
+        model_config = graph["nodes"][2]["data"]["config"]
+
+        def response(content):
+            return {"choices": [{"message": {"content": content}}]}
+
+        def run(flow):
+            return self.terminal(self.submit(flow, {"revision": flow["revision"], "key": uuid.uuid4().hex,
+                                                   "message": "Steel inventory", "parameters": {}, "model_id": b["id"]}))
+
+        with patch("stock_predict_mailer.control.models.request_json", new=AsyncMock(
+                side_effect=[response('{"count":0}'), response('{"count":2}'), response("invalid"),
+                             response("{}"), response('{"count":false}')])) as transport:
+            task = run(flow)
+            self.assertEqual(self.result(task), 0)
+            payload = transport.call_args.args[1]
+            self.assertEqual((payload["model"], payload["temperature"], payload["top_p"], payload["max_tokens"]),
+                             ("served-a", 0, .4, 71))
+            self.assertEqual(payload["response_format"], {"type": "json_object"})
+            self.assertEqual([item["role"] for item in payload["messages"]], ["system", "assistant", "user", "user"])
+            self.assertIn("System Steel inventory", payload["messages"][0]["content"])
+            self.assertIn("Item count", payload["messages"][-1]["content"])
+            self.assertIn(doc["id"], payload["messages"][2]["content"])
+            events = self.events(task)
+            context = next(item for item in events if item["kind"] == "model_context")
+            self.assertEqual(context["citations"][0]["document_id"], doc["id"])
+            model = next(item for item in events if item["kind"] == "model")
+            self.assertEqual((model["model_id"], model["parameters"]["temperature"], model["response_mode"]),
+                             (a["id"], 0, "native_json"))
+            self.assertNotIn("test-only", str(events))
+
+            model_config["model"] = b["id"]
+            issues = workflow_issues({"mode": "custom", "key": "check", "graph": graph}, self.server.engine, store.settings())
+            self.assertTrue(any(item.get("field") == "parameters.temperature" for item in issues))
+            model_config.pop("model")
+            model_config.pop("parameters")
+            inherited = self.save("继承入口所选模型", graph)
+            self.assertEqual(self.result(run(inherited)), 2)
+            payload = transport.call_args.args[1]
+            self.assertEqual(payload["model"], "served-b")
+            self.assertNotIn("response_format", payload)
+            self.assertNotIn("temperature", payload)
+            bad_json, missing, wrong = [run(inherited) for _ in range(3)]
+        self.assertEqual(bad_json["metadata"]["error"]["code"], "WORKFLOW_MODEL_JSON")
+        self.assertIn("请填写", missing["metadata"]["error"]["message"])
+        self.assertIn("类型不匹配", wrong["metadata"]["error"]["message"])
+        for task in (missing, wrong):
+            self.assertTrue(any(item.get("field") == "count" and item.get("step") == "model" for item in self.events(task)))
+
+        model_config["model"] = a["id"]
+        a["enabled"] = False
+        store.put("models", a, a["id"])
+        issues = workflow_issues({"mode": "custom", "key": "check", "graph": graph}, self.server.engine, store.settings())
+        self.assertEqual(issues[0]["field"], "model")
+        self.assertIn("停用", issues[0]["message"])
+        model_config["model"] = "missing"
+        issues = workflow_issues({"mode": "custom", "key": "check", "graph": graph}, self.server.engine, store.settings())
+        self.assertEqual(issues[0]["code"], "WORKFLOW_PROFILE")
+
+    def test_system_analysis_uses_the_main_role_model_without_workspace_default(self):
+        self.access()
+        store = self.server.store
+        settings = store.settings()
+        settings["default_model_id"] = None
+        store.save_settings(settings)
+        empty = self.client.get(BASE, headers=MODE)
+        self.assertEqual(empty.status_code, 200, empty.text)
+        self.assertFalse(empty.json()["items"][0]["runnable"])
+        settings["agents"]["main"]["model_id"] = self.f.model["id"]
+        store.save_settings(settings)
+        flow = next(item for item in self.client.get(BASE, headers=MODE).json()["items"] if item["mode"] == "system")
+        self.assertTrue(flow["runnable"], flow.get("reason"))
+        prediction = MockPredictionAdapter().fetch()
+        task = self.terminal(self.submit(flow, {"revision": flow["revision"], "key": uuid.uuid4().hex,
+                                               "message": "核对", "parameters": {"prediction": prediction}}))
+        self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+        self.assertTrue(any(item.get("model_id") == self.f.model["id"] and item.get("step") == "main" and
+                            item.get("model_source") == "main" for item in self.events(task)))
+
     def test_document_and_knowledge_follow_the_run_scope(self):
         token = self.access()
         memory = self.server.engine.memory

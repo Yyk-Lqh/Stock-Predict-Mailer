@@ -37,6 +37,8 @@ from .store import Store
 from .task_records import listing as task_records
 from .workflow_chat import WorkflowChat
 from .workflow_schedule import WorkflowSchedule
+from .workflow_webhook import BODY_LIMIT as WEBHOOK_BODY_LIMIT
+from .workflow_webhook import WorkflowWebhook
 
 STATIC = Path(__file__).with_name("web")
 BROWSER_MEMORY_MAX_AGE = 365 * 24 * 60 * 60
@@ -47,6 +49,8 @@ def make_server(root, port=8767, master_key=None, market=None):
     engine = Orchestrator(store)
     workflow_chat = WorkflowChat(engine)
     schedules = WorkflowSchedule(workflow_chat)
+    webhooks = WorkflowWebhook(workflow_chat)
+    signed_triggers = {trigger.kind: trigger for trigger in (webhooks,)}
     knowledge_sources = KnowledgeSources(engine.knowledge)
     market = MarketFeed(store.root) if market is None else market
     session, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -146,6 +150,40 @@ def make_server(root, port=8767, master_key=None, market=None):
                 raise ServiceError("INVALID_INPUT", "JSON 顶层须为对象")
             return value
 
+        def webhook(self, method, path, trigger):
+            self.close_connection = True
+            allowed = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
+            hosts, origins = self.headers.get_all("Host", []), self.headers.get_all("Origin", [])
+            if len(hosts) != 1 or hosts[0] not in allowed or len(origins) > 1 or origins and origins[0] not in {"http://" + item for item in allowed}:
+                raise ServiceError("FORBIDDEN", "仅允许本机 Webhook 入口")
+            if method != "POST":
+                self.output({"error": {"code": "METHOD_NOT_ALLOWED", "message": "Webhook 只接收 POST"}}, 405)
+                return
+            parsed = urlsplit(self.path)
+            limit = WEBHOOK_BODY_LIMIT
+            lengths = self.headers.get_all("Content-Length", [])
+            if (parsed.query or self.headers.get_all("Transfer-Encoding") or len(lengths) != 1
+                    or not re.fullmatch(r"[0-9]{1,7}", lengths[0]) or not 1 <= int(lengths[0]) <= limit
+                    or self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json"):
+                raise ServiceError("INVALID_INPUT", f"Webhook 需要不超过 {limit // 1024} KiB 的 JSON 请求体")
+            names = ("X-Workflow-Timestamp", "X-Workflow-Event-Id", "X-Workflow-Signature")
+            headers = [self.headers.get_all(name, []) for name in names]
+            if any(len(values) != 1 for values in headers):
+                raise ServiceError("FORBIDDEN", "Webhook 不可用或签名无效")
+            self.connection.settimeout(5)
+            try:
+                raw = self.rfile.read(int(lengths[0]))
+            except (TimeoutError, ConnectionError):
+                raise ServiceError("INVALID_INPUT", "读取 Webhook 请求体超时或中断") from None
+            if len(raw) != int(lengths[0]):
+                raise ServiceError("INVALID_INPUT", "Webhook 请求体长度不匹配")
+            try:
+                self.output(trigger.receive(path.removeprefix(trigger.path), *(values[0] for values in headers), raw), 202)
+            except ServiceError as exc:
+                statuses = {"FORBIDDEN": 403, "PERMISSION_DENIED": 403, "WORKFLOW_CONFLICT": 409,
+                            "BUSY": 503, "SERVICE_STOPPING": 503}
+                self.output(exc.as_dict(), statuses.get(exc.code, 400))
+
         def do_GET(self):
             self.handle_request("GET")
 
@@ -167,6 +205,10 @@ def make_server(root, port=8767, master_key=None, market=None):
         def handle_request(self, method):
             try:
                 path = urlsplit(self.path).path
+                for trigger in signed_triggers.values():
+                    if path.startswith(trigger.path):
+                        self.webhook(method, path, trigger)
+                        return
                 if method == "GET" and path in ("/", "/app.js", "/memory.js", "/style.css"):
                     # Check Host/Origin even before minting a local session.
                     allowed = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
@@ -260,6 +302,18 @@ def make_server(root, port=8767, master_key=None, market=None):
                             self.output(schedules.set(owner, route[0], self.body()))
                         elif route[1:] == ["schedule", "test"] and method == "POST":
                             self.output(schedules.test(owner, route[0], self.body()), 202)
+                        elif len(route) >= 2 and route[1] in signed_triggers:
+                            trigger, action = signed_triggers[route[1]], route[2:]
+                            if not action and method == "GET":
+                                self.output(trigger.status(owner, route[0]))
+                            elif not action and method == "PUT":
+                                self.output(trigger.set(owner, route[0], self.body()))
+                            elif action == ["rotate"] and method == "POST":
+                                self.output(trigger.rotate(owner, route[0], self.body()))
+                            elif action == ["test"] and method == "POST":
+                                self.output(trigger.test(owner, route[0], self.body()), 202)
+                            else:
+                                raise ServiceError("NOT_FOUND", "触发管理接口不存在")
                         else:
                             raise ServiceError("NOT_FOUND", "流程对话接口不存在")
                     elif method == "GET" and parts[2:] == ["catalog"]:
@@ -751,6 +805,7 @@ def make_server(root, port=8767, master_key=None, market=None):
     server.store, server.engine = store, engine
     server.knowledge_sources = knowledge_sources
     server.workflow_schedules = schedules
+    server.workflow_webhooks = webhooks
     schedules.worker.start()
     return server
 

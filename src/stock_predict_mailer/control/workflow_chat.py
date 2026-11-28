@@ -87,6 +87,14 @@ class WorkflowChat:
                     PRIMARY KEY(owner, flow));
                 CREATE INDEX IF NOT EXISTS workflow_schedules_due ON workflow_schedules(next_at)
                     WHERE next_at IS NOT NULL;
+                CREATE TABLE IF NOT EXISTS workflow_webhooks (
+                    owner TEXT NOT NULL, flow TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL,
+                    revision TEXT NOT NULL, enabled INTEGER NOT NULL, secret BLOB NOT NULL,
+                    PRIMARY KEY(owner, flow));
+                CREATE TABLE IF NOT EXISTS workflow_webhook_events (
+                    endpoint TEXT NOT NULL, event TEXT NOT NULL, digest TEXT NOT NULL,
+                    revision TEXT NOT NULL, task TEXT, PRIMARY KEY(endpoint, event));
+                CREATE INDEX IF NOT EXISTS workflow_webhook_digest ON workflow_webhook_events(endpoint,digest);
             """)
 
     def system(self):
@@ -118,11 +126,14 @@ class WorkflowChat:
             rows = con.execute("""SELECT body FROM workflow_definitions WHERE rowid IN (
                 SELECT max(rowid) FROM workflow_definitions WHERE owner=? GROUP BY id) ORDER BY rowid DESC""", (owner,)).fetchall()
             enabled = dict(con.execute("SELECT flow,revision FROM workflow_schedules WHERE owner=? AND next_at IS NOT NULL", (owner,)))
+            hooks = dict(con.execute("SELECT flow,revision FROM workflow_webhooks WHERE owner=? AND enabled=1", (owner,)))
         flows = [self.system(), *(json.loads(row[0]) for row in rows)]
         for flow in flows:
             flow["chat_start"] = workflow_entry.kind(flow["graph"]) == "manual"
             if flow["id"] in enabled:
                 flow["schedule_revision"] = enabled[flow["id"]]
+            if flow["id"] in hooks:
+                flow["webhook_revision"] = hooks[flow["id"]]
             try:
                 if flow.get("draft_edits"):
                     raise WiringError([issue("NODE_DRAFT", "请先保存节点参数", node=node) for node, _ in flow["draft_edits"]])

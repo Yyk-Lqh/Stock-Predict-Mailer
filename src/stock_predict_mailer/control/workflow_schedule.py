@@ -90,6 +90,7 @@ class WorkflowSchedule:
                         ON CONFLICT(owner,flow) DO UPDATE SET revision=excluded.revision,next_at=excluded.next_at
                         WHERE workflow_schedules.revision!=excluded.revision OR workflow_schedules.next_at IS NULL""",
                                 (owner, flow_id, flow["revision"], scheduled))
+                    con.execute("UPDATE workflow_webhooks SET enabled=0 WHERE owner=? AND flow=?", (owner, flow_id))
             else:
                 with self.store.db() as con:
                     con.execute("UPDATE workflow_schedules SET next_at=NULL WHERE owner=? AND flow=?", (owner, flow_id))

@@ -12,7 +12,7 @@ def config(graph, kind):
 
 
 def kind(graph):
-    return next((name for name in ("schedule",) if config(graph, name) is not None), "manual")
+    return next((name for name in ("schedule", "webhook") if config(graph, name) is not None), "manual")
 
 
 def knowledge_owner(owner, entry, *, default):

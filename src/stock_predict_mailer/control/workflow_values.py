@@ -39,7 +39,7 @@ KINDS = {
     "http": ("HTTP 请求", "请求后端已授权的 HTTPS 目标"),
 }
 CONFIG = {
-    "input": {"fields", "schedule"}, "classifier": {"source", "cases", "fallback"}, "branch": {"source", "cases", "fallback"},
+    "input": {"fields", "schedule", "webhook"}, "classifier": {"source", "cases", "fallback"}, "branch": {"source", "cases", "fallback"},
     "template": {"template"}, "aggregate": {"sources", "entries", "empty", "mode", "value_type"}, "assign": {"source", "name", "value_type"},
     "extract": {"source", "fields"}, "document": {"source", "mode"}, "list": {"source", "operation", "start", "end", "value"},
     "knowledge": {"source", "limit", "library", "as_of", "start_date", "stock_code", "entity"},
@@ -258,6 +258,8 @@ def validate_config(kind, config, key):
         fields({**config, "_input": kind == "input"}, key)
     if kind == "input":
         declared = config["fields"]
+        if len({"schedule", "webhook"} & config.keys()) > 1:
+            error(key, "流程必须选择唯一的自动触发入口", field="entry")
         if any(field["name"] == "value" for field in declared if field["type"] in FILE_TYPES):
             error(key, "文件引用不能使用通用依赖端口 value", field="value")
         if "schedule" in config:
@@ -266,6 +268,10 @@ def validate_config(kind, config, key):
             except ServiceError as exc:
                 error(key, exc.message, field="schedule")
             bind_fields(declared, {}, key, "INVALID_WORKFLOW")
+        if "webhook" in config:
+            hook = config["webhook"]
+            if not isinstance(hook, dict) or set(hook) - {"knowledge_scope"} or hook.get("knowledge_scope", "private") not in ("local", "private"):
+                error(key, "Webhook 需要有效的资料范围", field="webhook")
     if kind in ("llm", "analysis") and "fields" in config:
         if (config.get("format") != "json" or not fields(config, key)
                 or any(field["name"] == "value" for field in config["fields"])):

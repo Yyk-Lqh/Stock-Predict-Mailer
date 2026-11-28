@@ -11,7 +11,7 @@ from ..agent_service.contracts import ServiceError, utcnow
 from .execution import PRESETS
 from .memory import LOCAL_KNOWLEDGE_OWNER
 from .modes import PROFESSIONAL, TASK_MODE_SQL
-from .workflow import STEP_ID, freeze, workflow_issues
+from .workflow import STEP_ID, check_system_analysis, freeze, workflow_issues
 from .workflow_annotations import canvas_details
 from .workflow_values import bind_fields, dataflow, needs_knowledge
 from .workflow_wiring import WiringError, draft_graph, issue
@@ -115,9 +115,7 @@ class WorkflowChat:
                     raise WiringError([issue("NODE_DRAFT", "请先保存节点参数", node=node) for node, _ in flow["draft_edits"]])
                 settings = self.engine.execution_settings(self.store.settings(), model, tools)
                 if flow["mode"] == "system":
-                    selected = settings["agents"]["main"]["model_id"] or settings["default_model_id"]
-                    if not selected or not self.store.get("models", selected)["enabled"]:
-                        raise ServiceError("MODEL_REQUIRED", "请先配置或选择启用的主分析模型")
+                    check_system_analysis(self.engine, settings)
                 else:
                     freeze(self.submission(flow, "validate"), self.engine, settings)
             except ServiceError as error:
@@ -246,8 +244,8 @@ class WorkflowChat:
             raise ServiceError("INVALID_INPUT", "请选择有效的推理强度")
         revision, key, message, params = (raw.get(field) for field in ("revision", "key", "message", "parameters"))
         if (not isinstance(revision, str) or not isinstance(key, str) or not IDENT.fullmatch(key)
-                or not isinstance(message, str) or not 1 <= len(message.strip()) <= 4000 or not isinstance(params, dict)):
-            raise ServiceError("INVALID_INPUT", "需要流程版本、提交标识和 1 至 4000 字的需求")
+                or not isinstance(message, str) or len(message.strip()) > 4000 or not isinstance(params, dict)):
+            raise ServiceError("INVALID_INPUT", "需要流程版本、提交标识、参数以及最多 4000 字的需求")
         flow = self.get(owner, flow_id, revision)
         if flow.get("draft_edits"):
             raise WiringError([issue("NODE_DRAFT", "请先保存节点参数", node=node) for node, _ in flow["draft_edits"]])
@@ -255,6 +253,8 @@ class WorkflowChat:
             settings = self.engine.execution_settings(self.store.settings(), raw.get("model_id"), raw.get("tools"))
             freeze(self.submission(flow, key), self.engine, settings)
         variables = "fields" in flow
+        if not variables and not message.strip():
+            raise ServiceError("INVALID_INPUT", "请填写分析需求")
         if variables:
             bind_fields(flow["fields"], params, flow["start"])
         elif set(params) - flow["inputs"].keys():

@@ -84,6 +84,135 @@ class VariableWorkflowTests(unittest.TestCase):
                          ["summary", "notes"])
         self.assertTrue(any(event.get("step") == "model" and event["kind"] == "model" for event in self.events(task)))
 
+    def test_entry_defaults_select_and_prefill_match_both_entry_points(self):
+        self.access()
+        definitions = [
+            {"name": "choice", "label": "市场", "type": "text", "widget": "select", "description": "请选择市场",
+             "options": ["本地", "全球"], "required": True, "default": "本地"},
+            {"name": "notes", "type": "text", "widget": "short", "required": True},
+            {"name": "count", "type": "number", "required": True, "default": 0},
+            {"name": "flag", "type": "boolean", "required": True, "default": False},
+            {"name": "items", "type": "list", "required": True, "default": []},
+            {"name": "tenant", "type": "object", "required": True, "prefill": True, "default": {}},
+        ]
+        value = {"version": 2, "nodes": [node("start", "input", fields=definitions),
+                                        node("reply", "template", template="{{start.choice}}/{{start.notes}}/{{start.count}}/"
+                                             "{{start.flag}}/{{start.items}}/{{start.tenant}}"),
+                                        node("out", "output", template="{{reply.value}}/{{start.message}}", format="text")],
+                 "edges": [edge("start", "reply"), edge("reply", "out")]}
+        flow = self.save("共享结构化输入", value)
+        self.assertEqual(flow["fields"], definitions)
+        for parameters, field in (({}, "notes"), ({"notes": "比较", "choice": "其他"}, "choice"),
+                                  ({"notes": "长" * 257}, "notes"), ({"notes": "比较", "tenant": {}}, "tenant")):
+            payload = {"key": uuid.uuid4().hex, "message": "", "parameters": parameters}
+            for endpoint, spec in ((f"{BASE}/{flow['id']}/runs", {"revision": flow["revision"]}),
+                                   ("/api/tasks", {"workflow": {"mode": "custom", "key": payload["key"], "graph": value}})):
+                actual = {**payload, **spec}
+                if endpoint == "/api/tasks":
+                    actual.pop("key")
+                bad = self.client.post(endpoint, headers=MODE, json=actual)
+                self.assertEqual(bad.status_code, 400, bad.text)
+                self.assertEqual(bad.json()["error"]["issues"][0]["field"], field)
+        expected = "本地/比较/0/false/[]/{}/"
+        self.assertEqual(self.result(self.run_flow(flow, "", notes="比较")), expected)
+        canvas = self.client.post("/api/tasks", headers=MODE, json={
+            "workflow": {"mode": "custom", "key": uuid.uuid4().hex, "graph": value}, "parameters": {"notes": "比较"}})
+        self.assertEqual(canvas.status_code, 202, canvas.text)
+        self.assertEqual(self.result(self.terminal(canvas.json()["id"])), expected)
+        definitions[0]["default"] = "其他"
+        invalid = self.client.post(BASE, headers=MODE, json={"name": "错误选项", "graph": value, "draft": True}).json()
+        self.assertTrue(invalid["draft"])
+        self.assertEqual(invalid["issues"][0]["field"], "choice")
+
+    def test_legacy_plain_text_keeps_its_original_parameter_limit(self):
+        self.access()
+        definition = {"name": "notes", "type": "text", "required": True, "default": ""}
+        value = {"version": 2, "nodes": [node("start", "input", fields=[definition]),
+                                        node("out", "output", source="start.notes", format="text")],
+                 "edges": [edge("start", "out")]}
+        flow = self.save("旧版文本字段", value)
+        text = "n" * 4100
+        self.assertEqual(self.result(self.run_flow(flow, "", notes=text)), text)
+        request = {"revision": flow["revision"], "key": uuid.uuid4().hex, "message": "", "parameters": {}}
+        response = self.client.post(f"{BASE}/{flow['id']}/runs", headers=MODE, json=request)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["issues"][0]["field"], "notes")
+
+    def test_scalar_aggregator_checks_paths_and_keeps_the_selected_value(self):
+        self.access()
+        value = classification()
+        config = value["nodes"][4]["data"]["config"]
+        config.update(mode="exclusive", value_type="text")
+        flow = self.save("互斥配置来源", value)
+        self.assertEqual(self.result(self.run_flow(flow, "行情")), "行情路径：2")
+        self.assertEqual(self.result(self.run_flow(flow, "财报")), "财报路径：财报")
+        config["sources"] = []
+        for link in value["edges"][3:5]:
+            link["input"] = "sources"
+        flow = self.save("互斥端口来源", value)
+        self.assertEqual(self.result(self.run_flow(flow, "财报")), "财报路径：财报")
+        value["edges"].append({**edge("start", "report", "message"), "input": "sources"})
+        invalid = self.client.post(BASE, headers=MODE, json={"name": "并行冲突", "graph": value, "draft": True}).json()
+        self.assertTrue(any(item["code"] == "SINGLE_INPUT" for item in invalid["issues"]))
+        config.pop("value_type")
+        config["mode"] = "list"
+        flow = self.save("并行收集", value)
+        self.assertEqual(self.result(self.run_flow(flow, "行情")), ["行情路径：2", "行情"])
+
+    def test_typed_files_validate_ownership_and_expose_extraction_metadata(self):
+        token = self.access()
+        owner = self.server.engine.memory.owner(token)
+        kb = self.server.engine.knowledge
+        doc = kb.upload(owner, "review.txt", b"Approved stock report.", None)
+        field = {"name": "files", "type": "file_list", "required": True}
+        value = {"version": 2, "nodes": [node("start", "input", fields=[field]),
+                                        node("document", "document", mode="list"),
+                                        node("out", "output", source="document.source", format="json")],
+                 "edges": [{**edge("start", "document", "files"), "input": "source"}, edge("document", "out")]}
+        flow = self.save("文件提取", value)
+        def submit_files(saved, references):
+            return self.client.post(f"{BASE}/{saved['id']}/runs", headers=MODE, json={
+                "revision": saved["revision"], "key": uuid.uuid4().hex, "message": "", "parameters": {"files": references}})
+        self.assertEqual(submit_files(flow, []).status_code, 400)
+        waiting = submit_files(flow, [doc["id"]])
+        self.assertEqual(waiting.status_code, 400)
+        self.assertEqual(waiting.json()["error"]["issues"][0]["field"], "files")
+        self.assertEqual(kb.process_one()["status"], "ready")
+        result = self.result(self.run_flow(flow, "", files=[doc["id"]]))
+        self.assertEqual(result[0]["id"], doc["id"])
+        self.assertEqual(result[0]["hash"], kb.document(owner, doc["id"])["hash"])
+        self.access()
+        denied = submit_files(self.save("其他工作区的文件", value), [doc["id"]])
+        self.assertEqual(denied.status_code, 403, denied.text)
+        self.assertEqual(denied.json()["error"]["issues"][0]["field"], "files")
+
+    def test_variable_agent_tool_and_structured_model_are_checked(self):
+        self.access()
+        service = self.f.mcp()
+        binding = service["id"] + ":get_context"
+        value = {"version": 2, "nodes": [node("start", "input", fields=[]), node("tool", "tool", binding=binding),
+                                        node("agent", "analysis", template="复核 {{tool.value}}", format="json",
+                                             fields=[{"name": "count", "type": "number", "required": True}]),
+                                        node("out", "output", source="agent.count", format="json")],
+                 "edges": [edge("start", "tool"), edge("tool", "agent"), edge("agent", "out")]}
+        denied = self.client.post(BASE, headers=MODE, json={"name": "未经授权的通用工具", "graph": value})
+        self.assertEqual(denied.status_code, 403)
+        settings = self.server.store.settings()
+        settings["agents"]["main"]["tools"] = [binding]
+        self.server.store.save_settings(settings)
+        engine = self.server.engine
+        value["nodes"][2]["data"]["config"]["tools"] = [binding]
+        flow = self.save("通用工具与结构化 Agent", value)
+        with (patch.object(engine.mcp, "call", new=AsyncMock(return_value={"raw": 0})) as tool,
+              patch.object(engine.models, "workflow_generate", new=AsyncMock(side_effect=[{"count": 0}, {"count": False}])) as model):
+            task = self.run_flow(flow, "计算")
+            self.assertEqual(self.result(task), 0)
+            self.assertEqual(tool.await_count, 2)
+            self.assertIn("read-only tools", model.call_args.args[1])
+            failed = self.run_flow(flow, "类型错误")
+        self.assertEqual(failed["metadata"]["error"]["code"], "WORKFLOW_VALUE")
+        self.assertTrue(any(event.get("step") == "agent" and event.get("status") == "failed" for event in self.events(failed)))
+
     def test_exclusive_single_input_and_skipped_nodes(self):
         self.access()
         value = classification()
@@ -238,8 +367,12 @@ class VariableWorkflowTests(unittest.TestCase):
         task = self.run_flow(flow, '{"items":[3,1,2]}')
         self.assertEqual(self.result(task), {"text": "结果 [1, 2, 3]"})
         self.assertTrue(any(event["kind"] == "model" and event.get("step") == "llm" for event in self.events(task)))
+        extracted = next(event for event in self.events(task) if event["kind"] == "extraction")
+        self.assertEqual(extracted["extracted"], ["items"])
         wrong = self.run_flow(flow, '{"items":"3"}')
         self.assertEqual(wrong["metadata"]["error"]["code"], "WORKFLOW_VALUE")
+        invalid = next(event for event in self.events(wrong) if event["kind"] == "extraction")
+        self.assertEqual(invalid["invalid"], ["items"])
 
     def test_document_and_knowledge_follow_the_run_scope(self):
         token = self.access()
@@ -258,7 +391,7 @@ class VariableWorkflowTests(unittest.TestCase):
                                              ("document", "aggregate"), ("aggregate", "reply"))]}
         flow = self.save("私有资料", graph)
         hits, extracted, source = self.result(self.run_flow(flow, "Steel inventory"))
-        self.assertTrue(any(hit["filename"] == "research.txt" and hit["citation_id"] for hit in hits))
+        self.assertTrue(any(hit["filename"] == "research.txt" and hit["citation_id"] and hit["source_hash"] for hit in hits))
         self.assertIn("Steel inventory", extracted)
         self.assertEqual(source["id"], doc["id"])
         self.access()
@@ -266,6 +399,31 @@ class VariableWorkflowTests(unittest.TestCase):
         failed = self.run_flow(other_flow, "Steel inventory")
         self.assertEqual(failed["status"]["state"], "failed")
         self.assertEqual(failed["metadata"]["error"]["code"], "NOT_FOUND")
+
+    def test_retrieval_uses_selected_library_and_time_window(self):
+        token = self.access()
+        kb = self.server.engine.knowledge
+        owner = self.server.engine.memory.owner(token)
+        library = kb.create_library(owner, {"name": "时点校验"})["id"]
+        namespace = kb.library_owner(owner, library)
+        need = {"document_date": "2026-10-05", "available_date": "2026-10-05", "stock_codes": ["000001.SZ"]}
+        doc = kb.upload(namespace, "series.txt", b"Steel inventory increased.", need)
+        self.assertEqual(kb.process_one()["status"], "ready")
+        value = {"version": 2, "nodes": [node("start", "input", fields=[]),
+                                        node("search", "knowledge", source="start.message", limit=3, library=library,
+                                             start_date="2026-10-01", as_of="2026-10-10"),
+                                        node("out", "output", source="search.hits", format="json")],
+                 "edges": [edge("start", "search"), edge("search", "out")]}
+        found = self.result(self.run_flow(self.save("查询限定资料库", value), "Steel inventory"))
+        self.assertEqual(found[0]["document_id"], doc["id"])
+        config = value["nodes"][1]["data"]["config"]
+        config["stock_code"] = "000001.SZ"
+        self.assertEqual(self.result(self.run_flow(self.save("命中标的代码", value), "Steel inventory"))[0]["document_id"], doc["id"])
+        config["stock_code"] = "600000.SH"
+        self.assertEqual(self.result(self.run_flow(self.save("排除其他标的", value), "Steel inventory")), [])
+        config.pop("stock_code")
+        value["nodes"][1]["data"]["config"]["as_of"] = "2026-10-02"
+        self.assertEqual(self.result(self.run_flow(self.save("资料时点之前", value), "Steel inventory")), [])
 
     def test_analysis_agent_instruction_and_read_tool_authorization(self):
         self.access()

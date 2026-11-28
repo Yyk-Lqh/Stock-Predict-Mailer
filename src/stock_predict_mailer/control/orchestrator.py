@@ -29,7 +29,7 @@ from .memory import LOCAL_KNOWLEDGE_OWNER, Memory, MemoryEntry, ReportFormat, ex
 from .models import Budget, ModelAdapter
 from .modes import MODES, PROFESSIONAL, STANDARD, require_mode, task_mode
 from .schemas import Closed
-from .workflow import freeze
+from .workflow import check_system_analysis, freeze
 
 RISK_TEXT = {"DATA_LIMITED": "现有事实不足以验证模型可靠性，应补充独立资料。", "MARKET_RISK": "市场波动、模型偏差及分布漂移可能导致损失。"}
 UNCERTAINTY = {"NO_CONFIDENCE": "上游未提供置信度。", "NO_CONTEXT": "未提供可验证上下文。", "MODEL_UNVERIFIED": "模型输出尚未独立验证。"}
@@ -256,6 +256,8 @@ class Orchestrator:
             settings = self.execution_settings(self.store.settings(), raw.get("model_id"), raw.get("tools"))
             if graph is not None:
                 workflow = freeze(graph, self, settings)
+                if workflow["mode"] == "system":
+                    check_system_analysis(self, settings)
                 workflow.update(submission=scope, fingerprint=fingerprint, started_at=utcnow().isoformat())
                 if workflow_ref:
                     main = settings["agents"]["main"]
@@ -268,7 +270,7 @@ class Orchestrator:
 
                 if not owner:
                     raise ServiceError("FORBIDDEN", "变量流程运行需要所属工作区")
-                request = {**prepare(workflow["graph"], raw, knowledge_owner), "_mode": mode}
+                request = {**prepare(workflow["graph"], raw, knowledge_owner, self.knowledge), "_mode": mode}
             else:
                 request = self.prepare(raw, owner, knowledge_owner=knowledge_owner, mode=mode)
             brief = task_brief(request)

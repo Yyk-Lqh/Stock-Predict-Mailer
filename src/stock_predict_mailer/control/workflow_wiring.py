@@ -121,7 +121,9 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
                 actual = source_fields.get(values.edge_reference(nodes[source], edge).split(".", 1)[1])
                 expected = target_ports[port]["type"]
                 collecting = expected == "list" and not target_ports[port].get("single")
-                if actual is None or not collecting and actual not in ("any", expected) and expected != "any":
+                if collecting:
+                    expected = target_ports[port].get("item_type", "any")
+                if actual is None or not values.compatible_type(actual, expected, nodes[target].get("type")):
                     issues.append(issue("TYPE", f"端口 {port} 需要 {expected}，当前连接提供 {actual or '未定义字段'}", **where))
                 if (strict and actual in values.TYPES and nodes[target]["type"] == "branch" and port == "source"
                         and any(case["operation"] == "equals" and not values.matches_type(case["match"], actual)
@@ -161,13 +163,13 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
     roots = [key for key, links in parents.items() if not links]
     starts = [key for key, node in nodes.items() if node.get("type") == "input"]
     if len(starts) != 1:
-        issues.append(issue("ENTRY", "流程需要唯一的用户输入节点", **({"node": starts[0]} if starts else {})))
+        issues.extend(issue("ENTRY", "流程需要唯一的用户输入节点", **({"node": key} if key else {})) for key in starts or [None])
     for key in roots:
         if key not in starts:
             issues.append(issue("UNREACHABLE", "节点没有可达的上游，请连接到流程入口", node=key))
-    outputs = {key for key, node in nodes.items() if node.get("type") == ("output" if typed else "report")}
+    outputs = {key for key, node in nodes.items() if node.get("type") in (("output", "answer") if typed else ("report",))}
     if not debug and (not outputs or not typed and len(outputs) != 1):
-        issues.append(issue("OUTPUT", "变量流程至少需要一个输出节点" if typed else "分析流程需要且仅需要一个报告节点"))
+        issues.append(issue("OUTPUT", "变量流程至少需要一个输出或直接回复节点" if typed else "分析流程需要且仅需要一个报告节点"))
     if strict and typed and order and not any(item["severity"] == "error" for item in issues):
         issues.extend(paths(nodes, order, incoming, outgoing, ports, outputs, debug))
     elif strict and not typed and order and not any(item["severity"] == "error" for item in issues):
@@ -203,8 +205,9 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
         return all(covered(cube, frozenset(refs)) for cube in active)
 
     def optional(node, field):
-        return node["type"] in ("input", "extract", "human") and any(item["name"] == field and not item["required"]
-                                                          and "default" not in item for item in node["config"]["fields"])
+        return node["type"] in ("input", "extract", "human", "llm", "analysis") and any(
+            item["name"] == field and not item["required"] and "default" not in item
+            for item in node["config"].get("fields", ()))
 
     for key in order:
         node = nodes[key]
@@ -225,20 +228,35 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
             if not links_at_port and (node["type"] != "output" or "fields" not in node["config"]):
                 continue
             collecting = spec["type"] == "list" and not spec.get("single")
-            if not collecting:
+            exclusive = node["type"] == "aggregate" and node["config"].get("mode") == "exclusive"
+            if not collecting or exclusive:
                 conflicts = set()
                 for offset, (index, _) in enumerate(links_at_port):
                     for other, _ in links_at_port[:offset]:
                         if any(combine(a, b) is not None for a in signal[index] for b in signal[other]):
                             conflicts.update((index, other))
-                issues.extend(issue("SINGLE_INPUT", f"单值端口 {port} 可能同时接收多个来源，请分配到不同字段或使用变量聚合器",
+                message = ("互斥汇合可能同时收到多个来源，请检查分支或选择列表聚合" if exclusive else
+                           f"单值端口 {port} 可能同时接收多个来源，请分配到不同字段或使用变量聚合器")
+                issues.extend(issue("SINGLE_INPUT", message,
                                     **edge_location(edge, index)) for index, edge in links_at_port if index in conflicts)
             if spec.get("required") and "default" not in spec:
                 delivered = {cube for index, edge in links_at_port for cube in signal[index]
                              if not optional(nodes[edge["source"]], values.edge_reference(nodes[edge["source"]], edge).split(".", 1)[1])}
                 if not available(delivered, on[key]):
                     issues.append(issue("MISSING_INPUT", f"必填端口 {port} 在某些路径没有可用来源", node=key, input=port))
-        if node["type"] != "aggregate" or node["config"]["empty"] == "error":
+        if node["type"] == "aggregate" and node["config"].get("mode") == "exclusive" and not groups.get("sources"):
+            refs = node["config"]["sources"]
+            sources = []
+            for ref in refs:
+                if isinstance(ref, str) and ref in seen:
+                    source, field = ref.split(".", 1)
+                    sources.append((ref, seen[ref], optional(nodes[source], field)))
+            if not available({cube for _, cubes, maybe in sources if not maybe for cube in cubes}, on[key]):
+                issues.append(issue("MISSING_INPUT", "互斥汇合在部分路径没有必定产生的值", node=key, field="sources"))
+            if any(combine(a, b) is not None for offset, (_, cubes, _) in enumerate(sources)
+                   for _, other, _ in sources[:offset] for a in cubes for b in other):
+                issues.append(issue("SINGLE_INPUT", "互斥汇合可能同时收到多个来源", node=key, field="sources"))
+        if node["type"] != "aggregate" or (node["config"].get("mode") != "exclusive" and node["config"]["empty"] == "error"):
             for ref, _ in values.reference_requirements(node, groups.keys()):
                 if isinstance(ref, str) and seen.get(ref) and not available(seen[ref], on[key]):
                     issues.append(issue("VARIABLE_PATH", f"变量 {ref} 在此节点的部分执行路径上不会产生", node=key, field=ref))
@@ -263,6 +281,8 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
         for key in nodes.keys() - outputs:
             if not outgoing[key] and on[key]:
                 issues.append(issue("UNUSED_END", "此路径到达末端节点，未连接输出", severity="warning", node=key))
+        if outputs and not finished:
+            issues.append(issue("OUTPUT_PATH", "没有可执行的输出路径"))
     return issues
 
 

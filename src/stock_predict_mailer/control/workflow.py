@@ -8,6 +8,7 @@ from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError
 from ..plugins.registry import renderer_options
 from . import workflow_database, workflow_http, workflow_tools, workflow_values, workflow_wiring
+from .models import workflow_model_parameters
 
 # Input and output are named ports with one bounded business-object type each.
 NODES = {
@@ -48,6 +49,10 @@ def catalog():
                        "testable": kind not in TEST_BLOCKED, "allow_skip": kind in PASS_THROUGH}
     nodes["input"]["label"] = "用户输入"
     nodes["analysis"]["label"] = "Agent"
+    nodes["input"]["variable_detail"] = "声明本轮输入，需求正文自动传入 message"
+    nodes["analysis"]["variable_detail"] = "执行工作区模型，可先读取授权的 MCP 上下文"
+    nodes["tool"]["variable_detail"] = "以 JSON 参数调用工作区授权的只读 MCP 工具"
+    nodes["knowledge"]["variable_detail"] = "根据上游查询和时间范围检索有权访问的资料"
     for kind in workflow_values.CONFIG:
         nodes[kind]["variables"] = True
     graph = {"version": 2, "nodes": [], "edges": []}
@@ -62,7 +67,11 @@ def catalog():
                                         "actualKey": STEP_ID[key], "enabled": True, "failurePolicy": "stop", "config": {}}})
         if index:
             graph["edges"].append({"source": SYSTEM_STEPS[index - 1], "target": key, "condition": "always"})
-    return {"nodes": nodes, "conditions": CONDITIONS, "system": graph}
+    unavailable_nodes = {
+        "knowledge-retrieval-v2": {"label": "Agent 知识检索",
+                                   "reason": "缺少 Agent 知识库和对应查询执行器。可使用经典知识检索。"},
+    }
+    return {"nodes": nodes, "unavailable_nodes": unavailable_nodes, "conditions": CONDITIONS, "system": graph}
 
 
 def graph_error(message, node=None):
@@ -113,7 +122,7 @@ def validate_node(item, engine, settings, dataflow):
             config = workflow_database.config_for(config, engine.store, enabled=enabled)
         except ServiceError as exc:
             raise ServiceError(exc.code, f"{key} · {exc.message}") from None
-    if kind == "tool":
+    if kind == "tool" and not dataflow:
         try:
             config = workflow_tools.validate(config)
         except ServiceError as exc:
@@ -141,16 +150,39 @@ def validate_node(item, engine, settings, dataflow):
             graph_error("工具重复", key)
         for tool in tools:
             check_tool(engine, tool, settings, key)
-    if "model" in config:
+    if dataflow and kind in ("llm", "analysis"):
+        if "model" in config and (not isinstance(config["model"], str) or not _IDENT.fullmatch(config["model"])):
+            workflow_values.error(key, "模型须为已配置的模型 ID", field="model")
+        model = config.get("model") or settings["agents"]["main"]["model_id"] or settings["default_model_id"]
+        if not isinstance(model, str) or not _IDENT.fullmatch(model):
+            workflow_values.error(key, "请先选择已启用的模型", "MODEL_REQUIRED", field="model")
+        try:
+            profile = engine.store.get("models", model)
+        except ServiceError as exc:
+            if exc.code != "NOT_FOUND":
+                raise
+            workflow_values.error(key, "绑定的模型已删除，请重新选择", "WORKFLOW_PROFILE", field="model")
+        if not profile["enabled"]:
+            workflow_values.error(key, "绑定的模型已停用，请重新选择或启用模型", "PERMISSION_DENIED", field="model")
+        if profile["provider"] != "mock":
+            if not profile["has_secret"]:
+                workflow_values.error(key, "模型缺少 API Key，请在模型设置中补齐", "AUTH_FAILED", field="model")
+            if profile["input_usd_per_million"] is None or profile["output_usd_per_million"] is None:
+                workflow_values.error(key, "模型缺少输入或输出报价，无法计算预算", "PRICE_REQUIRED", field="model")
+        if "parameters" in config:
+            for name in config["parameters"]:
+                if name not in profile["supported_parameters"]:
+                    workflow_values.error(key, f"此模型不支持 {name}", "PARAMETER_UNSUPPORTED", field=f"parameters.{name}")
+            try:
+                workflow_model_parameters(profile, settings, config["parameters"])
+            except ServiceError as exc:
+                workflow_values.error(key, exc.message, exc.code, field="parameters.temperature")
+    elif "model" in config:
         model = config["model"]
         if not isinstance(model, str) or not _IDENT.fullmatch(model):
             graph_error("模型须为已配置的模型 ID", key)
         if not profile_for(engine, "models", model, key)["enabled"]:
             raise ServiceError("PERMISSION_DENIED", f"{key} · 模型已停用")
-    elif kind == "llm":
-        model = settings["agents"]["main"]["model_id"] or settings["default_model_id"]
-        if not model or not profile_for(engine, "models", model, key)["enabled"]:
-            raise ServiceError("MODEL_REQUIRED", f"{key} · 请先选择已启用的模型")
     elif enabled and kind in ("analysis", "merge") and failure != "degrade":
         main = settings["agents"]["main"]
         model = main["model_id"] or settings["default_model_id"]
@@ -181,7 +213,8 @@ def validate_graph(raw, engine, settings, *, debug=None):
             node = validate_node(item, engine, settings, dataflow)
         except ServiceError as error:
             key = item.get("id") if isinstance(item, dict) else None
-            errors.append((workflow_wiring.issue(error.code, error.message, node=key), error.code))
+            location = {"field": error.field} if isinstance(error, workflow_values.FieldError) else {}
+            errors.append((workflow_wiring.issue(error.code, error.message, node=key, **location), error.code))
             continue
         nodes[node["id"]] = node
         graph["nodes"].append(node)
@@ -221,16 +254,25 @@ def profile_for(engine, category, key, node):
         raise ServiceError("WORKFLOW_PROFILE", f"{node} · 引用的模型或服务已不存在") from None
 
 
+def check_system_analysis(engine, settings):
+    main = settings["agents"]["main"]
+    category = "agents" if main["endpoint_id"] else "models"
+    selected = main["endpoint_id"] or main["model_id"] or settings["default_model_id"]
+    if not selected or not profile_for(engine, category, selected, "main")["enabled"]:
+        raise ServiceError("MODEL_REQUIRED", "main · 请配置启用的主分析模型或 Agent 服务")
+
+
 def bindings(engine, graph, settings):
     groups = {"models": {}, "agents": {}, "mcp": {}}
     main = settings["agents"]["main"]
+    typed = workflow_values.dataflow(graph)
     for node in graph["nodes"]:
         key, data = node["id"], node["data"]
         config = data.get("config", {})
         if not data["enabled"]:
             continue
         if data["type"] in ("analysis", "merge", "llm"):
-            category = "agents" if data["type"] != "llm" and main["endpoint_id"] and not config.get("model") else "models"
+            category = "agents" if not typed and main["endpoint_id"] and not config.get("model") else "models"
             reference = (main["endpoint_id"] if category == "agents" else
                          config.get("model") or main["model_id"] or settings["default_model_id"])
             if reference:
@@ -238,6 +280,9 @@ def bindings(engine, graph, settings):
             for tool in config.get("tools", []):
                 sid = tool.split(":", 1)[0]
                 groups["mcp"][sid] = identity(profile_for(engine, "mcp", sid, key))
+        elif data["type"] == "tool" and typed:
+            reference = config["binding"].split(":", 1)[0]
+            groups["mcp"][reference] = identity(profile_for(engine, "mcp", reference, key))
         elif data["type"] == "retrieval":
             for binding in ([config["binding"]] if "binding" in config else main["tools"]):
                 reference = binding.split(":", 1)[0]
@@ -259,7 +304,8 @@ def workflow_issues(value, engine, settings):
             try:
                 validate_node(node, engine, settings, workflow_values.dataflow(graph))
             except ServiceError as error:
-                issues.append(workflow_wiring.issue(error.code, error.message, node=node["id"]))
+                location = {"field": error.field} if isinstance(error, workflow_values.FieldError) else {}
+                issues.append(workflow_wiring.issue(error.code, error.message, node=node["id"], **location))
                 node_valid = False
         if not node_valid or any(item["severity"] == "error" for item in issues):
             return issues
@@ -276,13 +322,10 @@ def workflow_issues(value, engine, settings):
     if graph:
         issues, _, _, _, _ = workflow_wiring.topology(spec["graph"], NODES, CONDITIONS, strict=True)
         return issues
-    model = settings["agents"]["main"]["model_id"] or settings["default_model_id"]
     try:
-        enabled = bool(model and engine.store.get("models", model)["enabled"])
-    except ServiceError:
-        enabled = False
-    if not enabled:
-        return [workflow_wiring.issue("MODEL_REQUIRED", "请先配置或选择启用的主分析模型", node="main")]
+        check_system_analysis(engine, settings)
+    except ServiceError as error:
+        return [workflow_wiring.issue(error.code, error.message, node="main")]
     return []
 
 
@@ -299,6 +342,9 @@ def freeze(value, engine, settings):
             value.get("graph"), engine, settings, debug=debug)
     except workflow_wiring.WiringError:
         raise
+    except workflow_values.FieldError as error:
+        raise workflow_wiring.WiringError([workflow_wiring.issue(error.code, error.message, node=error.node, field=error.field)],
+                                          error.code) from error
     except ServiceError as error:
         name, separator, _ = error.message.partition(" · ")
         raise workflow_wiring.WiringError([workflow_wiring.issue(error.code, error.message,

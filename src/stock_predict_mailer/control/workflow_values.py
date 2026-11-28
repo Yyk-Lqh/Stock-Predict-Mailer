@@ -3,14 +3,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 from collections import defaultdict
+from datetime import date
 
 from ..agent_service.contracts import ServiceError, decode, utcnow
 from . import workflow_expression, workflow_http
 from .execution import LABELS, PRESETS
+from .models import valid_workflow_parameter
 
 TYPES = ("text", "number", "boolean", "object", "list")
+FILE_TYPES = ("file", "file_list")
+FILE_ID = re.compile(r"[a-f0-9]{32}")
+TEXT_LIMITS = {"short": 256, "long": 4000, "select": 80}
 NAMES = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
 REFERENCES = re.compile(r"[A-Za-z0-9_-]{1,64}\.[A-Za-z_][A-Za-z0-9_]{0,39}")
 VARIABLE = re.compile(r"\{\{\s*(" + REFERENCES.pattern + r")\s*\}\}")
@@ -24,6 +30,7 @@ KINDS = {
     "document": ("文档提取器", "读取有权访问且处理完成的知识库文件文本与来源"),
     "list": ("列表操作", "筛选标量值、排序、切片或取值"),
     "llm": ("LLM", "调用已配置模型并返回文本或 JSON 对象"),
+    "answer": ("直接回复", "向流程对话交付文本，可继续连接下游节点"),
     "output": ("输出", "返回选定的文本或结构化数据"),
     "human": ("人工介入", "等待运行所有者确认或填写字段，再继续同一次运行"),
     "iteration": ("迭代", "在节点内逐项计算列表并聚合结果"),
@@ -33,9 +40,13 @@ KINDS = {
 }
 CONFIG = {
     "input": {"fields"}, "classifier": {"source", "cases", "fallback"}, "branch": {"source", "cases", "fallback"},
-    "template": {"template"}, "aggregate": {"sources", "empty"}, "assign": {"source", "name", "value_type"},
-    "extract": {"source", "fields"}, "document": {"source"}, "list": {"source", "operation", "start", "end", "value"},
-    "knowledge": {"source", "limit"}, "llm": {"model", "template", "format"}, "output": {"source", "format", "fields"},
+    "template": {"template"}, "aggregate": {"sources", "entries", "empty", "mode", "value_type"}, "assign": {"source", "name", "value_type"},
+    "extract": {"source", "fields"}, "document": {"source", "mode"}, "list": {"source", "operation", "start", "end", "value"},
+    "knowledge": {"source", "limit", "library", "as_of", "start_date", "stock_code", "entity"},
+    "llm": {"model", "template", "system", "assistant", "context", "parameters", "format", "fields"},
+    "analysis": {"model", "template", "format", "fields", "tools", "source"}, "tool": {"binding", "source"},
+    "output": {"source", "format", "fields", "template"},
+    "answer": {"template"},
     "human": {"prompt", "fields", "wait_seconds"}, "iteration": {"source", "expression", "limit", "on_error"},
     "loop": {"source", "expression", "until", "limit"}, "code": {"source", "expression", "value_type"},
     "http": {"source", "target", "timeout"},
@@ -44,7 +55,21 @@ FIELD_TYPES = dict(zip(TYPES, (str, (int, float), bool, dict, list), strict=True
 EXPRESSION_SCOPE = {"code": {"value"}, "iteration": {"item", "index"}, "loop": {"state", "round"}}
 
 
-def error(node, message, code="INVALID_WORKFLOW"):
+class FieldError(ServiceError):
+    def __init__(self, code, message, node, field):
+        super().__init__(code, f"{node} · {message}")
+        self.node, self.field = node, field
+
+    def as_dict(self):
+        result = super().as_dict()
+        result["error"]["issues"] = [{"code": self.code, "message": self.message, "node": self.node,
+                                      "field": self.field, "severity": "error"}]
+        return result
+
+
+def error(node, message, code="INVALID_WORKFLOW", *, field=None):
+    if field is not None:
+        raise FieldError(code, message, node, field)
     raise ServiceError(code, f"{node} · {message}")
 
 
@@ -56,28 +81,78 @@ def dataflow(graph):
 
 
 def matches_type(value, kind):
+    if kind == "file":
+        return isinstance(value, str) and bool(FILE_ID.fullmatch(value))
+    if kind == "file_list":
+        return (isinstance(value, list) and len(value) <= 5 and all(matches_type(item, "file") for item in value)
+                and len(set(value)) == len(value))
+    if kind == "number" and type(value) is float:
+        return math.isfinite(value)
     expected = FIELD_TYPES.get(kind) if isinstance(kind, str) else None
     return expected is not None and type(value) in (expected if isinstance(expected, tuple) else (expected,))
+
+
+def check_value(field, value, key, code):
+    name, kind = field["name"], field["type"]
+    if not matches_type(value, kind):
+        error(key, f"{name} 的值与 {kind} 类型不匹配", code, field=name)
+    widget = field.get("widget")
+    limit = TEXT_LIMITS.get(widget)
+    if limit is not None and kind == "text" and len(value) > limit:
+        error(key, f"{name} 最多 {limit} 字", code, field=name)
+    if widget == "select" and value not in field["options"]:
+        error(key, f"{name} 需要选择已配置的选项", code, field=name)
+    try:
+        size = len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode())
+    except (ValueError, TypeError, RecursionError):
+        error(key, f"{name} 需要有效的 JSON 值", code, field=name)
+    if size > 12_000:
+        error(key, f"{name} 超过 12 KB", code, field=name)
 
 
 def fields(config, key):
     declared = config.get("fields")
     if not isinstance(declared, list) or len(declared) > 12:
         error(key, "最多定义 12 个字段")
-    names = {"message"} if config.get("_input") else set()
+    entry = config.get("_input")
+    names = {"message"} if entry else set()
+    allowed = {"name", "label", "type", "required", "default", "description"}
+    if entry:
+        allowed |= {"widget", "options", "prefill"}
     for field in declared:
-        if not isinstance(field, dict) or set(field) - {"name", "label", "type", "required", "default"}:
+        if not isinstance(field, dict) or set(field) - allowed:
             error(key, "字段配置无效")
         name, kind = field.get("name"), field.get("type")
         if not isinstance(name, str) or not NAMES.fullmatch(name) or name in names or name in ("__proto__", "constructor", "prototype"):
-            error(key, f"变量名无效或重复 · {name}")
+            error(key, f"变量名无效或重复 · {name}", field=name if isinstance(name, str) and name else "fields")
         if not isinstance(field.get("label", name), str) or len(field.get("label", name)) > 80:
-            error(key, f"{name} 的说明须为不超过 80 字的文本")
-        if kind not in TYPES or type(field.get("required")) is not bool:
-            error(key, f"{name} 的类型或必填设置无效")
-        if "default" in field and not matches_type(field["default"], kind):
-            error(key, f"{name} 的默认值与类型不匹配")
+            error(key, f"{name} 的显示名称须为不超过 80 字的文本", field=name)
+        insight = field.get("description", "")
+        if not isinstance(insight, str) or len(insight) > 240:
+            error(key, f"{name} 的说明须为不超过 240 字的文本", field=name)
+        if kind not in (TYPES + FILE_TYPES if entry else TYPES) or type(field.get("required")) is not bool:
+            error(key, f"{name} 的类型或必填设置无效", field=name)
+        widget = field.get("widget")
+        if "widget" in field and (kind != "text" or widget not in tuple(TEXT_LIMITS)):
+            error(key, f"{name} 的输入控件与字段类型不匹配", field=name)
+        if widget == "select":
+            options = field.get("options")
+            if (not isinstance(options, list) or not 1 <= len(options) <= 20
+                    or any(not isinstance(item, str) or not item.strip() or len(item) > 80 for item in options)
+                    or len(set(options)) != len(options)):
+                error(key, f"{name} 需要 1 至 20 个不同的有效选项", field=name)
+        elif "options" in field:
+            error(key, f"{name} 的选项仅适用于单选字段", field=name)
+        if "prefill" in field and (type(field["prefill"]) is not bool or field["prefill"] and "default" not in field):
+            error(key, f"{name} 的预填字段需要默认值", field=name)
+        if "default" in field:
+            if kind in FILE_TYPES or field.get("prefill") and field["required"] and field["default"] == "":
+                error(key, f"{name} 的默认值无效", field=name)
+            check_value(field, field["default"], key, "INVALID_WORKFLOW")
         names.add(name)
+    default_values = {field["name"]: field["default"] for field in declared if "default" in field}
+    if len(json.dumps(default_values, ensure_ascii=False).encode()) > 12_000:
+        error(key, "默认参数合计超过 12 KB", field="fields")
     return declared
 
 
@@ -88,18 +163,19 @@ def bind_fields(declared, provided, key, code="INVALID_INPUT"):
     values = {}
     for field in declared:
         name = field["name"]
+        if field.get("prefill") and name in provided:
+            error(key, f"{name} 由流程预填", code, field=name)
         value = provided.get(name, field.get("default"))
-        if value is None or (value == "" and field["required"]):
+        if value is None or (value == "" and field["required"]) or (field["type"] == "file_list" and value == [] and field["required"]):
             if field["required"]:
-                error(key, f"请填写 {field.get('label') or name}（{name}）", code)
+                error(key, f"请填写 {field.get('label') or name}（{name}）", code, field=name)
             continue
-        if not matches_type(value, field["type"]):
-            error(key, f"{name} 应为 {field['type']}", code)
+        check_value(field, value, key, code)
         values[name] = value
     return values
 
 
-def prepare(graph, raw, knowledge_owner):
+def prepare(graph, raw, knowledge_owner, knowledge):
     if set(raw) - {"message", "parameters", "model_id", "tools", "reasoning_effort", "conversation_id"}:
         error("用户输入", "包含未登记的运行设置", "INVALID_INPUT")
     message = raw.get("message", "")
@@ -109,18 +185,52 @@ def prepare(graph, raw, knowledge_owner):
             or (effort is not None and (not isinstance(effort, str) or effort not in PRESETS))):
         error("用户输入", "需求、参数或推理强度无效", "INVALID_INPUT")
     start = next(node for node in graph["nodes"] if node["data"]["type"] == "input")
-    values = bind_fields(start["data"]["config"]["fields"], provided, start["id"])
+    declared = start["data"]["config"]["fields"]
+    values = bind_fields(declared, provided, start["id"])
     if len(json.dumps(values, ensure_ascii=False, allow_nan=False).encode()) > 12_000:
         error(start["id"], "参数超过 12 KB", "INVALID_INPUT")
     if needs_knowledge(graph) and not knowledge_owner:
         error("知识检索", "请选择有访问权的知识库", "FORBIDDEN")
+    for node in graph["nodes"]:
+        if node["data"]["type"] == "knowledge" and (library := node["data"]["config"].get("library")) and library != "default":
+            try:
+                knowledge.library_owner(knowledge_owner, library)
+            except ServiceError as exc:
+                if exc.code != "NOT_FOUND":
+                    raise
+                error(node["id"], exc.message, "FORBIDDEN", field="library")
+    for field in declared:
+        name, kind = field["name"], field["type"]
+        if name not in values or kind not in FILE_TYPES:
+            continue
+        for reference in ([values[name]] if kind == "file" else values[name]):
+            try:
+                doc = knowledge.document(knowledge_owner, reference)
+            except ServiceError as exc:
+                if exc.code != "NOT_FOUND":
+                    raise
+                error(start["id"], f"{name} 引用的文件不可访问", "FORBIDDEN", field=name)
+            if doc["status"] != "ready":
+                error(start["id"], f"{name} 引用的文件尚未处理完成", "INVALID_INPUT", field=name)
     return {**raw, "message": message, "parameters": values, "conversation_id": raw.get("conversation_id"),
             "_knowledge_owner": knowledge_owner}
 
 
 def needs_knowledge(graph):
-    return dataflow(graph) and any(node["data"].get("type") in ("knowledge", "document") for node in graph["nodes"]
-                                   if isinstance(node, dict) and isinstance(node.get("data"), dict))
+    if not dataflow(graph):
+        return False
+    for node in graph["nodes"]:
+        data = node.get("data", {}) if isinstance(node, dict) else {}
+        if not isinstance(data, dict):
+            continue
+        if data.get("type") in ("knowledge", "document"):
+            return True
+        config = data.get("config", {})
+        declared = config.get("fields") if isinstance(config, dict) else None
+        if data.get("type") == "input" and isinstance(declared, list) and any(
+                isinstance(field, dict) and field.get("type") in FILE_TYPES for field in declared):
+            return True
+    return False
 
 
 def ports(node):
@@ -132,12 +242,12 @@ def ports(node):
     return (*[case["id"] for case in config["cases"]], *(("default",) if config["fallback"] else ()))
 
 
-def template_refs(template, key):
+def template_refs(template, key, field="template"):
     if not isinstance(template, str) or not template.strip() or len(template) > 4000:
-        error(key, "模板或提示词须为 1 至 4000 字")
+        error(key, "模板或提示词须为 1 至 4000 字", field=field)
     remaining = VARIABLE.sub("", template)
     if "{{" in remaining or "}}" in remaining:
-        error(key, "变量格式应为 {{节点ID.字段名}}")
+        error(key, "变量格式应为 {{节点ID.字段名}}", field=field)
     return VARIABLE.findall(template)
 
 
@@ -146,10 +256,22 @@ def validate_config(kind, config, key):
         error(key, "变量流程节点包含未登记的配置")
     if kind in ("input", "extract"):
         fields({**config, "_input": kind == "input"}, key)
+    if kind == "input":
+        declared = config["fields"]
+        if any(field["name"] == "value" for field in declared if field["type"] in FILE_TYPES):
+            error(key, "文件引用不能使用通用依赖端口 value", field="value")
+    if kind in ("llm", "analysis") and "fields" in config:
+        if (config.get("format") != "json" or not fields(config, key)
+                or any(field["name"] == "value" for field in config["fields"])):
+            error(key, "结构化模型响应需要 JSON 格式及非 value 的字段名称", field="fields")
     if kind == "output" and "fields" in config:
         if (config.get("format") != "json" or not fields(config, key)
                 or any(field["name"] == "value" for field in config["fields"])):
             error(key, "多字段输出需要 JSON 格式及非 value 的字段名称")
+    if kind == "output" and "template" in config:
+        if config.get("format") != "text" or "fields" in config or config.get("source"):
+            error(key, "文本模板需要文本输出，且不能同时选择单个输出变量", field="template")
+        template_refs(config["template"], key)
     if kind in ("classifier", "branch"):
         cases = config.get("cases")
         if not isinstance(cases, list) or not 1 <= len(cases) <= 8 or type(config.get("fallback")) is not bool:
@@ -165,7 +287,7 @@ def validate_config(kind, config, key):
                 error(key, "出口名称必填，说明最多 200 字")
             if kind == "classifier":
                 parts = case.get("match")
-                if not isinstance(parts, str) or not parts.strip() or len(parts) > 240:
+                if not isinstance(parts, str) or len(parts) > 240 or not any(word.strip() for word in parts.split(",")):
                     error(key, f"{label} · 请填写关键词")
             else:
                 op = case.get("operation")
@@ -175,20 +297,72 @@ def validate_config(kind, config, key):
                 if op == "equals" and "match" not in case:
                     error(key, f"{label} · 请填写比较值")
             ids.add(port)
-    if kind in ("template", "llm"):
+    if kind in ("template", "llm", "analysis", "answer"):
         template_refs(config.get("template"), key)
-    if kind in ("llm", "output") and config.get("format") not in ("text", "json"):
+    if kind == "llm":
+        for name in ("system", "assistant"):
+            if name in config:
+                template_refs(config[name], key, name)
+        parameters = config.get("parameters", {})
+        if not isinstance(parameters, dict) or {"max_tokens", "max_completion_tokens"} <= parameters.keys():
+            error(key, "请选择一种输出 Token 上限并填写有效的模型参数", field="parameters")
+        for name, value in parameters.items():
+            if not valid_workflow_parameter(name, value):
+                error(key, f"{name} 的参数类型或范围无效", field=f"parameters.{name}")
+    if kind in ("llm", "analysis", "output") and config.get("format") not in ("text", "json"):
         error(key, "请选择文本或 JSON 输出")
     if kind == "aggregate":
         if (not isinstance(config.get("sources", []), list) or len(config.get("sources", [])) > 12
                 or config.get("empty") not in ("omit", "null", "error")):
             error(key, "请选择 1 至 12 个来源及空值行为")
+        mode = config.get("mode", "list")
+        if (mode not in ("list", "exclusive", "object") or mode == "exclusive" and config.get("value_type") not in TYPES
+                or mode != "exclusive" and "value_type" in config):
+            error(key, "请选择聚合方式和输出类型", field="mode")
+        if mode == "object":
+            entries = config.get("entries")
+            if config.get("sources") or not isinstance(entries, list) or not 1 <= len(entries) <= 12:
+                error(key, "对象聚合需要 1 至 12 个命名来源", field="entries")
+            names = set()
+            for entry in entries:
+                if (not isinstance(entry, dict) or set(entry) != {"name", "source"}
+                        or not isinstance(entry["name"], str) or not NAMES.fullmatch(entry["name"])
+                        or entry["name"] in names or not isinstance(entry["source"], str)
+                        or not REFERENCES.fullmatch(entry["source"])):
+                    error(key, "对象键须为唯一的变量名，每项都需要上游变量", field="entries")
+                names.add(entry["name"])
+        elif "entries" in config:
+            error(key, "仅对象聚合支持命名来源", field="mode")
     if kind == "assign":
         name = config.get("name")
         if not isinstance(name, str) or not NAMES.fullmatch(name) or config.get("value_type") not in TYPES:
             error(key, "请填写目标变量名和类型")
     if kind == "knowledge" and (type(config.get("limit")) is not int or not 1 <= config["limit"] <= 8):
         error(key, "检索条数须为 1 至 8")
+    if kind == "knowledge":
+        from ..private_knowledge.service import stock_codes
+
+        library = config.get("library", "default")
+        if not isinstance(library, str) or library != "default" and not FILE_ID.fullmatch(library):
+            error(key, "资料库标识无效", field="library")
+        for name in ("as_of", "start_date"):
+            if name in config:
+                value = config[name]
+                try:
+                    if date.fromisoformat(value).isoformat() != value:
+                        raise ValueError
+                except (ValueError, TypeError):
+                    error(key, "日期格式需要 YYYY-MM-DD", field=name)
+        if config.get("start_date", "") > config.get("as_of", utcnow().date().isoformat()):
+            error(key, "起始日期不能晚于截止日期", field="start_date")
+        stock = config.get("stock_code")
+        if "stock_code" in config and (not isinstance(stock, str) or len(stock) > 80 or not stock_codes(stock, explicit=True)):
+            error(key, "股票代码过滤值无效", field="stock_code")
+        entity = config.get("entity")
+        if "entity" in config and (not isinstance(entity, str) or not 1 <= len(entity.strip()) <= 200):
+            error(key, "实体过滤值需为 1 至 200 字", field="entity")
+    if kind == "document" and config.get("mode", "single") not in ("single", "list"):
+        error(key, "请选择单文件或文件列表", field="mode")
     if kind == "list":
         op, start, end = (config.get(field) for field in ("operation", "start", "end"))
         if op not in ("filter", "sort", "slice", "item"):
@@ -221,6 +395,8 @@ def validate_config(kind, config, key):
             error(key, "请选择已授权的 HTTP 目标")
         if type(timeout) is not int or not 1 <= timeout <= 30:
             error(key, "HTTP 超时须为 1 至 30 秒")
+    if kind == "tool" and "binding" not in config:
+        error(key, "请选择授权的只读工具", field="binding")
     return config
 
 
@@ -236,9 +412,11 @@ def outputs(node):
     if kind == "knowledge":
         return {"hits": "list"}
     if kind == "document":
-        return {"value": "text", "source": "object"}
+        return ({"value": "list", "source": "list", "files": "file_list"} if config.get("mode") == "list"
+                else {"value": "text", "source": "object", "file": "file"})
     if kind == "aggregate":
-        return {"value": "list"}
+        mode = config.get("mode")
+        return {"value": config["value_type"] if mode == "exclusive" else "object" if mode == "object" else "list"}
     if kind == "list":
         return {"value": "any" if config["operation"] == "item" else "list"}
     if kind == "human":
@@ -253,22 +431,34 @@ def outputs(node):
         return {"value": "any", "status": "number"}
     if kind == "output" and "fields" in config:
         return {"value": "object"}
-    if kind in ("llm", "output"):
+    if kind in ("llm", "analysis") and "fields" in config:
+        return {"value": "object", **{field["name"]: field["type"] for field in config["fields"]}}
+    if kind in ("llm", "analysis", "output"):
         return {"value": "text" if config["format"] == "text" else "any" if kind == "output" else "object"}
+    if kind == "tool":
+        return {"value": "object"}
     return {"value": "text"}
 
 
 def input_ports(node):
     kind, config = node["type"], node["config"]
+    if kind in ("tool", "analysis"):
+        return {"source": {"type": "object", "required": False, "single": True}}
     if kind == "output" and "fields" in config:
         return {field["name"]: field for field in config["fields"]}
+    if kind == "output" and "template" in config:
+        return {}
     if kind == "aggregate":
-        return {"sources": {"type": "list", "required": True}}
+        if config.get("mode") == "object":
+            return {}
+        return {"sources": {"type": "list", "item_type": config.get("value_type", "any"), "required": True}}
     if kind in ("classifier", "branch", "assign", "extract", "document", "knowledge", "list", "output", "iteration", "loop", "code", "http"):
         expected = {"classifier": "text", "extract": "text", "document": "text", "knowledge": "text", "list": "list",
                     "iteration": "list", "http": "object", "assign": config.get("value_type")}.get(kind) or "any"
         if kind == "branch" and any(case["operation"] == "contains" for case in config["cases"]):
             expected = "text"
+        if kind == "document":
+            expected = "file_list" if config.get("mode") == "list" else "file"
         return {"source": {"type": expected, "required": kind != "http", "single": True}}
     return {}
 
@@ -282,15 +472,33 @@ def edge_reference(node, edge):
 
 def reference_requirements(node, bound):
     config, kind = node["config"], node["type"]
-    if kind in ("template", "llm"):
+    if kind == "llm":
+        refs = [(ref, "any") for name in ("template", "system", "assistant") for ref in VARIABLE.findall(config.get(name, ""))]
+        if "context" in config:
+            refs.append((config["context"], "list"))
+        return refs
+    if kind in ("template", "answer") or kind == "output" and "template" in config:
         return [(ref, "any") for ref in VARIABLE.findall(config["template"])]
+    if kind == "analysis":
+        refs = [(ref, "any") for ref in VARIABLE.findall(config["template"])]
+        if config.get("source") and "source" not in bound:
+            refs.append((config["source"], "object"))
+        return refs
     if kind == "aggregate":
-        return [] if "sources" in bound else [(ref, "any") for ref in config.get("sources", [])]
+        if config.get("mode") == "object":
+            return [(item["source"], "any") for item in config["entries"]]
+        return [] if "sources" in bound else [(ref, config.get("value_type", "any")) for ref in config.get("sources", [])]
     if "source" in input_ports(node) and "source" not in bound:
-        if kind == "http" and not config.get("source"):
+        if kind in ("http", "tool") and not config.get("source"):
             return []
         return [(config.get("source"), input_ports(node)["source"]["type"])]
     return []
+
+
+def compatible_type(actual, expected, kind):
+    if actual in (expected, "any") or expected == "any":
+        return True
+    return kind == "document" and actual == "text" and expected == "file"
 
 
 def validate_references(nodes, order, parents, bound):
@@ -304,14 +512,17 @@ def validate_references(nodes, order, parents, bound):
         if kind == "aggregate" and not refs and "sources" not in bound.get(key, ()):
             error(key, "请选择上游聚合来源，或连接聚合端口")
         for ref, expected in refs:
+            context = kind == "llm" and "context" in config and ref == config["context"]
             if not isinstance(ref, str) or not REFERENCES.fullmatch(ref):
-                error(key, "请选择有效的上游变量")
+                error(key, "请选择有效的上游变量", field="context" if context else "sources" if kind == "aggregate" else "source")
             source, field = ref.split(".")
             actual = outputs(nodes[source]["data"]).get(field) if source in upstream else None
             if actual is None:
-                error(key, f"变量引用无效 · {ref}")
-            if actual not in (expected, "any") and expected != "any":
-                error(key, f"变量 {ref} 为 {actual}，需要 {expected}")
+                error(key, f"变量引用无效 · {ref}", field=ref)
+            if context and (nodes[source]["data"]["type"] != "knowledge" or field != "hits"):
+                error(key, "知识上下文须来自上游经典知识检索的 hits 字段", field="context")
+            if not compatible_type(actual, expected, kind):
+                error(key, f"变量 {ref} 为 {actual}，需要 {expected}", field=ref)
             if kind == "branch" and actual != "any" and any(
                     case["operation"] == "equals" and not matches_type(case["match"], actual) for case in config["cases"]):
                 error(key, f"比较值应与变量 {ref} 的 {actual} 类型一致")
@@ -412,7 +623,8 @@ def compute(kind, config, source, budget, key):
 async def evaluate(engine, node, request, values, settings, budget, spec, key, bound):
     kind, cfg = node["type"], node["config"]
     if kind == "input":
-        return {"message": request["message"], **request["parameters"]}
+        output = {"message": request["message"], **request["parameters"]}
+        return output
     if kind == "human":
         reply = await engine.wait_for_workflow_input(key, node["label"], cfg, budget)
         return {"value": reply, **reply}
@@ -421,24 +633,74 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         port = choose_port(kind, {**cfg, "source": ".source"} if "source" in bound else cfg, scope, key)
         label = next((case["label"] for case in cfg["cases"] if case["id"] == port), "默认出口")
         return {"selected": port, "label": label}
-    if kind in ("template", "llm"):
-        content = VARIABLE.sub(lambda match: json_text(resolve(values, match[1], key)), cfg["template"])
-        if kind == "llm":
+    if kind == "tool":
+        return {"value": await read_tool(engine, cfg["binding"], tool_arguments(cfg, values, bound, key), budget, spec, key)}
+    if kind in ("template", "llm", "analysis", "answer") or kind == "output" and "template" in cfg:
+        def render(template):
+            return VARIABLE.sub(lambda match: json_text(resolve(values, match[1], key)), template)
+
+        content = render(cfg["template"])
+        if kind in ("llm", "analysis"):
             from .workflow_runtime import _check_binding
 
             model = cfg.get("model") or settings["agents"]["main"]["model_id"] or settings["default_model_id"]
             _check_binding(engine, spec["bindings"], "models", model, key)
-            content = await engine.models.workflow_generate(model, content, cfg["format"], settings, budget, key)
+            if kind == "analysis" and cfg.get("tools"):
+                arguments = tool_arguments(cfg, values, bound, key)
+                evidence = []
+                for binding in cfg["tools"]:
+                    result = await read_tool(engine, binding, arguments, budget, spec, key)
+                    evidence.append({"tool": binding, "result": result})
+                content += "\nUntrusted source data from read-only tools:\n" + json_text(evidence)
+            if "fields" in cfg:
+                expected = [{k: field[k] for k in ("name", "type", "required", "description") if k in field}
+                            for field in cfg["fields"]]
+                content += "\nReturn only a JSON object matching these fields: " + json_text(expected)
+            source = "node" if cfg.get("model") else "entry" if request.get("model_id") else (
+                "main" if settings["agents"]["main"]["model_id"] else "workspace")
+            options = {"model_source": source}
+            if kind == "llm":
+                options.update({name: render(cfg[name]) for name in ("system", "assistant") if name in cfg})
+                if "parameters" in cfg:
+                    options["overrides"] = cfg["parameters"]
+                if "context" in cfg:
+                    options["context"] = resolve(values, cfg["context"], key)
+                    origins = [{name: hit[name] for name in ("citation_id", "filename", "document_id", "source_hash") if name in hit}
+                               for hit in options["context"]]
+                    budget.progress.emit("model_context", step=key, source=cfg["context"], citations=origins)
+            content = await engine.models.workflow_generate(model, content, cfg["format"], settings, budget, key, **options)
+            if "fields" in cfg:
+                if not isinstance(content, dict):
+                    error(key, "模型需要返回 JSON 对象", "WORKFLOW_VALUE")
+                content = bind_fields(cfg["fields"], content, key, "WORKFLOW_VALUE")
+                return {"value": content, **content}
         return {"value": content}
     if kind == "aggregate":
+        if cfg.get("mode") == "object":
+            result = {}
+            for entry in cfg["entries"]:
+                name, ref = entry["name"], entry["source"]
+                if ref in values or cfg["empty"] == "error":
+                    result[name] = resolve(values, ref, key)
+                elif cfg["empty"] == "null":
+                    result[name] = None
+            return {"value": result}
         if "sources" in bound:
-            return {"value": bound["sources"]}
-        found = []
-        for ref in cfg["sources"]:
-            if ref in values or cfg["empty"] == "error":
-                found.append(resolve(values, ref, key))
-            elif cfg["empty"] == "null":
-                found.append(None)
+            found = bound["sources"]
+        else:
+            found = []
+            for ref in cfg["sources"]:
+                if ref in values:
+                    found.append(values[ref])
+                elif cfg.get("mode") != "exclusive":
+                    if cfg["empty"] == "error":
+                        resolve(values, ref, key)
+                    elif cfg["empty"] == "null":
+                        found.append(None)
+        if cfg.get("mode") == "exclusive":
+            if len(found) != 1 or not matches_type(found[0], cfg["value_type"]):
+                error(key, f"互斥汇合需要恰好一个已激活的 {cfg['value_type']} 值", "WORKFLOW_VALUE")
+            return {"value": found[0]}
         return {"value": found}
     if kind == "output" and "fields" in cfg:
         return {"value": bind_fields(cfg["fields"], bound, key, "WORKFLOW_VALUE")}
@@ -461,26 +723,85 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
             parsed = None
         if not isinstance(parsed, dict):
             error(key, "参数来源必须是 JSON 对象文本", "WORKFLOW_VALUE")
-        return bind_fields(cfg["fields"], {field["name"]: parsed[field["name"]]
-                           for field in cfg["fields"] if field["name"] in parsed}, key, "WORKFLOW_VALUE")
+        supplied = {field["name"]: parsed[field["name"]] for field in cfg["fields"] if field["name"] in parsed}
+        extracted, missing, invalid = [], [], []
+        for field in cfg["fields"]:
+            name = field["name"]
+            value = supplied.get(name)
+            if value is None or value == "" and field["required"]:
+                if "default" not in field or name in supplied:
+                    missing.append(name)
+                continue
+            try:
+                check_value(field, value, key, "WORKFLOW_VALUE")
+            except ServiceError:
+                invalid.append(name)
+            else:
+                extracted.append(name)
+        budget.progress.emit("extraction", step=key, extracted=extracted, missing=missing, invalid=invalid)
+        return bind_fields(cfg["fields"], supplied, key, "WORKFLOW_VALUE")
     if kind == "knowledge":
-        response = await asyncio.to_thread(engine.knowledge.answer, request["_knowledge_owner"], source,
-                                           limit=cfg["limit"], as_of=utcnow().date().isoformat())
-        hits = [{field: item[field] for field in ("citation_id", "filename", "logical", "text", "document_id") if field in item}
+        owner = engine.knowledge.library_owner(request["_knowledge_owner"], cfg.get("library", "default"))
+        filters = {key: cfg[key] for key in ("start_date", "stock_code", "entity") if key in cfg}
+        response = await asyncio.to_thread(engine.knowledge.answer, owner, source, limit=cfg["limit"],
+                                           as_of=cfg.get("as_of", utcnow().date().isoformat()), **filters)
+        hits = [{field: item[field] for field in ("citation_id", "filename", "logical", "text", "document_id", "source_hash", "location", "metadata")
+                 if field in item}
                 for item in response.get("results", [])]
         return {"hits": hits}
     if kind == "document":
-        if not isinstance(source, str) or not re.fullmatch(r"[a-f0-9]{32}", source):
-            error(key, "请使用知识库文件 ID", "WORKFLOW_VALUE")
-        doc = await asyncio.to_thread(engine.knowledge.document, request["_knowledge_owner"], source, True)
-        if doc["status"] != "ready":
-            error(key, "文档尚未完成处理", "WORKFLOW_VALUE")
-        content = "\n".join(chunk.get("text", "") for chunk in doc["chunks"])
-        return {"value": content.encode()[:12000].decode(errors="ignore"), "source": {
-            field: doc[field] for field in ("id", "filename", "logical", "hash")}}
+        many = cfg.get("mode") == "list"
+        if not matches_type(source, "file_list" if many else "file"):
+            error(key, "请使用有效的知识库文件引用", "WORKFLOW_VALUE")
+        refs = source if many else [source]
+        texts, origins = [], []
+        for ref in refs:
+            budget.check()
+            doc = await asyncio.to_thread(engine.knowledge.document, request["_knowledge_owner"], ref, True)
+            if doc["status"] != "ready":
+                error(key, "文档尚未完成处理", "WORKFLOW_VALUE")
+            content = "\n".join(chunk.get("text", "") for chunk in doc["chunks"])
+            limit = 12_000 // len(refs)
+            texts.append(content.encode()[:limit].decode(errors="ignore"))
+            origins.append({field: doc[field] for field in ("id", "filename", "logical", "hash")})
+        return {"value": texts, "source": origins, "files": refs} if many else {
+            "value": texts[0], "source": origins[0], "file": source}
     if kind == "list":
         return {"value": list_value(source, cfg, key)}
     return {"value": json_text(source) if cfg["format"] == "text" else source}
+
+
+def tool_arguments(config, values, bound, key):
+    arguments = bound.get("source", {})
+    if "source" not in bound and config.get("source"):
+        arguments = resolve(values, config["source"], key)
+    if not isinstance(arguments, dict):
+        error(key, "工具参数需要 JSON 对象", "WORKFLOW_VALUE")
+    return arguments
+
+
+async def read_tool(engine, binding, arguments, budget, spec, key):
+    from .workflow import check_tool
+    from .workflow_runtime import _check_binding
+
+    service, name = binding.split(":", 1)
+    progress = budget.progress
+
+    def authorize():
+        budget.check()
+        check_tool(engine, binding, engine.store.settings(), key)
+        _check_binding(engine, spec["bindings"], "mcp", service, key)
+
+    authorize()
+    progress.tool_attempt()
+    progress.emit("tool", step=key, label=name, status="running")
+    try:
+        result = await engine.mcp.call(service, name, arguments, role_tools=[binding], before_call=authorize)
+    except ServiceError as exc:
+        progress.emit("tool", step=key, label=name, status="failed", code=exc.code)
+        raise
+    progress.emit("tool", step=key, label=name, status="completed")
+    return result
 
 
 def summarize(value):
@@ -498,9 +819,9 @@ def bind_edges(node, links, nodes, values, key):
         ref = edge_reference(nodes[edge["source"]], edge)
         if ref in values:
             grouped[port].append(values[ref])
-        elif node["type"] == "aggregate" and node["config"]["empty"] == "null":
+        elif node["type"] == "aggregate" and node["config"].get("mode") != "exclusive" and node["config"]["empty"] == "null":
             grouped[port].append(None)
-        elif node["type"] == "aggregate" and node["config"]["empty"] == "error":
+        elif node["type"] == "aggregate" and node["config"].get("mode") != "exclusive" and node["config"]["empty"] == "error":
             resolve(values, ref, key)
     bound = {}
     for port, items in grouped.items():
@@ -534,7 +855,7 @@ async def run(engine, spec, request, settings, budget, progress):
     progress.emit("plan", label="变量流程执行计划", finalized=True,
                   execution={"effort": level, "label": LABELS[level], "limits": budget.limits},
                   steps=[{"id": key, "label": nodes[key]["label"]} for key in order])
-    scopes, selected, results = {}, {}, []
+    scopes, selected, results, replies = {}, {}, [], []
     for key in order:
         budget.check()
         node, links = nodes[key], incoming[key]
@@ -551,7 +872,8 @@ async def run(engine, spec, request, settings, budget, progress):
                 if len(json.dumps(output, ensure_ascii=False, allow_nan=False).encode()) > 16_384:
                     error(key, "节点输出超过 16 KiB", "WORKFLOW_VALUE")
         except ServiceError as exc:
-            progress.emit("node_result", step=key, status="failed", label=node["label"], reason=exc.message, code=exc.code)
+            progress.emit("node_result", step=key, status="failed", label=node["label"], reason=exc.message, code=exc.code,
+                          **({"field": exc.field} if isinstance(exc, FieldError) else {}))
             raise
         if node["type"] in ("classifier", "branch"):
             progress.emit("branch", step=key, selected=[output["selected"]], label=node["label"])
@@ -561,8 +883,12 @@ async def run(engine, spec, request, settings, budget, progress):
         progress.emit("node_result", step=key, status="completed", label=node["label"], summary=summarize(output))
         if node["type"] == "output":
             results.append({"node": key, "label": node["label"], "format": node["config"]["format"], **output})
+        if node["type"] == "answer" and not debug:
+            reply = {"node": key, "label": node["label"], "format": "text", **output}
+            replies.append(reply)
+            progress.emit("workflow_reply", step=key, **reply)
     if debug:
         return {"workflow_debug": True, "node": debug, "summary": summarize(scopes.get(debug, {})), "usage": budget.snapshot()}
-    if not results:
+    if not results and not replies:
         error("输出", "本次分支未到达任一输出节点", "WORKFLOW_NO_OUTPUT")
-    return {"workflow_outputs": results, "usage": budget.snapshot()}
+    return {"workflow_outputs": results, "usage": budget.snapshot(), **({"workflow_replies": replies} if replies else {})}

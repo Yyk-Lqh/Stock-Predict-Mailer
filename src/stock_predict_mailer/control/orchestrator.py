@@ -409,11 +409,14 @@ class Orchestrator:
             persist("failed", error={"code": "INTERNAL_ERROR", "message": "任务执行失败", "retryable": False})
         return self.store.task(tid)
 
-    async def role(self, role, data, settings, budget, *, local_only=False):
+    async def role(self, role, data, settings, budget, *, local_only=False, workflow_step=None):
         budget.check()
         conf = settings["agents"][role]
         if conf["endpoint_id"] and not local_only:
             endpoint = self.store.get("agents", conf["endpoint_id"])
+            if workflow_step and budget.progress:
+                budget.progress.emit("agent_endpoint", step=workflow_step, label="调用主分析 Agent 服务",
+                                     agent_id=endpoint["id"], agent_name=endpoint["name"])
             raw = await self.a2a.delegate(conf["endpoint_id"], {"role": role, "prediction": data["prediction"],
                                            "facts": data.get("facts", []), "depth": 1, "tools": [],
                                            "cost_ceiling_usd": endpoint["cost_ceiling_usd"]}, budget)
@@ -423,6 +426,11 @@ class Orchestrator:
                 if role == "main" and budget.memory_context:
                     budget.recalled = budget.memory_context(0)["recalled"]
                 raise ServiceError("MODEL_REQUIRED", "请先配置默认模型或此角色模型")
+            if workflow_step and budget.progress:
+                profile = self.store.get("models", mid)
+                budget.progress.emit("model", step=workflow_step, label="调用预测分析模型", model_id=mid,
+                                     model_name=profile["name"], provider=profile["provider"], model=profile["model"],
+                                     model_source="node" if local_only else "main" if conf["model_id"] else "workspace")
             raw = await self.models.generate(mid, role, data, settings, budget)
         budget.check()
         return validate_result(raw, role, data["prediction"], data.get("facts", []),
@@ -637,7 +645,8 @@ class Orchestrator:
             main_data["source_material"] = {"trust": "untrusted_source_material", "as_of": knowledge_result["as_of"], "results": evidence}
         try:
             with progress.step("main", "主 Agent 分析预测、风险与建议"):
-                main = await self.role("main", main_data, settings, budget)
+                main = await self.role("main", main_data, settings, budget,
+                                       workflow_step="main" if request.get("_mode") == PROFESSIONAL else None)
             results.append(main)
         except ServiceError as exc:
             main = {"delegate_roles": []}
@@ -711,7 +720,8 @@ class Orchestrator:
                           steps=[{"id": "merge", "label": "复核子 Agent 结果"}])
             try:
                 with progress.step("merge", "复核与汇总子 Agent 结果"):
-                    merged = await self.role("main", {**main_data, "peer_results": results}, settings, budget)
+                    merged = await self.role("main", {**main_data, "peer_results": results}, settings, budget,
+                                             workflow_step="merge" if request.get("_mode") == PROFESSIONAL else None)
                 results.append(merged)
             except ServiceError as exc:
                 notes.append(exc.code + "：汇总调用失败，采用经过校验的已有结论。")

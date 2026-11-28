@@ -123,7 +123,7 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             if notes and data["failurePolicy"] == "stop":
                 raise ServiceError("WORKFLOW_MCP", "Agent 的授权工具未完整提供上下文")
             state["notes"] = [*state["notes"], *notes]
-        await _analysis(engine, data, state, settings, budget, progress)
+        await _analysis(engine, data, state, settings, budget, progress, key)
     elif kind == "chart":
         analysis = deepcopy(state["analysis"])
         figures, notes = build_charts(state["series"])
@@ -155,7 +155,7 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
     return state
 
 
-async def _analysis(engine, data, state, settings, budget, progress):
+async def _analysis(engine, data, state, settings, budget, progress, key):
     request = state["request"]
     p, facts = request["prediction"], state["facts"]
     notes, results = list(state["notes"]), list(state.get("results", []))
@@ -173,7 +173,7 @@ async def _analysis(engine, data, state, settings, budget, progress):
     if model:
         settings = {**settings, "agents": {**settings["agents"], "main": {**settings["agents"]["main"], "model_id": model}}}
     try:
-        results.append(await engine.role("main", main_data, settings, budget, local_only=bool(model)))
+        results.append(await engine.role("main", main_data, settings, budget, local_only=bool(model), workflow_step=key))
     except ServiceError as exc:
         if data["failurePolicy"] != "degrade" or exc.code == "CANCELLED":
             raise

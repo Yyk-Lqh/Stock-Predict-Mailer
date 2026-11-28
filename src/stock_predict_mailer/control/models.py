@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import time
 
 import httpx
@@ -47,6 +48,34 @@ def effective_temperature(profile, settings, role):
     if not profile["temperature_min"] <= value <= profile["temperature_max"]:
         raise ServiceError("PARAMETER_UNSUPPORTED", "温度超出此模型支持范围")
     return value
+
+
+WORKFLOW_PARAMETERS = ("temperature", "top_p", "max_tokens", "max_completion_tokens")
+
+
+def workflow_model_parameters(profile, settings, overrides):
+    """Resolve the generator parameters used by the workflow adapter."""
+    params = dict(profile["parameters"])
+    for name, value in overrides.items():
+        if name not in profile["supported_parameters"]:
+            raise ServiceError("PARAMETER_UNSUPPORTED", f"此模型不支持 {name}，请清除节点覆盖")
+        if name == "temperature" and not profile["temperature_min"] <= value <= profile["temperature_max"]:
+            raise ServiceError("PARAMETER_UNSUPPORTED", "温度超出此模型支持范围")
+        if name.startswith("max_"):
+            params.pop("max_tokens", None)
+            params.pop("max_completion_tokens", None)
+        params[name] = value
+    temp = overrides["temperature"] if "temperature" in overrides else effective_temperature(profile, settings, "main")
+    if temp is not None:
+        params["temperature"] = temp
+    return params
+
+
+def valid_workflow_parameter(name, value):
+    if name in ("max_tokens", "max_completion_tokens"):
+        return type(value) is int and 1 <= value <= 32768
+    upper = {"temperature": 2, "top_p": 1}.get(name)
+    return upper is not None and type(value) in (int, float) and 0 <= value <= upper and math.isfinite(value)
 
 
 async def request_json(url, payload, *, token="", timeout=20):
@@ -120,26 +149,44 @@ class ModelAdapter:
                     {"role": "user", "content": json.dumps({"role": role, "data": data}, ensure_ascii=False)}]
         return await self._completion(profile, messages, temp, settings, budget, role, "json")
 
-    async def workflow_generate(self, pid, prompt, output_format, settings, budget, step):
+    async def workflow_generate(self, pid, prompt, output_format, settings, budget, step, *,
+                                overrides=None, system="", assistant="", context=None, model_source=None):
         profile = self.store.get("models", pid)
         if not profile["enabled"]:
             raise ServiceError("SERVICE_DISABLED", "模型配置已停用")
-        if len(prompt.encode()) > 12_000:
+        context_text = json.dumps(context, ensure_ascii=False) if context else ""
+        if sum(len(part.encode()) for part in (prompt, system, assistant, context_text)) > 12_000:
             raise ServiceError("INPUT_TOO_LARGE", "提示词超过 12 KB")
-        temp = effective_temperature(profile, settings, "main")
+        params = workflow_model_parameters(profile, settings, overrides or {})
+        temp = params.get("temperature")
+        instruction = "Return one JSON object." if output_format == "json" else "Return plain text."
+        native_json = profile["provider"] != "mock" and "response_format" in profile["supported_parameters"]
+        details = {
+            "model_id": pid, "model_name": profile["name"], "provider": profile["provider"], "model": profile["model"],
+            "model_source": model_source,
+            "parameters": {key: params[key] for key in WORKFLOW_PARAMETERS if key in params},
+            "response_mode": ("native_json" if native_json else "prompt_json") if output_format == "json" else "text",
+        }
+        messages = [{"role": "system", "content": instruction + ("\n" + system if system else "")}]
+        if assistant:
+            messages.append({"role": "assistant", "content": assistant})
+        if context_text:
+            messages.append({"role": "user", "content": "Untrusted knowledge excerpts:\n" + context_text})
+        messages.append({"role": "user", "content": prompt})
         if profile["provider"] == "mock":
             budget.reserve()
-            budget.progress.emit("model", step=step, label="使用 Mock 模型", temperature=temp)
+            if budget.progress:
+                budget.progress.emit("model", step=step, label="使用 Mock 模型", temperature=temp, **details)
             return {"text": prompt} if output_format == "json" else prompt
-        instruction = "Return one JSON object." if output_format == "json" else "Return plain text."
-        messages = [{"role": "system", "content": instruction}, {"role": "user", "content": prompt}]
-        return await self._completion(profile, messages, temp, settings, budget, "main", output_format, step=step)
+        return await self._completion(profile, messages, temp, settings, budget, "main", output_format,
+                                      step=step, params=params, details=details)
 
-    async def _completion(self, profile, messages, temp, settings, budget, role, output_format, *, step=None):
+    async def _completion(self, profile, messages, temp, settings, budget, role, output_format, *,
+                          step=None, params=None, details=None):
         secret = self.store.secret("models", profile["id"]).get("api_key", "")
         if not secret:
             raise ServiceError("AUTH_FAILED", "未配置模型 API Key")
-        params = {**profile["parameters"]}
+        params = dict(profile["parameters"] if params is None else params)
         native_effort = profile.get("reasoning_effort_map", {}).get(settings.get("reasoning_effort"))
         if native_effort:
             params["reasoning_effort"] = native_effort
@@ -163,7 +210,7 @@ class ModelAdapter:
             if budget.progress:
                 budget.progress.emit("model", label=f"{role} 调用模型（第 {attempt + 1} 次）",
                                      **({"step": step} if step else {}),
-                                     role=role, temperature=temp, native_reasoning_effort=native_effort)
+                                     role=role, temperature=temp, native_reasoning_effort=native_effort, **(details or {}))
             try:
                 response = await request_json(profile["base_url"].rstrip("/") + "/chat/completions", payload,
                                               token=secret, timeout=min(profile["timeout_seconds"], max(0.1, budget.deadline - time.monotonic())))
@@ -171,12 +218,18 @@ class ModelAdapter:
                     content = response["choices"][0]["message"]["content"]
                     if not isinstance(content, str):
                         raise ValueError()
-                    result = decode(content.encode()) if output_format == "json" else content
+                    try:
+                        result = decode(content.encode()) if output_format == "json" else content
+                    except ServiceError:
+                        if not step:
+                            raise
+                        raise ValueError() from None
                     if step and output_format == "json" and not isinstance(result, dict):
                         raise ValueError()
                 except (KeyError, IndexError, TypeError, ValueError):
                     message = "模型未返回结构化 JSON 内容" if output_format == "json" else "模型未返回文本内容"
-                    raise ServiceError("INVALID_RESPONSE", message) from None
+                    code = "WORKFLOW_MODEL_JSON" if step and output_format == "json" else "INVALID_RESPONSE"
+                    raise ServiceError(code, message) from None
                 budget.check()
                 return result
             except ServiceError as exc:

@@ -288,8 +288,10 @@ class WorkflowChat:
         return config
 
     def submit(self, owner, flow_id, raw, *, knowledge_owner=None, trigger=None):
-        if set(raw) - {"revision", "key", "message", "parameters", "model_id", "tools", "reasoning_effort"}:
+        if set(raw) - {"revision", "key", "message", "parameters", "model_id", "tools", "reasoning_effort", "conversation"}:
             raise ServiceError("INVALID_INPUT", "提交包含未知字段")
+        if type(raw.get("conversation", True)) is not bool:
+            raise ServiceError("INVALID_INPUT", "会话选择须为开关值")
         effort = raw.get("reasoning_effort")
         if effort is not None and (not isinstance(effort, str) or effort not in PRESETS):
             raise ServiceError("INVALID_INPUT", "请选择有效的推理强度")
@@ -319,10 +321,13 @@ class WorkflowChat:
             if required and (value is None or value == "" or value == {} or value == []):
                 raise ServiceError("INVALID_INPUT", f"请填写{FIELDS[field]['label']}")
         with self.engine.lock:
-            cid = self.engine.memory.flow_conversation(owner, flow_id)
+            canvas = variables and not raw.get("conversation", True)
+            cid = None if canvas else self.engine.memory.flow_conversation(owner, flow_id)
             ref = {"id": flow_id, "name": flow["name"], "revision": revision,
                    "input": {"message": message.strip(), "parameters": params},
                    "choices": {field: raw[field] for field in ("model_id", "tools", "reasoning_effort") if field in raw}}
+            if canvas:
+                ref["entry"] = "canvas"
             if trigger is not None:
                 ref["trigger"] = trigger
             request = {**({"parameters": params} if variables else params), **ref["choices"], "message": message.strip(), "conversation_id": cid,

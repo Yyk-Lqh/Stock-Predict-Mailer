@@ -58,7 +58,7 @@
     for(const item of nodes) {
       select(item.id);
       assert($('desktop-workflow-inspector').dataset.node===item.id,'Missing node: '+item.id);
-      assert($('desktop-node-icon').textContent,'Missing icon: '+item.id);
+      assert($('desktop-node-icon').querySelector('.workflow-node-glyph')?.getBoundingClientRect().width,'Missing icon: '+item.id);
       assert($('desktop-node-description').getAttribute('form')==='workflow-node-editor','Description is detached');
       assert($('workflow-node-config-tab').getAttribute('aria-selected')==='true','Settings tab changed');
       assert(config().textContent.includes(specs[item.data.type][1]),'Missing configuration: '+item.data.type);
@@ -93,6 +93,8 @@
     load('inspector-expired',analysis.nodes,analysis.edges);
     press('校验计划',$('desktop-focus'));
     await wait(()=>$('desktop-workflow-message').textContent.includes('未获此 MCP 工具授权'),'Revoked authorization was accepted');
+    click(await wait(()=>[...document.querySelectorAll('dialog.workflow-issues[open] .desktop-flow-issue')]
+      .find(issue=>issue.textContent.includes('未获此 MCP 工具授权')),'Authorization issue was not listed'));
     assert(document.activeElement===config().querySelector('[name="binding"]'),'Tool authorization error did not locate the binding');
     const typedNodes=Object.entries(typedSpecs).map(([type,[cfg]],index)=>node(type,type,cfg,index));
     const edges=[...typedNodes.slice(1).filter(item=>item.id!=='output').map(item=>edge('input',item.id)),edge('llm','output')];
@@ -113,11 +115,11 @@
     assert(document.activeElement===config().querySelector('[data-config-key="default"]'),'Malformed JSON field did not receive focus');
     select('llm');
     assert($('desktop-node-description').value==='未保存的模型说明','Description draft leaked');
-    assert(config().querySelector('textarea').value.includes('长提示词'),'Prompt draft lost across node switch');
+    assert(config().querySelector('[data-config-key="template"]').value.includes('长提示词'),'Prompt draft lost across node switch');
     $('workflow-node-config-tab').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
-    await wait(()=>$('desktop-node-runtime').textContent.includes('此节点尚无运行记录'),'Empty state did not appear');
+    await wait(()=>$('desktop-node-runtime').textContent.includes('上次运行的结果将显示在这里'),'Empty state did not appear');
     $('workflow-node-runtime-tab').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
-    assert(config().querySelector('textarea').value.includes('长提示词'),'Prompt draft lost across tab switch');
+    assert(config().querySelector('[data-config-key="template"]').value.includes('长提示词'),'Prompt draft lost across tab switch');
     DesktopWorkbench.setMode('hall');DesktopWorkbench.setMode('focus');WorkflowChat.showCanvas();
     select('input');
     assert(config().querySelector('[data-config-key="default"]').value===malformed,'Invalid draft lost across modes');

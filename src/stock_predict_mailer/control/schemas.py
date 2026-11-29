@@ -8,10 +8,10 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .execution import DEFAULT_EFFORT, PRESETS, Effort
+from .models import WORKFLOW_CAPABILITIES, WORKFLOW_PARAMETERS, valid_workflow_parameter
 
 ROLES = ("main", "prediction", "risk", "advice")
-PARAMETERS = {"temperature", "top_p", "max_tokens", "max_completion_tokens", "response_format", "seed",
-              "presence_penalty", "frequency_penalty"}
+PARAMETERS = {*WORKFLOW_PARAMETERS, "response_format", "seed"}
 
 
 def endpoint(value):
@@ -40,6 +40,7 @@ class ModelProfile(Closed):
     timeout_seconds: int = Field(default=20, ge=1, le=120)
     retries: int = Field(default=1, ge=0, le=3)
     supported_parameters: list[str] = Field(default_factory=lambda: ["temperature", "max_tokens", "response_format"])
+    workflow_capabilities: list[str] = Field(default_factory=list)
     temperature_min: float = Field(default=0.0, ge=0, le=2)
     temperature_max: float = Field(default=2.0, ge=0, le=2)
     parameters: dict = Field(default_factory=lambda: {"max_tokens": 512})
@@ -56,6 +57,10 @@ class ModelProfile(Closed):
             raise ValueError("推理强度映射无效")
         if set(self.supported_parameters) - PARAMETERS or set(self.parameters) - set(self.supported_parameters):
             raise ValueError("生成参数不在模型声明的支持范围内")
+        if (set(self.workflow_capabilities) - set(WORKFLOW_CAPABILITIES)
+                or "stream_usage" in self.workflow_capabilities and "stream" not in self.workflow_capabilities
+                or self.provider == "mock" and self.workflow_capabilities):
+            raise ValueError("工作流模型能力声明无效")
         if self.temperature_min > self.temperature_max:
             raise ValueError("温度范围无效")
         if "max_tokens" in self.parameters and "max_completion_tokens" in self.parameters:
@@ -66,6 +71,9 @@ class ModelProfile(Closed):
             if k == "response_format":
                 if v not in ({"type": "json_object"},):
                     raise ValueError("仅支持 json_object 响应格式")
+            elif k in ("stop", "enable_thinking", "reasoning_effort", "enable_search"):
+                if not valid_workflow_parameter(k, v):
+                    raise ValueError(f"{k} 的生成参数无效")
             elif k in ("max_tokens", "max_completion_tokens", "seed"):
                 if type(v) is not int or not 0 <= v <= 32768 or (k != "seed" and v == 0):
                     raise ValueError("无效整数生成参数")

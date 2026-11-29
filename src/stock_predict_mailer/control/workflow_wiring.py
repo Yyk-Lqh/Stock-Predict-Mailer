@@ -84,7 +84,7 @@ def ancestor_graph(graph, target):
 def schema(node):
     try:
         return set(values.ports(node)), values.input_ports(node), values.outputs(node)
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, AttributeError):
         return set(), {}, {}
 
 
@@ -126,7 +126,9 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
             if out not in source_ports or nodes[target].get("type") == "input" or port != "value" and port not in target_ports:
                 issues.append(issue("PORT", f"端口不匹配或已删除（{source}.{out} → {target}.{port}）", **where))
             elif "field" in edge and (edge["field"] not in source_fields or
-                  nodes[source].get("type") not in BRANCHES and out != "value" and edge["field"] != out):
+                  nodes[source].get("type") not in BRANCHES and out != "value" and edge["field"] != out or
+                  values.model_branches(nodes[source]) and
+                  values.route_port(nodes[source], out) != values.route_port(nodes[source], edge["field"])):
                 issues.append(issue("PORT", f"字段 {edge['field']} 与源端口 {out} 不匹配", **where))
             elif port != "value":
                 actual = source_fields.get(values.edge_reference(nodes[source], edge).split(".", 1)[1])
@@ -195,7 +197,8 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
 
 def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
     """Propagate mutually exclusive branch choices and available values in dependency order."""
-    domains = {key: ports[key][0] for key in nodes if nodes[key]["type"] in BRANCHES}
+    domains = {key: {values.route_port(node, port) for port in ports[key][0]}
+               for key, node in nodes.items() if node["type"] in BRANCHES or values.model_branches(node)}
     on, scope, signal, issues = {}, {}, {}, []
     universal = frozenset()
 
@@ -233,14 +236,14 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
         groups = defaultdict(list)
         for index, edge in links:
             source = edge["source"]
-            option = frozenset({(source, edge.get("output", "value"))}) if source in domains else universal
+            option = frozenset({(source, values.route_port(nodes[source], edge.get("output", "value")))}) if source in domains else universal
             for ref, cubes in scope[source].items():
                 seen[ref].update(test for cube in cubes if (test := combine(cube, option)) is not None)
             port = edge.get("input", "value")
             if port != "value":
                 groups[port].append((index, edge))
         for port, spec in ports[key][1].items():
-            links_at_port = groups[port]
+            links_at_port = groups.get(port, ())
             if not links_at_port and (node["type"] != "output" or "fields" not in node["config"]):
                 continue
             collecting = spec["type"] == "list" and not spec.get("single")
@@ -274,12 +277,13 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
                 issues.append(issue("SINGLE_INPUT", "互斥汇合可能同时收到多个来源", node=key, field="sources"))
         if node["type"] != "aggregate" or (node["config"].get("mode") != "exclusive" and node["config"]["empty"] == "error"):
             for ref, _ in values.reference_requirements(node, groups.keys()):
-                if isinstance(ref, str) and seen.get(ref) and not available(seen[ref], on[key]):
+                if isinstance(ref, str) and ref in seen and not available(seen[ref], on[key]):
                     issues.append(issue("VARIABLE_PATH", f"变量 {ref} 在此节点的部分执行路径上不会产生", node=key, field=ref))
         for field in ports[key][2]:
-            seen[key + "." + field].update(on[key])
+            option = frozenset({(key, values.route_port(node, field))}) if values.model_branches(node) else universal
+            seen[key + "." + field].update(test for cube in on[key] if (test := combine(cube, option)) is not None)
         for index, edge in outgoing[key]:
-            option = frozenset({(key, edge.get("output", "value"))}) if key in domains else universal
+            option = frozenset({(key, values.route_port(node, edge.get("output", "value")))}) if key in domains else universal
             signal[index] = {test for cube in on[key] if (test := combine(cube, option)) is not None}
         if sum(len(cubes) for cubes in seen.values()) > 8192 or len(on[key]) > 2048:
             issues.append(issue("PATH_LIMIT", "分支路径组合超出校验范围，请分解此汇合节点", node=key))
@@ -288,7 +292,7 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
     if not debug:
         finished = {cube for key in outputs for cube in on[key]}
         for key in domains:
-            connected = {edge.get("output", "value") for _, edge in outgoing[key]}
+            connected = {values.route_port(nodes[key], edge.get("output", "value")) for _, edge in outgoing[key]}
             for port in domains[key] - connected:
                 issues.append(issue("OPEN_BRANCH", f"出口 {port} 尚未连接下游", severity="warning", node=key, output=port))
             for index, edge in outgoing[key]:

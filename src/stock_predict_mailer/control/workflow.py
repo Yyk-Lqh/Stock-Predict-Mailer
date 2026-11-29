@@ -7,8 +7,7 @@ import re
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError
 from ..plugins.registry import renderer_options
-from . import workflow_database, workflow_http, workflow_tools, workflow_values, workflow_wiring
-from .models import workflow_model_parameters
+from . import workflow_database, workflow_http, workflow_llm, workflow_tools, workflow_values, workflow_wiring
 
 # Input and output are named ports with one bounded business-object type each.
 NODES = {
@@ -72,11 +71,7 @@ def catalog():
                                         "actualKey": STEP_ID[key], "enabled": True, "failurePolicy": "stop", "config": {}}})
         if index:
             graph["edges"].append({"source": SYSTEM_STEPS[index - 1], "target": key, "condition": "always"})
-    unavailable_nodes = {
-        "knowledge-retrieval-v2": {"label": "Agent 知识检索",
-                                   "reason": "缺少 Agent 知识库和对应查询执行器。可使用经典知识检索。"},
-    }
-    return {"nodes": nodes, "unavailable_nodes": unavailable_nodes, "triggers": TRIGGERS, "conditions": CONDITIONS, "system": graph}
+    return {"nodes": nodes, "triggers": TRIGGERS, "conditions": CONDITIONS, "system": graph}
 
 
 def graph_error(message, node=None):
@@ -87,6 +82,26 @@ def condition_matches(condition, state):
     facts = bool(state["facts"])
     mail = state["request"]["notify"]
     return {"always": True, "has_facts": facts, "no_facts": not facts, "notify": mail, "no_notify": not mail}[condition]
+
+
+def workflow_profile(engine, model, key, field):
+    fail = workflow_values.error
+    if not isinstance(model, str) or not _IDENT.fullmatch(model):
+        fail(key, "请选择已启用的模型配置", "MODEL_REQUIRED", field=field)
+    try:
+        profile = engine.store.get("models", model)
+    except ServiceError as exc:
+        if exc.code != "NOT_FOUND":
+            raise
+        fail(key, "绑定的模型已删除，请重新选择", "WORKFLOW_PROFILE", field=field)
+    if not profile["enabled"]:
+        fail(key, "绑定的模型已停用，请重新选择或启用模型", "PERMISSION_DENIED", field=field)
+    if profile["provider"] != "mock":
+        if not profile["has_secret"]:
+            fail(key, "模型缺少 API Key，请在模型设置中补齐", "AUTH_FAILED", field=field)
+        if profile["input_usd_per_million"] is None or profile["output_usd_per_million"] is None:
+            fail(key, "模型缺少输入或输出报价，无法计算预算", "PRICE_REQUIRED", field=field)
+    return profile
 
 
 def validate_node(item, engine, settings, dataflow):
@@ -147,41 +162,27 @@ def validate_node(item, engine, settings, dataflow):
         instruction, tools = config.get("instruction", ""), config.get("tools", [])
         if not isinstance(instruction, str) or len(instruction) > 2000:
             graph_error("任务指令不得超过 2000 字", key)
-        if instruction and not config.get("model") and settings["agents"]["main"]["endpoint_id"]:
+        if not dataflow and instruction and not config.get("model") and settings["agents"]["main"]["endpoint_id"]:
             graph_error("使用任务指令时请选择本工作区的模型", key)
         if not isinstance(tools, list) or len(tools) > 8 or any(not isinstance(tool, str) or not _TOOL.fullmatch(tool) for tool in tools):
             graph_error("请选择至多 8 个已授权 MCP 工具", key)
         if len(tools) != len(set(tools)):
             graph_error("工具重复", key)
-        for tool in tools:
+        for tool in config.get("tools", []):
             check_tool(engine, tool, settings, key)
-    if dataflow and kind in ("llm", "analysis"):
+    if dataflow and workflow_values.uses_model(kind, config):
         if "model" in config and (not isinstance(config["model"], str) or not _IDENT.fullmatch(config["model"])):
             workflow_values.error(key, "模型须为已配置的模型 ID", field="model")
-        model = config.get("model") or settings["agents"]["main"]["model_id"] or settings["default_model_id"]
-        if not isinstance(model, str) or not _IDENT.fullmatch(model):
-            workflow_values.error(key, "请先选择已启用的模型", "MODEL_REQUIRED", field="model")
-        try:
-            profile = engine.store.get("models", model)
-        except ServiceError as exc:
-            if exc.code != "NOT_FOUND":
-                raise
-            workflow_values.error(key, "绑定的模型已删除，请重新选择", "WORKFLOW_PROFILE", field="model")
-        if not profile["enabled"]:
-            workflow_values.error(key, "绑定的模型已停用，请重新选择或启用模型", "PERMISSION_DENIED", field="model")
-        if profile["provider"] != "mock":
-            if not profile["has_secret"]:
-                workflow_values.error(key, "模型缺少 API Key，请在模型设置中补齐", "AUTH_FAILED", field="model")
-            if profile["input_usd_per_million"] is None or profile["output_usd_per_million"] is None:
-                workflow_values.error(key, "模型缺少输入或输出报价，无法计算预算", "PRICE_REQUIRED", field="model")
-        if "parameters" in config:
-            for name in config["parameters"]:
-                if name not in profile["supported_parameters"]:
-                    workflow_values.error(key, f"此模型不支持 {name}", "PARAMETER_UNSUPPORTED", field=f"parameters.{name}")
-            try:
-                workflow_model_parameters(profile, settings, config["parameters"])
-            except ServiceError as exc:
-                workflow_values.error(key, exc.message, exc.code, field="parameters.temperature")
+        model = config.get("model") or config.get("shared_model") or settings["agents"]["main"]["model_id"] or settings["default_model_id"]
+        profile = workflow_profile(engine, model, key, "model")
+        if kind == "llm":
+            workflow_llm.validate_profile(config, profile, settings, key, None)
+            rule = config.get("on_error", {})
+            if rule.get("mode") == "model":
+                fallback = workflow_profile(engine, rule["model"], key, "on_error.model")
+                if fallback["id"] == profile["id"]:
+                    workflow_values.error(key, "备用模型须与主模型不同", field="on_error.model")
+                workflow_llm.validate_profile(config, fallback, settings, key, "on_error.model")
     elif "model" in config:
         model = config["model"]
         if not isinstance(model, str) or not _IDENT.fullmatch(model):
@@ -280,12 +281,15 @@ def bindings(engine, graph, settings):
         config = data.get("config", {})
         if not data["enabled"]:
             continue
-        if data["type"] in ("analysis", "merge", "llm"):
+        if data["type"] in ("analysis", "merge") or typed and workflow_values.uses_model(data["type"], config):
             category = "agents" if not typed and main["endpoint_id"] and not config.get("model") else "models"
             reference = (main["endpoint_id"] if category == "agents" else
-                         config.get("model") or main["model_id"] or settings["default_model_id"])
+                         config.get("model") or config.get("shared_model") or main["model_id"] or settings["default_model_id"])
             if reference:
                 groups[category][reference] = identity(profile_for(engine, category, reference, key))
+            if config.get("on_error", {}).get("mode") == "model":
+                fallback = config["on_error"]["model"]
+                groups["models"][fallback] = identity(profile_for(engine, "models", fallback, key))
             for tool in config.get("tools", []):
                 sid = tool.split(":", 1)[0]
                 groups["mcp"][sid] = identity(profile_for(engine, "mcp", sid, key))

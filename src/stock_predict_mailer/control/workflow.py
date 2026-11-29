@@ -209,9 +209,13 @@ def validate_graph(raw, engine, settings, *, debug=None):
     if not isinstance(vertices, list) or not 1 <= len(vertices) <= 24 or not isinstance(edges, list) or len(edges) > 64:
         graph_error("工作流须包含 1 至 24 个节点和最多 64 条连线")
     checked = workflow_wiring.draft_graph(raw)
+    if debug:
+        if not any(node["id"] == debug for node in checked["nodes"]):
+            graph_error("调试节点不存在", debug)
+        checked = workflow_wiring.ancestor_graph(checked, debug)
     vertices, edges = checked["nodes"], checked["edges"]
     graph, nodes = {"version": 2, "nodes": [], "edges": []}, {}
-    dataflow = workflow_values.dataflow(raw)
+    dataflow = workflow_values.dataflow(checked)
     errors = []
     for item in vertices:
         try:

@@ -70,6 +70,17 @@ def edge_location(edge, index):
             "source": edge["source"], "output": edge.get("output", "value"), "input": edge.get("input", "value")}
 
 
+def ancestor_graph(graph, target):
+    from .workflow_runtime import ancestors
+
+    incoming = defaultdict(list)
+    for edge in graph["edges"]:
+        incoming[edge["target"]].append(edge)
+    included = ancestors(target, incoming)
+    return {**graph, "nodes": [node for node in graph["nodes"] if node["id"] in included],
+            "edges": [edge for edge in graph["edges"] if edge["target"] in included]}
+
+
 def schema(node):
     try:
         return set(values.ports(node)), values.input_ports(node), values.outputs(node)

@@ -630,13 +630,17 @@ def make_server(root, port=8767, master_key=None, market=None):
                         self.output({**forecast_detail(store, parts[2]), "mode": task_mode(store.task(parts[2]))})
                     elif method == "POST" and len(parts) == 2:
                         from .workflow_values import dataflow, needs_knowledge
+                        from .workflow_wiring import ancestor_graph, draft_graph
 
                         payload = self.body()
                         workflow = payload.get("workflow")
                         graph = workflow.get("graph") if isinstance(workflow, dict) else None
                         scoped = payload.get("conversation_id") is not None or dataflow(graph)
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", "")) if scoped else None
-                        knowledge_owner = self.knowledge_owner() if payload.get("knowledge_query") or needs_knowledge(graph) else None
+                        knowledge_graph = graph
+                        if needs_knowledge(graph) and isinstance(workflow.get("debug"), str):
+                            knowledge_graph = ancestor_graph(draft_graph(graph), workflow["debug"])
+                        knowledge_owner = self.knowledge_owner() if payload.get("knowledge_query") or needs_knowledge(knowledge_graph) else None
                         self.output(engine.submit(payload, owner, knowledge_owner=knowledge_owner, mode=mode), 202)
                     elif method == "GET" and len(parts) == 2:
                         query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)

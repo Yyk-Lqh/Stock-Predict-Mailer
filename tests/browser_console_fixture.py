@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
+import sys
 import tempfile
 import threading
 from datetime import timedelta
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from cryptography.fernet import Fernet
@@ -21,6 +24,7 @@ from stock_predict_mailer.control.orchestrator import a2a_task
 from stock_predict_mailer.control.server import make_server
 from test_cleaning_agent import RELATION, FakeCleaner, candidate
 from test_knowledge_sources import SyntheticSources
+from test_workflow_llm import Provider
 
 
 def seed_forecasts(server):
@@ -55,17 +59,42 @@ def seed_records(server):
         server.engine.store.task(tid, task)
 
 
+def start_agent_provider(server, port):
+    provider = ThreadingHTTPServer(("127.0.0.1", port), Provider)
+    provider.requests = []
+    tool_call = {"content": None, "tool_calls": [{"id": "browser_call", "type": "function",
+        "function": {"name": "tool_1", "arguments": '{"subject":"DEMO.SZ"}'}}]}
+    provider.actions = [tool_call, "已读取演示资料（单节点）", tool_call, "已读取演示资料（完整流程）", tool_call]
+    worker = threading.Thread(target=provider.serve_forever, daemon=True)
+    worker.start()
+    server.store.put("models", {"name": "deepseek-v4-flash", "provider": "openai_compatible",
+                                "model": "deepseek-v4-flash", "base_url": f"http://127.0.0.1:{port}/v1",
+                                "api_key": "browser-agent-fixture", "input_usd_per_million": 0, "output_usd_per_million": 0,
+                                "supported_parameters": ["temperature", "max_tokens", "top_p"],
+                                "workflow_capabilities": ["tool_calls"]})
+    mcp = server.store.put("mcp", {"name": "演示资料", "transport": "stdio", "command": sys.executable,
+                                  "args": ["-m", "stock_predict_mailer.control.mock_services"],
+                                  "allowed_tools": ["get_context"], "effects": {"get_context": "read"}})
+    settings = server.store.settings()
+    settings["agents"]["main"]["tools"] = [mcp["id"] + ":get_context"]
+    server.store.save_settings(settings)
+    return provider
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8768)
     parser.add_argument("--forecast-fixtures", action="store_true")
     parser.add_argument("--record-fixtures", action="store_true")
     parser.add_argument("--knowledge-source-fixtures", action="store_true")
+    parser.add_argument("--llm-schema-port", type=int, help="Serve a deterministic OpenAI-compatible schema draft on loopback.")
+    parser.add_argument("--agent-provider-port", type=int, help="Serve local Agent model and read-only MCP fixtures.")
     parser.add_argument("--mock-delay", type=float, default=0, help="Synthetic model latency in seconds, for cancellation checks (0–5).")
     args = parser.parse_args()
     if not 0 <= args.mock_delay <= 5:
         parser.error("--mock-delay must be between 0 and 5")
     stopped = threading.Event()
+    schema_provider = None
     with tempfile.TemporaryDirectory(prefix="console-browser-") as folder:
         server = make_server(Path(folder), args.port, Fernet.generate_key(), MarketFeed(fetchers=()))
         if args.forecast_fixtures:
@@ -90,6 +119,14 @@ def main():
 
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
+        if args.llm_schema_port:
+            schema_provider = ThreadingHTTPServer(("127.0.0.1", args.llm_schema_port), Provider)
+            schema_provider.requests = []
+            schema_provider.actions = [json.dumps({"type": "object", "properties": {
+                "market_state": {"type": "string", "enum": ["open", "closed"]}}, "required": ["market_state"]}),
+                "检查需求并给出可验证的步骤。"]
+            threading.Thread(target=schema_provider.serve_forever, daemon=True).start()
+        agent_provider = start_agent_provider(server, args.agent_provider_port) if args.agent_provider_port else None
         print(f"Disposable browser fixture: http://127.0.0.1:{args.port} (synthetic cleaner only)", flush=True)
         try:
             server.serve_forever()
@@ -101,6 +138,12 @@ def main():
             for task_id in list(server.engine.active):
                 server.engine.cancel(task_id)
             server.server_close()
+            if schema_provider:
+                schema_provider.shutdown()
+                schema_provider.server_close()
+            if agent_provider:
+                agent_provider.shutdown()
+                agent_provider.server_close()
 
 
 if __name__ == "__main__":

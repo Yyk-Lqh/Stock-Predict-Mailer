@@ -1,4 +1,5 @@
 """Real task runs for variable nodes, port identities and frozen output history."""
+import json
 import unittest
 import uuid
 from copy import deepcopy
@@ -51,24 +52,50 @@ class VariableWorkflowTests(unittest.TestCase):
         self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
         return task["artifacts"][0]["parts"][0]["data"]["workflow_outputs"][0]["value"]
 
-    def multi_graph(self):
-        def fields(*items):
-            return [{"name": name, "type": kind, "required": True} for name, kind in items]
-
-        return {"version": 2, "nodes": [
-            node("start", "input", fields=[{"name": "count", "type": "number", "required": True, "default": 2}]),
-            node("model", "llm", template="摘要 {{start.message}}", format="text"),
-            node("detail", "template", template="数量 {{start.count}}"),
-            node("reply", "output", format="json", fields=fields(("summary", "text"), ("notes", "list"))),
-            node("audit", "output", format="json", fields=fields(("summary", "text"), ("quantity", "text"))),
+    def test_presence_branch_accepts_missing_optional_wired_input_and_preserves_falsy_values(self):
+        self.access()
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[{"name": "flag", "type": "boolean", "required": False}]),
+            node("check", "branch", fallback=True, cases=[
+                {"id": "present", "label": "已提供", "operation": "exists"}]),
+            node("given", "output", format="text", template="已提供 {{start.flag}}"),
+            node("absent", "output", format="text", template="未提供"),
         ], "edges": [
-            edge("start", "model"), edge("start", "detail"),
-            {**edge("model", "reply"), "input": "summary"},
-            {**edge("model", "reply"), "input": "notes"},
-            {**edge("detail", "reply"), "input": "notes"},
-            {**edge("model", "audit"), "input": "summary"},
-            {**edge("detail", "audit"), "input": "quantity"},
+            {**edge("start", "check", "flag"), "input": "source"},
+            edge("check", "given", "present"), edge("check", "absent", "default"),
         ]}
+        flow = self.save("检查有值分支", graph)
+        absent = self.run_flow(flow, "")
+        self.assertEqual(self.result(absent), "未提供")
+        self.assertTrue(any(event.get("step") == "given" and event.get("status") == "skipped"
+                            for event in self.events(absent)))
+        present = self.run_flow(flow, "", flag=False)
+        self.assertEqual(self.result(present), "已提供 false")
+        branch = next(event for event in self.events(present) if event["kind"] == "branch")
+        self.assertEqual(branch["selected"], ["present"])
+
+    def test_debug_freezes_only_the_selected_nodes_dependencies(self):
+        self.access()
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[]),
+            node("render", "template", template="已执行 {{start.message}}"),
+            node("incomplete", "knowledge", source="", limit=4),
+            node("output", "output", source="render.value", format="text"),
+        ], "edges": [edge("start", "render"), edge("render", "incomplete"), edge("render", "output")]}
+        request = {"message": "调试", "parameters": {},
+                   "workflow": {"mode": "custom", "graph": graph, "key": uuid.uuid4().hex, "debug": "render"}}
+        response = self.client.post("/api/tasks", headers=MODE, json=request)
+        self.assertEqual(response.status_code, 202, response.text)
+        task = self.terminal(response.json()["id"])
+        self.assertEqual(task["status"]["state"], "completed")
+        workflow = task["metadata"]["workflow"]
+        self.assertEqual([item["id"] for item in workflow["graph"]["nodes"]], ["start", "render"])
+        self.assertEqual(task["artifacts"][0]["parts"][0]["data"]["summary"]["render.value"], "已执行 调试")
+        self.assertEqual({event["step"] for event in self.events(task) if event["kind"] == "node_result"}, {"start", "render"})
+        request["workflow"] = {**request["workflow"], "key": uuid.uuid4().hex}
+        del request["workflow"]["debug"]
+        invalid = self.client.post("/api/tasks", headers=MODE, json=request)
+        self.assertGreaterEqual(invalid.status_code, 400)
 
     def test_named_fields_fan_out_and_rejoin_in_graph_order(self):
         self.access()
@@ -181,6 +208,12 @@ class VariableWorkflowTests(unittest.TestCase):
         result = self.result(self.run_flow(flow, "", files=[doc["id"]]))
         self.assertEqual(result[0]["id"], doc["id"])
         self.assertEqual(result[0]["hash"], kb.document(owner, doc["id"])["hash"])
+        attachment = kb.upload(owner, "image.png", b"\x89PNG\r\n\x1a\nfixture-image", None)
+        rejected = self.run_flow(flow, "", files=[doc["id"], attachment["id"]])
+        self.assertEqual(rejected["status"]["state"], "failed")
+        problem = next(event for event in self.events(rejected)
+                       if event["kind"] == "node_result" and event.get("status") == "failed")
+        self.assertEqual((problem["step"], problem["field"]), ("document", "source"))
         self.access()
         denied = submit_files(self.save("其他工作区的文件", value), [doc["id"]])
         self.assertEqual(denied.status_code, 403, denied.text)

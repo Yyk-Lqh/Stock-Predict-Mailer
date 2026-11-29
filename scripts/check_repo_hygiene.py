@@ -13,9 +13,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from build_console import BUDGETS
+
 MAX_BYTES = 2 * 1024 * 1024
 GENERATED_CONSOLE_BUNDLE = Path("src/stock_predict_mailer/control/web/memory.js")
-GENERATED_CONSOLE_BUNDLE_MAX_BYTES = 2_339_000
+GENERATED_CONSOLE_BUNDLE_MAX_BYTES = BUDGETS["memory.js"]
 TEXT_SUFFIXES = {".py", ".md", ".toml", ".json", ".txt", ".yml", ".yaml", ".cfg", ".ini", ".ps1", ".sh"}
 FORBIDDEN_DIRS = {"data", "secrets", "workspace", "reports", "logs", "backups", "artifacts", "models"}
 FORBIDDEN_SUFFIXES = {

@@ -9,7 +9,7 @@ from collections import defaultdict
 from datetime import date
 
 from ..agent_service.contracts import ServiceError, decode, utcnow
-from . import workflow_expression, workflow_github, workflow_http, workflow_knowledge, workflow_llm, workflow_schedule
+from . import workflow_agent, workflow_expression, workflow_github, workflow_http, workflow_knowledge, workflow_llm, workflow_schedule
 from .execution import LABELS, PRESETS
 
 TYPES = ("text", "number", "boolean", "object", "list")
@@ -48,7 +48,7 @@ CONFIG = {
     "knowledge": {"source", "limit", "library", "as_of", "start_date", "stock_code", "entity"},
     workflow_knowledge.KIND: {"source", "limit", "libraries", "retrieval", "as_of", *workflow_knowledge.FILTERS},
     "llm": {"model", "template", "system", "assistant", "context", "parameters", "format", "fields", *workflow_llm.CONFIG},
-    "analysis": {"model", "template", "format", "fields", "tools", "source"}, "tool": {"binding", "source"},
+    "analysis": {"model", "template", "format", "fields", "tools", "source", *workflow_agent.CONFIG}, "tool": {"binding", "source"},
     "output": {"source", "format", "fields", "template"},
     "answer": {"template"},
     "human": {"prompt", "fields", "wait_seconds"}, "iteration": {"source", "expression", "limit", "on_error"},
@@ -360,6 +360,8 @@ def validate_config(kind, config, key):
         error(key, "请选择文本或 JSON 输出")
     if kind == "llm":
         workflow_llm.validate(config, key)
+    if kind == "analysis" and workflow_agent.active(config):
+        workflow_agent.validate(config, key)
     if kind == "aggregate":
         if (not isinstance(config.get("sources", []), list) or len(config.get("sources", [])) > 12
                 or config.get("empty") not in ("omit", "null", "error")):
@@ -492,7 +494,8 @@ def outputs(node):
                 **{field["name"]: field["type"] for field in config.get("fields", ())}}
     if kind == "analysis":
         return {"value": "text" if config["format"] == "text" else "object",
-                **{field["name"]: field["type"] for field in config.get("fields", ())}}
+                **{field["name"]: field["type"] for field in config.get("fields", ())},
+                **({port: kind for port, kind in workflow_agent.outputs(config).values()} if workflow_agent.active(config) else {})}
     if kind in ("llm", "analysis", "output"):
         return {"value": "text" if config["format"] == "text" else "any" if kind == "output" else "object"}
     if kind == "tool":
@@ -530,13 +533,14 @@ def presence_branch(node):
 
 def model_branches(node):
     rule = node["config"].get("on_error")
-    return node["type"] == "llm" and isinstance(rule, dict) and rule.get("mode") == "branch"
+    return node["type"] in ("llm", "analysis") and isinstance(rule, dict) and rule.get("mode") == "branch"
 
 
 def route_port(node, port):
     if not model_branches(node):
         return port
-    return port if port == workflow_llm.typed_outputs(node["config"])["error"][0] else "value"
+    outputs = workflow_llm.typed_outputs if node["type"] == "llm" else workflow_agent.outputs
+    return port if port == outputs(node["config"])["error"][0] else "value"
 
 
 def edge_reference(node, edge):
@@ -558,7 +562,7 @@ def reference_requirements(node, bound):
     if kind in ("template", "answer") or kind == "output" and "template" in config:
         return [(ref, "any") for ref in VARIABLE.findall(config["template"])]
     if kind == "analysis":
-        refs = [(ref, "any") for ref in VARIABLE.findall(config["template"])]
+        refs = [(ref, "any") for ref in VARIABLE.findall(config["template"])] + workflow_agent.refs(config)
         if config.get("source") and "source" not in bound:
             refs.append((config["source"], "object"))
         return refs
@@ -1041,6 +1045,8 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None)
                     bound = bind_edges(node, active, nodes, values, key)
                     if node["type"] == "llm":
                         output, model_exit = await workflow_llm.evaluate(engine, node["config"], request, values, settings, budget, spec, key)
+                    elif node["type"] == "analysis" and workflow_agent.active(node["config"]):
+                        output, model_exit = await workflow_agent.evaluate(engine, node["config"], request, values, settings, budget, spec, key, bound)
                     else:
                         output = await evaluate(engine, node, request, values, settings, budget, spec, key, bound)
                 limit = 48 if node["type"] == "llm" else 16

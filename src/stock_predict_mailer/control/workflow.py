@@ -7,7 +7,7 @@ import re
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError
 from ..plugins.registry import renderer_options
-from . import workflow_database, workflow_http, workflow_llm, workflow_tools, workflow_values, workflow_wiring
+from . import workflow_agent, workflow_database, workflow_http, workflow_llm, workflow_tools, workflow_values, workflow_wiring
 
 # Input and output are named ports with one bounded business-object type each.
 NODES = {
@@ -168,13 +168,17 @@ def validate_node(item, engine, settings, dataflow):
             graph_error("请选择至多 8 个已授权 MCP 工具", key)
         if len(tools) != len(set(tools)):
             graph_error("工具重复", key)
-        for tool in config.get("tools", []):
+        for tool in workflow_agent.enabled_tools(config):
             check_tool(engine, tool, settings, key)
     if dataflow and workflow_values.uses_model(kind, config):
         if "model" in config and (not isinstance(config["model"], str) or not _IDENT.fullmatch(config["model"])):
             workflow_values.error(key, "模型须为已配置的模型 ID", field="model")
         model = config.get("model") or config.get("shared_model") or settings["agents"]["main"]["model_id"] or settings["default_model_id"]
         profile = workflow_profile(engine, model, key, "model")
+        if kind == "analysis" and workflow_agent.active(config):
+            workflow_llm.validate_profile(config, profile, settings, key, None)
+            if config.get("strategy") == "function_calling" and "tool_calls" not in profile.get("workflow_capabilities", ()):
+                workflow_values.error(key, "FunctionCalling 需要模型声明 tool_calls 能力", "PARAMETER_UNSUPPORTED", field="model")
         if kind == "llm":
             workflow_llm.validate_profile(config, profile, settings, key, None)
             rule = config.get("on_error", {})
@@ -290,7 +294,7 @@ def bindings(engine, graph, settings):
             if config.get("on_error", {}).get("mode") == "model":
                 fallback = config["on_error"]["model"]
                 groups["models"][fallback] = identity(profile_for(engine, "models", fallback, key))
-            for tool in config.get("tools", []):
+            for tool in workflow_agent.enabled_tools(config):
                 sid = tool.split(":", 1)[0]
                 groups["mcp"][sid] = identity(profile_for(engine, "mcp", sid, key))
         elif data["type"] == "tool" and typed:

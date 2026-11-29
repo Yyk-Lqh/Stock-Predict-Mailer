@@ -480,8 +480,13 @@ def input_ports(node):
             expected = "text"
         if kind == "document":
             expected = "file_list" if config.get("mode") == "list" else "file"
-        return {"source": {"type": expected, "required": kind != "http", "single": True}}
+        required = kind != "http" and not presence_branch(node)
+        return {"source": {"type": expected, "required": required, "single": True}}
     return {}
+
+
+def presence_branch(node):
+    return node["type"] == "branch" and all(case["operation"] == "exists" for case in node["config"]["cases"])
 
 
 def edge_reference(node, edge):
@@ -864,7 +869,9 @@ def bind_edges(node, links, nodes, values, key):
         else:
             error(key, f"单值端口 {port} 同时收到多个输入", "WORKFLOW_VALUE")
     if "source" in ports and any(edge.get("input") == "source" for edge in links) and "source" not in bound:
-        error(key, "输入端口 source 缺少值", "WORKFLOW_VARIABLE_MISSING")
+        if not presence_branch(node):
+            error(key, "输入端口 source 缺少值", "WORKFLOW_VARIABLE_MISSING", field="source")
+        bound["source"] = None
     if node["type"] == "aggregate" and any(edge.get("input") == "sources" for edge in links):
         bound.setdefault("sources", [])
     return bound

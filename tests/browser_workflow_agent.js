@@ -1,0 +1,147 @@
+/* Run through gstack browse against browser_console_fixture.py --agent-provider-port. */
+(() => {
+  if(location.hostname!=='127.0.0.1')throw Error('Use the disposable console fixture');
+  const wait=async (read,message)=>{
+    for(let index=0;index<400;index++) {
+      const value=read();
+      if(value)return value;
+      await new Promise(resolve=>setTimeout(resolve,80));
+    }
+    throw Error(message);
+  };
+  const assert=(value,message)=>{if(!value)throw Error(message);};
+  const config=()=>$('desktop-node-config');
+  const history=()=>$('desktop-node-runtime');
+  const graph=()=>DesktopWorkbench.canvasSnapshot().graph;
+  const find=type=>graph().nodes.find(node=>node.data.type===type);
+  const card=node=>document.querySelector('[data-workflow-node="'+node.id+'"]');
+  const field=key=>config().querySelector('[data-config-key="'+key+'"]');
+  const button=(root,title)=>[...root.querySelectorAll('button')].find(item=>item.textContent.trim()===title && !item.disabled);
+  const click=(root,title)=>{const action=button(root,title);assert(action,'Missing action '+title);action.click();};
+  const set=(control,value)=>{
+    assert(control,'Expected field for '+value);
+    control.value=value;
+    control.dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  const stage=async name=>{
+    window.workflowAgentQA={stage:name};
+    await wait(()=>window.workflowAgentContinue===name,'Screenshot gate timed out '+name);
+  };
+  const save=()=>click(config(),'保存节点');
+  const pick=type=>{
+    const tab=$('workflow-node-library').querySelector('[data-node-type="'+type+'"]');
+    assert(tab && !tab.disabled,'Unavailable node '+type);
+    tab.click();
+    return find(type);
+  };
+  const add=(node,type,port='value')=>{card(node).querySelector('.out[data-port="'+port+'"]').click();return pick(type);};
+  const title='Agent 浏览器验收';
+  const flowCard=()=>[...document.querySelectorAll('.wfcat-card')].find(item=>item.textContent.includes(title));
+  const edit=()=>document.querySelector('[data-workflow-surface=edit]').click();
+  const run=async message=>{
+    click($('desktop-focus'),'运行流程');
+    const form=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Run dialog not found');
+    set(form.elements.message,message);form.requestSubmit();
+    await wait(()=>document.querySelector('[data-workflow-surface=run][aria-pressed=true]'),'Run timeline did not open');
+  };
+  window.workflowAgentQA={stage:'starting'};
+  (async()=>{
+    await wait(()=>memoryKey && window.WorkflowChat && $('workflow-canvas-nav'),'Console did not initialize');
+    if(sessionStorage.getItem('agent-acceptance-saved')) {
+      await wait(()=>flowCard()&&!flowCard().closest('.workflow-catalog').hidden,'Saved workflow directory did not restore');
+      click(flowCard(),'打开画布');
+      const agent=await wait(()=>find('analysis'),'Agent was not restored');
+      card(agent).click();
+      $('workflow-node-config-tab').click();
+      assert(field('strategy').value==='function_calling' && field('max_iterations').value==='3','Strategy or rounds not persisted');
+      assert(field('parameters.temperature').value==='0','Zero override not persisted');
+      assert(field('instruction').value.includes('合成资料'),'Instruction not persisted');
+      assert(field('tools').querySelector('input:checked'),'Read-only tool not persisted');
+      $('workflow-node-runtime-tab').click();
+      await wait(()=>history().textContent.includes('已读取演示资料（完整流程）'),'Previous Agent run did not reopen');
+      await stage('replay');
+      $('workflow-node-config-tab').click();
+      set(field('on_error'),'branch');set(field('max_iterations'),'1');save();
+      add(agent,'output','error');
+      set(field('source'),agent.id+'.error');set(field('format'),'json');save();
+      await run('测试异常出口');
+      card(agent).click();
+      await wait(()=>history().textContent.includes('WORKFLOW_AGENT_LIMIT'),'Agent failure record missing');
+      assert(history().textContent.includes('error'),'Agent failure route missing');
+      await stage('failure');
+      sessionStorage.removeItem('agent-acceptance-saved');
+      window.workflowAgentQA={stage:'completed',checks:['settings','strategy','tool','parameters','debug','workflow','reload','history','error branch']};
+      return;
+    }
+    DesktopWorkbench.setMode('focus');
+    $('workflow-canvas-nav').click();$('wfcat-new').click();$('workflow-canvas-empty').click();
+    await wait(()=>$('workflow-node-library').querySelector('[data-node-type=input]:not(:disabled)'),'Workflow catalog missing');
+    const start=pick('input'), agent=add(start,'analysis');
+    set(config().querySelector('[name=label]'),'Agent 2');
+    const model=await wait(()=>[...field('model').options].find(option=>option.textContent.includes('deepseek-v4-flash')),'Fixture model missing');
+    set(field('model'),model.value);
+    config().querySelector('.workflow-agent-strategy-button').click();
+    const menu=config().querySelector('.workflow-agent-strategy-picker');
+    assert(menu.matches(':popover-open') && button(menu,'FunctionCalling') && button(menu,'ReAct'),'Strategy popup missing');
+    await stage('strategy');
+    click(menu,'ReAct');
+    assert(field('strategy').value==='react','ReAct selection did not update the node draft');
+    config().querySelector('.workflow-agent-strategy-button').click();
+    click(menu,'FunctionCalling');
+    config().querySelector('[aria-label="添加工具"]').click();
+    const picker=config().querySelector('.workflow-agent-tool-picker');
+    await wait(()=>button(picker,'演示资料 · get_context') || picker.querySelector('.workflow-agent-tool-choices button'),'Authorized tool missing');
+    picker.querySelector('.workflow-agent-tool-choices button').click();
+    const toggle=field('tools').querySelector('input');
+    toggle.click();assert(!toggle.checked,'Tool was not disabled');
+    toggle.click();assert(toggle.checked,'Tool was not enabled');
+    set(field('instruction'),'# 角色\n你负责根据合成资料回答问题。\n\n# 输入\n收到的问题是 {{'+start.id+'.message}}。\n\n# 步骤\n1. 使用授权的演示资料工具。\n2. 根据工具返回的数据简要回答。\n3. 标注资料来源。');
+    set(field('template'),'请阅读资料，回答 {{'+start.id+'.message}}');
+    set(field('parameters.temperature'),'0');
+    save();
+    add(agent,'output');set(field('source'),agent.id+'.value');save();
+    card(agent).click();
+    const inspector=$('desktop-workflow-inspector');
+    assert(card(agent).offsetWidth===208 && card(agent).offsetHeight===160,'Card size does not match the reference');
+    assert(inspector.offsetWidth===360,'Inspector size does not match the reference');
+    assert(card(agent).textContent.includes('FunctionCalling') && card(agent).textContent.includes('工具箱'),'Card content missing');
+    const modelName=card(agent).querySelector('.workflow-llm-model-name');
+    assert(modelName.textContent==='deepseek-v4-flash' && modelName.scrollWidth<=modelName.clientWidth,'Card clipped the reference model name');
+    assert(field('tools').querySelector('input:checked'),'Tool selection lost on node save');
+    if(!$('workflow-node-library').hidden)$('workflow-library-toggle').click();
+    $('desktop-focus').querySelector('[data-viewport-action=fit]').click();
+    await stage('settings');
+    const queryToken=field('template').parentElement.querySelector('.workflow-agent-variable-token');
+    assert(queryToken?.textContent.includes('message'),'Upstream variable preview missing');
+    config().scrollTop=config().scrollHeight;
+    await stage('details');
+    config().scrollTop=0;
+    config().querySelector('[data-llm-parameters]').click();
+    assert(config().querySelector('.workflow-llm-parameters').matches(':popover-open'),'Model settings did not open');
+    await stage('model');
+    config().querySelector('[data-llm-parameters]').click();
+    $('desktop-node-test').click();
+    const debug=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open] form'),'Debug dialog missing');
+    set(debug.elements.request,JSON.stringify({message:'单节点检查',parameters:{}}));debug.requestSubmit();
+    await wait(()=>history().textContent.includes('已读取演示资料（单节点）'),'Single Agent debug did not complete');
+    await stage('debug');
+    edit();
+    $('desktop-workflow-save').click();
+    const saveDialog=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open]'),'Save dialog missing');
+    set(saveDialog.querySelector('[name=name]'),title);saveDialog.querySelector('form').requestSubmit();
+    await wait(()=>flowCard() && button(flowCard(),'打开画布'),'Saved Agent workflow unavailable');
+    if(!flowCard().closest('.workflow-catalog').hidden)click(flowCard(),'打开画布');
+    await wait(()=>card(agent)?.getClientRects().length,'Saved Agent canvas unavailable');
+    await run('完整流程检查');
+    card(agent).click();
+    await wait(()=>history().textContent.includes('已读取演示资料（完整流程）'),'Full workflow did not complete');
+    assert(history().textContent.includes('SUCCESS') && history().textContent.includes('原生工具调用'),'Run status or actual provider mode missing');
+    assert(history().querySelector('.workflow-agent-run-banner').textContent.includes('16'),'Provider usage was not accumulated');
+    await stage('runtime');
+    edit();
+    $('workflow-canvas-nav').click();
+    sessionStorage.setItem('agent-acceptance-saved','1');
+    window.workflowAgentQA={stage:'reload'};
+  })().catch(error=>{window.workflowAgentQA={stage:'failed',message:error.message,stack:error.stack,inspector:config()?.innerText.slice(0,800),runtime:history()?.innerText.slice(0,800)};});
+  return 'Agent browser acceptance started';
+})()

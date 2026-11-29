@@ -37,6 +37,7 @@ class ExtendedWorkflowTests(unittest.TestCase):
     submit = existing.VariableWorkflowTests.submit
     run_flow = existing.VariableWorkflowTests.run_flow
     result = existing.VariableWorkflowTests.result
+    events = existing.VariableWorkflowTests.events
 
     def test_catalog_computation_branch_and_bounds(self):
         self.access()
@@ -260,15 +261,26 @@ class ExtendedWorkflowTests(unittest.TestCase):
                 patch.object(httpx, "AsyncClient", side_effect=lambda **kwargs: http_client(
                     **kwargs, transport=httpx.MockTransport(handler))) as client:
             flow = self.save("授权行情 HTTP", graph)
-            self.assertEqual(self.result(self.run_flow(flow, "测试", params={"symbol": "TEST", "market": "override"})), {"quote": 12})
+            task = self.run_flow(flow, "测试", params={"symbol": "TEST", "market": "override"})
+            self.assertEqual(self.result(task), {"quote": 12})
+            events = self.events(task)
+            calls = [event for event in events if event["kind"] == "tool"]
+            self.assertEqual([(event["label"], event["method"], event["status"]) for event in calls],
+                             [("quotes", "GET", "running"), ("quotes", "GET", "completed")])
+            self.assertGreaterEqual(calls[-1]["duration_ms"], 0)
+            self.assertNotIn("test-token", json.dumps(events))
             self.assertEqual((seen[0].method, seen[0].url.host, seen[0].url.path), ("GET", "api.example.test", "/prices"))
             self.assertEqual(dict(seen[0].url.params), {"symbol": "TEST", "market": "CN"})
             self.assertEqual(seen[0].headers["authorization"], "Bearer test-token")
             self.assertFalse(client.call_args.kwargs["follow_redirects"])
             self.assertNotIn("test-token", json.dumps(self.client.get("/api/workflows/catalog").json()))
             response_status = 302
-            error = self.run_flow(flow, "禁止重定向", params={})["metadata"]["error"]
+            failure = self.run_flow(flow, "禁止重定向", params={"Authorization": "private-input"})
+            error = failure["metadata"]["error"]
             self.assertEqual(error["code"], "WORKFLOW_HTTP_STATUS")
+            events = self.events(failure)
+            self.assertNotIn("private-input", json.dumps(events))
+            self.assertTrue(any(event["kind"] == "tool" and event.get("code") == "WORKFLOW_HTTP_STATUS" for event in events))
             self.assertEqual(len(seen), 2)
             response_status = 206
             error = self.run_flow(flow, "响应超限", params={})["metadata"]["error"]

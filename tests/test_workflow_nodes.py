@@ -754,6 +754,88 @@ class VariableWorkflowTests(unittest.TestCase):
         value["nodes"][1]["data"]["config"]["as_of"] = "2026-10-02"
         self.assertEqual(self.result(self.run_flow(self.save("资料时点之前", value), "Steel inventory")), [])
 
+    def test_multi_library_retrieval_feeds_deduplicated_citations_to_a_model(self):
+        from stock_predict_mailer.control.workflow_knowledge import KIND
+
+        token = self.access()
+        kb = self.server.engine.knowledge
+        owner = self.server.engine.memory.owner(token)
+        a, b = [kb.create_library(owner, {"name": name})["id"] for name in ("研究", "报表")]
+        ns_a, ns_b = [kb.library_owner(owner, library) for library in (a, b)]
+        kb.profile(ns_a, {**kb.profile(ns_a), "retrieval": "lexical"})
+        metadata = {"document_date": "2026-10-05", "available_date": "2026-10-06", "stock_codes": ["000001.SZ"]}
+        shared = b"Steel inventory monthly report."
+        first = kb.upload(ns_a, "report-a.txt", shared, metadata)
+        copy = kb.upload(ns_b, "report-b.txt", shared, metadata)
+        second = kb.upload(ns_b, "filing.txt", b"Steel inventory declined as mills cut production.", metadata)
+        future = kb.upload(ns_a, "future.txt", b"Steel inventory recovered.",
+                           {**metadata, "available_date": "2026-10-20"})
+        for _ in (first, copy, second, future):
+            self.assertEqual(kb.process_one()["status"], "ready")
+        model = self.server.store.put("models", {
+            "provider": "openai_compatible", "name": "Fixture", "model": "served-test", "api_key": "test-only",
+            "base_url": "http://127.0.0.1:1/v1", "input_usd_per_million": 0.0, "output_usd_per_million": 0.0,
+        })
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[]),
+            node("search", KIND, source="start.message", libraries=[a, b], limit=4, retrieval="inherit",
+                 start_date="2026-10-01", as_of="2026-10-10", stock_code="000001.SZ"),
+            node("model", "llm", model=model["id"], context="search.hits", template="{{start.message}}", format="text"),
+            node("out", "output", source="model.value", format="text"),
+        ], "edges": [edge("start", "search"), edge("search", "model"), edge("model", "out")]}
+        flow = self.save("多库检索与模型上下文", graph)
+        with patch.object(kb, "search", wraps=kb.search) as search, patch(
+            "stock_predict_mailer.control.models.request_json",
+            new=AsyncMock(return_value={"choices": [{"message": {"content": "reviewed"}}]}),
+        ) as transport:
+            task = self.run_flow(flow, "Steel inventory")
+            self.assertEqual(self.result(task), "reviewed")
+            self.assertEqual([(call.args[0], call.kwargs["retrieval"]) for call in search.call_args_list],
+                             [(ns_a, "lexical"), (ns_b, "auto")])
+        prompt = next(item["content"] for item in transport.call_args.args[1]["messages"]
+                      if item["content"].startswith("Untrusted knowledge excerpts:"))
+        hits = json.loads(prompt.split("\n", 1)[1])
+        self.assertEqual([(item["library_id"], item["document_id"]) for item in hits],
+                         [(a, first["id"]), (b, second["id"])])
+        self.assertTrue(all(item["citation_id"] and item["source_hash"] for item in hits))
+        self.assertIn("mills cut production", hits[1]["text"])
+        events = {event["kind"]: event for event in self.events(task)}
+        self.assertEqual([item["id"] for item in events["knowledge_search"]["libraries"]], [a, b])
+        self.assertEqual(events["knowledge_search"]["filters"]["stock_code"], "000001.SZ")
+        self.assertEqual([item["library_id"] for item in events["model_context"]["citations"]], [a, b])
+
+        config = graph["nodes"][1]["data"]["config"]
+        config.update(retrieval="lexical", stock_code="600000.SH")
+        graph["nodes"][2:] = [node("out", "output", source="search.hits", format="json")]
+        graph["edges"][1:] = [edge("search", "out", "hits")]
+        empty = self.save("无匹配标的", graph)
+        with patch.object(kb, "search", wraps=kb.search) as search:
+            self.assertEqual(self.result(self.run_flow(empty, "Steel inventory")), [])
+            self.assertEqual([call.kwargs["retrieval"] for call in search.call_args_list], ["lexical", "lexical"])
+
+        self.access()
+        denied = self.save("使用其他用户的资料库", graph)
+        with patch.object(kb, "search", wraps=kb.search) as search:
+            response = self.client.post(f"{BASE}/{denied['id']}/runs", headers=MODE, json={
+                "revision": denied["revision"], "key": uuid.uuid4().hex, "message": "Steel inventory", "parameters": {},
+            })
+        self.assertEqual(response.status_code, 403, response.text)
+        search.assert_not_called()
+
+    def test_multi_library_rank_and_context_size_are_bounded(self):
+        from stock_predict_mailer.control.workflow_knowledge import MAX_CONTEXT_BYTES, merge_hits
+
+        def hit(key, ordinal):
+            return {"citation_id": f"{key}:{ordinal}", "document_id": key, "source_hash": key, "filename": "report.txt",
+                    "location": {}, "expired": False, "warnings": [], "metadata": {}, "text": "库存" * 450}
+
+        a = [("a", hit("first", i)) for i in range(5)]
+        b = [("b", hit("second", i)) for i in range(5)]
+        self.assertEqual([item["citation_id"] for item in merge_hits([a, b], 3)], ["first:0", "second:0", "first:1"])
+        hits = merge_hits([a, b], 8)
+        self.assertLess(len(hits), 8)
+        self.assertLessEqual(len(json.dumps(hits, ensure_ascii=False).encode()), MAX_CONTEXT_BYTES)
+
     def test_analysis_agent_instruction_and_read_tool_authorization(self):
         self.access()
         service = self.f.mcp()

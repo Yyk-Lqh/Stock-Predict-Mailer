@@ -816,20 +816,26 @@ async def read_tool(engine, binding, arguments, budget, spec, key):
         _check_binding(engine, spec["bindings"], "mcp", service, key)
 
     authorize()
-    progress.tool_attempt()
-    progress.emit("tool", step=key, label=name, status="running")
-    try:
-        result = await engine.mcp.call(service, name, arguments, role_tools=[binding], before_call=authorize)
-    except ServiceError as exc:
-        progress.emit("tool", step=key, label=name, status="failed", code=exc.code)
-        raise
-    progress.emit("tool", step=key, label=name, status="completed")
-    return result
+    with progress.tool(key, name, tool=binding, transport="mcp"):
+        return await engine.mcp.call(service, name, arguments, role_tools=[binding], before_call=authorize)
+
+
+_CREDENTIAL_KEYS = {"apikey", "authorization", "cookie", "setcookie", "password", "secret",
+                    "clientsecret", "token", "accesstoken", "refreshtoken", "privatekey"}
 
 
 def summarize(value):
-    encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
-    return value if len(encoded) <= 1400 else encoded[:1400] + "…"
+    def redact(item):
+        if isinstance(item, list):
+            return [redact(child) for child in item]
+        if isinstance(item, dict):
+            return {key: ("[已隐藏]" if re.sub(r"[^a-z]", "", str(key).rsplit(".", 1)[-1].lower()) in _CREDENTIAL_KEYS
+                          else redact(child)) for key, child in item.items()}
+        return item
+
+    preview = redact(value)
+    encoded = json.dumps(preview, ensure_ascii=False, allow_nan=False)
+    return preview if len(encoded) <= 1400 else encoded[:1400] + "…"
 
 
 def bind_edges(node, links, nodes, values, key):

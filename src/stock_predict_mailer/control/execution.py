@@ -40,17 +40,37 @@ class Progress:
         self.budget.reserve()
         self.tools += 1
 
+    @contextmanager
+    def tool(self, step, label, **details):
+        self.tool_attempt()
+        started = time.monotonic()
+        self.emit("tool", step=step, label=label, status="running", **details)
+        try:
+            yield
+        except BaseException as exc:
+            code = exc.code if isinstance(exc, ServiceError) else type(exc).__name__
+            status = "canceled" if isinstance(exc, asyncio.CancelledError) or code == "CANCELLED" else "failed"
+            self.emit("tool", step=step, label=label, status=status, code=code,
+                      duration_ms=round((time.monotonic() - started) * 1000), **details)
+            raise
+        else:
+            self.emit("tool", step=step, label=label, status="completed",
+                      duration_ms=round((time.monotonic() - started) * 1000), **details)
+
     def emit(self, kind, **data):
         self.store.append_event(self.tid, {"kind": kind, "timestamp": utcnow().isoformat(), **data})
 
-    @contextmanager
-    def step(self, key, label, *, count=True, **details):
+    def start_step(self, key, label, *, count=True, **details):
         self.budget.check()
         if count and self.steps >= self.budget.limits["max_steps"]:
             raise ServiceError("STEP_LIMIT", "执行步骤额度已用完")
         self.steps += int(count)
-        started = time.monotonic()
         self.emit("step", step=key, status="running", label=label, **details)
+
+    @contextmanager
+    def step(self, key, label, *, count=True, **details):
+        started = time.monotonic()
+        self.start_step(key, label, count=count, **details)
         try:
             yield
         except BaseException as exc:

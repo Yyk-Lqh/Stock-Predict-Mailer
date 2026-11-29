@@ -72,11 +72,15 @@ async def request(config, parameters, frozen, budget, node):
                  else {"json": parameters} if method == "POST" else {})
     token = os.environ.get(target["token_env"], "") if target["token_env"] else ""
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    budget.progress.tool_attempt()
+    with budget.progress.tool(node, config["target"], transport="http", method=method):
+        return await fetch(target["url"], method, headers, arguments, config["timeout"], budget, node)
+
+
+async def fetch(url, method, headers, arguments, timeout, budget, node):
     try:
-        async with (asyncio.timeout(config["timeout"]),
-                    httpx.AsyncClient(timeout=config["timeout"], follow_redirects=False, trust_env=False) as client,
-                    client.stream(method, target["url"], headers=headers, **arguments) as response):
+        async with (asyncio.timeout(timeout),
+                    httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as client,
+                    client.stream(method, url, headers=headers, **arguments) as response):
             if not response.is_success:
                 raise ServiceError("WORKFLOW_HTTP_STATUS", f"{node} · HTTP 响应状态 {response.status_code}",
                                    response.status_code >= 500 or response.status_code == 429)

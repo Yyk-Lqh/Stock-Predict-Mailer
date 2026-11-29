@@ -4,10 +4,10 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sqlite3
 import threading
 import time
 import uuid
-from concurrent.futures import Future
 from typing import Literal
 
 from pydantic import Field, ValidationError
@@ -30,6 +30,7 @@ from .models import Budget, ModelAdapter
 from .modes import MODES, PROFESSIONAL, STANDARD, require_mode, task_mode
 from .schemas import Closed
 from .workflow import check_system_analysis, freeze
+from .workflow_pauses import WorkflowPauses
 
 RISK_TEXT = {"DATA_LIMITED": "现有事实不足以验证模型可靠性，应补充独立资料。", "MARKET_RISK": "市场波动、模型偏差及分布漂移可能导致损失。"}
 UNCERTAINTY = {"NO_CONFIDENCE": "上游未提供置信度。", "NO_CONTEXT": "未提供可验证上下文。", "MODEL_UNVERIFIED": "模型输出尚未独立验证。"}
@@ -117,15 +118,20 @@ class Orchestrator:
         self.active = {}
         self.accepting = True
         self.lock = threading.RLock()
+        self.pauses = WorkflowPauses(store)
+        parked = self.pauses.ids()
         with self.store.db() as con:
             previous_tasks = con.execute("SELECT id,body FROM tasks WHERE json_valid(body)").fetchall()
         for tid, body in previous_tasks:
             previous = json.loads(body)
             if previous["status"]["state"] in ("working", "submitted"):
+                if tid in parked:
+                    continue
                 meta = previous.get("metadata", {})
                 self.store.task(tid, a2a_task(tid, "failed", context_id=previous.get("contextId"),
                                              brief=meta.get("request"), workflow=meta.get("workflow"), mode=task_mode(previous),
                                              error={"code": "INTERRUPTED", "message": "进程重启，中断任务未自动重跑"}))
+        self.maintain_workflow_inputs()
 
     def prepare(self, raw, owner=None, *, knowledge_owner=None, mode=STANDARD):
         cid = raw.get("conversation_id")
@@ -205,7 +211,8 @@ class Orchestrator:
     def close_admission(self):
         with self.lock:
             self.accepting = False
-            return list(self.active)
+            paused = self.pauses.ids()
+            return [tid for tid in self.active if tid not in paused]
 
     def execution_settings(self, settings, model=None, tools=None):
         main = dict(settings["agents"]["main"])
@@ -221,7 +228,7 @@ class Orchestrator:
         return {**settings, "agents": {**settings["agents"], "main": main}}
 
     def submit(self, raw, owner=None, *, knowledge_owner=None, mode=None, workflow_ref=None):
-        tid, event = uuid.uuid4().hex, threading.Event()
+        tid = uuid.uuid4().hex
         raw = dict(raw)
         graph = raw.pop("workflow", None)
         mode = mode or (PROFESSIONAL if graph is not None else STANDARD)
@@ -251,7 +258,8 @@ class Orchestrator:
                         return saved
             if not self.accepting:
                 raise ServiceError("SERVICE_STOPPING", "控制台正在停止，不再接收新的分析任务", True)
-            if len(self.active) >= 4:
+            self.expire_workflow_inputs()
+            if len(self.active.keys() | self.pauses.ids()) >= 4:
                 raise ServiceError("BUSY", "最多同时运行 4 个主任务，请稍后再试", True)
             settings = self.execution_settings(self.store.settings(), raw.get("model_id"), raw.get("tools"))
             if graph is not None:
@@ -273,7 +281,7 @@ class Orchestrator:
                     raise ServiceError("FORBIDDEN", "变量流程运行需要所属工作区")
                 if kind(workflow["graph"]) != "manual" and not (workflow_ref and workflow_ref.get("trigger")):
                     raise ServiceError("WORKFLOW_TRIGGER_REQUIRED", "请保存版本后从流程配置的触发入口运行")
-                request = {**prepare(workflow["graph"], raw, knowledge_owner, self.knowledge), "_mode": mode}
+                request = {**prepare(workflow["graph"], raw, knowledge_owner, self.knowledge), "_mode": mode, "_owner": owner}
             else:
                 request = self.prepare(raw, owner, knowledge_owner=knowledge_owner, mode=mode)
             brief = task_brief(request)
@@ -287,15 +295,35 @@ class Orchestrator:
                 if cid or variables:
                     self.memory.bind_child(owner, cid or "", tid)
                 self.store.task(tid, submitted)
-            self.active[tid] = {"event": event}
+            self._launch(tid, request, workflow, settings)
+        return self.store.task(tid)
+
+    def _launch(self, tid, request, workflow, settings, *, pending=None, resume=None):
+        entry = {"event": threading.Event()}
+        self.active[tid] = entry
+
         def worker():
             try:
-                asyncio.run(self.execute(tid, request, event, workflow=workflow, frozen_settings=settings))
+                if pending:
+                    try:
+                        with self.lock:
+                            claimed = self.accepting and not entry["event"].is_set() and self.pauses.claim(pending)
+                    except sqlite3.OperationalError:
+                        return
+                    if not claimed:
+                        return
+                asyncio.run(self.execute(tid, request, entry["event"], workflow=workflow, frozen_settings=settings, resume=resume))
             finally:
                 with self.lock:
-                    self.active.pop(tid, None)
-        threading.Thread(target=worker, daemon=True, name="analysis-" + tid[:8]).start()
-        return self.store.task(tid)
+                    if self.active.get(tid) is entry:
+                        self.active.pop(tid)
+
+        thread = threading.Thread(target=worker, daemon=True, name="analysis-" + tid[:8])
+        try:
+            thread.start()
+        except RuntimeError:
+            self.active.pop(tid, None)
+            raise
 
     def cancel(self, tid, mode=None):
         with self.lock:
@@ -304,6 +332,10 @@ class Orchestrator:
             running = self.active.get(tid)
             if task["status"]["state"] in ("completed", "failed", "canceled"):
                 raise ServiceError("TASK_NOT_CANCELABLE", "任务已经结束")
+            if pending := self.pauses.get(tid):
+                if running:
+                    running["event"].set()
+                return self.pauses.finish(pending, task, "canceled")
             if running:
                 running["event"].set()
                 if running.get("loop") and running.get("task"):
@@ -321,31 +353,46 @@ class Orchestrator:
             self.memory.delete_task(tid)
         return {"status": "deleted"}
 
-    async def wait_for_workflow_input(self, node, label, config, budget):
-        progress = budget.progress
-        request_id, response = uuid.uuid4().hex, Future()
-        budget.check()
+    def park_workflow(self, node, label, config, request, settings, runner, budget, progress):
         with self.lock:
-            task = self.active[progress.tid]
-            task["input"] = {"id": request_id, "node": node, "future": response, "fields": config["fields"]}
-        started = time.monotonic()
-        budget.timer.reschedule(None)
+            budget.check()
+            if not self.accepting:
+                raise ServiceError("CANCELLED", "控制台正在停止")
+            checkpoint = {"request": request, "settings": settings, "runner": runner,
+                          "remaining": budget.deadline - time.monotonic(),
+                          "calls": budget.calls, "reserved": budget.reserved_usd,
+                          "steps": progress.steps, "tools": progress.tools, "retries": progress.retries}
+            self.pauses.park(progress.tid, uuid.uuid4().hex, node, label, config, checkpoint, utcnow())
+            self.active.pop(progress.tid, None)
+
+    def expire_workflow_inputs(self):
+        with self.lock:
+            for pending in self.pauses.expired(utcnow().timestamp()):
+                error = ServiceError("WORKFLOW_INPUT_TIMEOUT", f"{pending.node} · 等待用户处理超时", True)
+                self.pauses.finish(pending, self.store.task(pending.task), "failed", error)
+
+    def maintain_workflow_inputs(self):
+        with self.lock:
+            self.expire_workflow_inputs()
+            if self.accepting:
+                for pending in self.pauses.ready():
+                    if pending.task not in self.active:
+                        self._resume_paused(pending)
+
+    def _resume_paused(self, pending, checkpoint=None):
+        task = self.store.task(pending.task)
         try:
-            progress.emit("step", step=node, label=label, status="needs_input", request_id=request_id,
-                          prompt=config["prompt"], fields=config["fields"], wait_seconds=config["wait_seconds"])
-            async with asyncio.timeout(config["wait_seconds"]):
-                values = await asyncio.shield(asyncio.wrap_future(response))
-        except TimeoutError:
-            raise ServiceError("WORKFLOW_INPUT_TIMEOUT", f"{node} · 等待用户处理超时", True) from None
-        finally:
-            with self.lock:
-                task.pop("input", None)
-                response.cancel()
-            budget.deadline += time.monotonic() - started
-            budget.timer.reschedule(asyncio.get_running_loop().time() + max(0, budget.deadline - time.monotonic()))
-        budget.check()
-        progress.emit("step", step=node, label=label, status="running")
-        return values
+            state = self.pauses.checkpoint(pending) if checkpoint is None else checkpoint
+            values = self.pauses.response(pending)
+        except ServiceError as exc:
+            self.pauses.finish(pending, task, "failed", exc)
+            return
+        try:
+            self._launch(pending.task, state["request"], task["metadata"]["workflow"], state["settings"],
+                         pending=pending, resume={**state, "answer": values})
+        except RuntimeError:
+            # The response is durable. Admission maintenance retries thread creation.
+            return
 
     def continue_workflow(self, tid, owner, body):
         from .workflow_values import bind_fields
@@ -357,27 +404,39 @@ class Orchestrator:
                 or not isinstance(body["node"], str) or not isinstance(body["values"], dict)):
             raise ServiceError("INVALID_INPUT", "人工输入需要请求标识、节点和字段值")
         with self.lock:
-            active = self.active.get(tid)
-            pending = active.get("input") if active else None
-            if (not pending or active["event"].is_set() or pending["id"] != body["request_id"]
-                    or pending["node"] != body["node"] or pending["future"].done()):
+            if not self.accepting:
+                raise ServiceError("SERVICE_STOPPING", "控制台正在停止，请在重启后继续", True)
+            self.expire_workflow_inputs()
+            pending = self.pauses.get(tid)
+            if (not pending or pending.response is not None or pending.request_id != body["request_id"]
+                    or pending.node != body["node"]):
                 raise ServiceError("WORKFLOW_CONFLICT", "此节点已处理或本次运行已停止", True)
-            values = bind_fields(pending["fields"], body["values"], pending["node"])
+            try:
+                checkpoint = self.pauses.checkpoint(pending)
+            except ServiceError as exc:
+                self.pauses.finish(pending, self.store.task(tid), "failed", exc)
+                raise
+            values = bind_fields(checkpoint["fields"], body["values"], pending.node)
             if len(json.dumps(values, ensure_ascii=False, allow_nan=False).encode()) > 4000:
                 raise ServiceError("INVALID_INPUT", "人工输入超过 4 KB")
-            pending["future"].set_result(values)
+            accepted = self.pauses.accept(pending, values, utcnow().timestamp())
+            self._resume_paused(accepted, checkpoint)
         return {"status": "accepted"}
 
-    async def execute(self, tid, request, event=None, *, workflow=None, frozen_settings=None):
+    async def execute(self, tid, request, event=None, *, workflow=None, frozen_settings=None, resume=None):
         settings = frozen_settings or self.execution_settings(self.store.settings(), request.get("model_id"), request.get("tools"))
         mode = request.get("_mode", STANDARD)
         brief = task_brief(request)
         level = request.get("reasoning_effort") or settings.get("default_reasoning_effort", DEFAULT_EFFORT)
-        limits = envelope(level, settings["limits"])
+        limits = settings["limits"] if resume else envelope(level, settings["limits"])
         settings = {**settings, "reasoning_effort": level, "limits": limits}
         budget = Budget(limits, event)
         progress = Progress(self.store, tid, budget)
         budget.progress = progress
+        if resume:
+            budget.deadline = time.monotonic() + resume["remaining"]
+            budget.calls, budget.reserved_usd = resume["calls"], resume["reserved"]
+            progress.steps, progress.tools, progress.retries = resume["steps"], resume["tools"], resume["retries"]
         if (cid := request.get("conversation_id")) and not (workflow and workflow.get("variables")):
             owner = request["_owner"]
             budget.memory_context = lambda size: self.memory.context(owner, cid, request, size, progress)
@@ -389,12 +448,13 @@ class Orchestrator:
         try:
             budget.check()
             persist("working")
-            async with asyncio.timeout(settings["limits"]["timeout_seconds"]) as timer:
+            async with asyncio.timeout(resume["remaining"] if resume else limits["timeout_seconds"]):
                 if workflow and workflow.get("variables"):
                     from .workflow_values import run
 
-                    budget.timer = timer
-                    output = await run(self, workflow, request, settings, budget, progress)
+                    output = await run(self, workflow, request, settings, budget, progress, resume=resume)
+                    if output is None:
+                        return self.store.task(tid)
                 elif workflow and workflow["mode"] == "custom":
                     from .workflow_runtime import run
 

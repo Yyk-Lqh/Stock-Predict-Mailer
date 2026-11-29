@@ -56,6 +56,7 @@ class WorkflowSchedule:
     def run(self):
         while not self.stop.wait(1):
             try:
+                self.engine.maintain_workflow_inputs()
                 self.tick()
             except sqlite3.OperationalError:
                 # Leave the slot due so the next tick can retry the same admission key.

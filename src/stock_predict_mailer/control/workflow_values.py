@@ -653,9 +653,6 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         if "integration" in cfg:
             output["event"] = spec["flow"]["trigger"]["event"]
         return output
-    if kind == "human":
-        reply = await engine.wait_for_workflow_input(key, node["label"], cfg, budget)
-        return {"value": reply, **reply}
     if kind in ("classifier", "branch"):
         scope = {**values, ".source": bound["source"]} if "source" in bound else values
         port = choose_port(kind, {**cfg, "source": ".source"} if "source" in bound else cfg, scope, key)
@@ -877,7 +874,7 @@ def bind_edges(node, links, nodes, values, key):
     return bound
 
 
-async def run(engine, spec, request, settings, budget, progress):
+async def run(engine, spec, request, settings, budget, progress, *, resume=None):
     from .workflow_runtime import ancestors
 
     graph, debug = spec["graph"], spec["debug"]
@@ -887,12 +884,18 @@ async def run(engine, spec, request, settings, budget, progress):
         incoming[edge["target"]].append(edge)
     included = ancestors(debug, incoming) if debug else set(nodes)
     order = [key for key in spec["order"] if key in included]
-    level = settings["reasoning_effort"]
-    progress.emit("plan", label="变量流程执行计划", finalized=True,
-                  execution={"effort": level, "label": LABELS[level], "limits": budget.limits},
-                  steps=[{"id": key, "label": nodes[key]["label"]} for key in order])
-    scopes, selected, results, replies = {}, {}, [], []
-    for key in order:
+    start = 0
+    if resume:
+        saved = resume["runner"]
+        start = saved["index"]
+        scopes, selected, results, replies = (saved[name] for name in ("scopes", "selected", "results", "replies"))
+    else:
+        level = settings["reasoning_effort"]
+        progress.emit("plan", label="变量流程执行计划", finalized=True,
+                      execution={"effort": level, "label": LABELS[level], "limits": budget.limits},
+                      steps=[{"id": key, "label": nodes[key]["label"]} for key in order])
+        scopes, selected, results, replies = {}, {}, [], []
+    for index, key in enumerate(order[start:], start):
         budget.check()
         node, links = nodes[key], incoming[key]
         active = [edge for edge in links if edge["source"] in scopes and
@@ -901,10 +904,22 @@ async def run(engine, spec, request, settings, budget, progress):
             progress.emit("step", step=key, status="skipped", label=node["label"], reason="上游出口未命中")
             continue
         values = {ref: value for edge in active for ref, value in scopes[edge["source"]].items()}
+        restored = resume is not None and index == start
+        details = {"input_summary": summarize(values)}
         try:
-            with progress.step(key, node["label"], input_summary=summarize(values)):
-                bound = bind_edges(node, active, nodes, values, key)
-                output = await evaluate(engine, node, request, values, settings, budget, spec, key, bound)
+            if node["type"] == "human" and not restored:
+                progress.start_step(key, node["label"], **details)
+                runner = {"index": index, "scopes": scopes, "selected": selected, "results": results, "replies": replies}
+                engine.park_workflow(key, node["label"], node["config"], request, settings, runner, budget, progress)
+                return None
+            if restored:
+                details["waited_ms"] = max(0, round((utcnow().timestamp() - resume["paused_at"]) * 1000))
+            with progress.step(key, node["label"], count=not restored, **details):
+                if restored:
+                    output = {"value": resume["answer"], **resume["answer"]}
+                else:
+                    bound = bind_edges(node, active, nodes, values, key)
+                    output = await evaluate(engine, node, request, values, settings, budget, spec, key, bound)
                 if len(json.dumps(output, ensure_ascii=False, allow_nan=False).encode()) > 16_384:
                     error(key, "节点输出超过 16 KiB", "WORKFLOW_VALUE")
         except ServiceError as exc:

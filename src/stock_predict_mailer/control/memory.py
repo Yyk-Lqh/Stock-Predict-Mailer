@@ -122,6 +122,10 @@ class Memory:
                 CREATE TABLE IF NOT EXISTS conversation_turns (seq INTEGER PRIMARY KEY, conversation TEXT NOT NULL, body BLOB NOT NULL);
                 CREATE INDEX IF NOT EXISTS conversation_turn_index ON conversation_turns(conversation,seq);
                 CREATE TABLE IF NOT EXISTS memory_tasks (task TEXT PRIMARY KEY, owner TEXT NOT NULL, conversation TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS workflow_llm_turns (
+                    seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, conversation TEXT NOT NULL, node TEXT NOT NULL,
+                    task TEXT NOT NULL, body BLOB NOT NULL, UNIQUE(task,node));
+                CREATE INDEX IF NOT EXISTS workflow_llm_scope ON workflow_llm_turns(owner,conversation,node,seq);
                 CREATE TABLE IF NOT EXISTS memory_pending (id TEXT PRIMARY KEY, owner TEXT NOT NULL, conversation TEXT NOT NULL, turn INTEGER NOT NULL, body BLOB NOT NULL);
                 CREATE INDEX IF NOT EXISTS memory_pending_owner ON memory_pending(owner,conversation);
                 CREATE TABLE IF NOT EXISTS memory_vectors (id TEXT PRIMARY KEY, owner TEXT NOT NULL, dedup TEXT NOT NULL,
@@ -135,6 +139,31 @@ class Memory:
 
     def open(self, value):
         return json.loads(self.store.cipher.decrypt(value))
+
+    def llm_history(self, owner, cid, node, limit):
+        with self.store.db() as con:
+            rows = con.execute("""
+                SELECT n.body FROM workflow_llm_turns n
+                JOIN tasks t ON n.task=t.id AND json_extract(t.body,'$.status.state')='completed'
+                WHERE n.owner=? AND n.conversation=? AND n.node=? ORDER BY n.seq DESC LIMIT ?
+                """, (owner, cid, node, limit)).fetchall()
+        return [message for (body,) in reversed(rows) for message in self.open(body)]
+
+    def llm_remember(self, owner, cid, node, task, user, assistant):
+        pair = [{"role": role, "content": value.encode()[:400].decode(errors="ignore")}
+                for role, value in (("user", user), ("assistant", assistant))]
+        with self.store.db() as con:
+            if not self._flow(con, owner, cid):
+                return
+            con.execute("INSERT OR IGNORE INTO workflow_llm_turns(owner,conversation,node,task,body) VALUES (?,?,?,?,?)",
+                        (owner, cid, node, task, self.seal(pair)))
+            con.execute("""
+                DELETE FROM workflow_llm_turns WHERE owner=? AND conversation=? AND node=?
+                AND seq IN (SELECT n.seq FROM workflow_llm_turns n JOIN tasks t ON n.task=t.id
+                            WHERE n.owner=? AND n.conversation=? AND n.node=?
+                            AND json_extract(t.body,'$.status.state') IN ('completed','failed','canceled')
+                            ORDER BY n.seq DESC LIMIT -1 OFFSET 10)
+                """, (owner, cid, node, owner, cid, node))
 
     def create_owner(self):
         token, owner = secrets.token_urlsafe(32), uuid.uuid4().hex
@@ -366,6 +395,7 @@ class Memory:
                             turn.pop("task")
                             con.execute("UPDATE conversation_turns SET body=? WHERE seq=?", (self.seal(turn), seq))
             con.execute("DELETE FROM task_events WHERE task_id=?", (tid,))
+            con.execute("DELETE FROM workflow_llm_turns WHERE task=?", (tid,))
             con.execute("DELETE FROM memory_tasks WHERE task=?", (tid,))
             con.execute("DELETE FROM tasks WHERE id=?", (tid,))
 

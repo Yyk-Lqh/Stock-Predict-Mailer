@@ -9,7 +9,7 @@ from collections import defaultdict
 from datetime import date
 
 from ..agent_service.contracts import ServiceError, decode, utcnow
-from . import workflow_expression, workflow_github, workflow_http, workflow_schedule
+from . import workflow_expression, workflow_github, workflow_http, workflow_knowledge, workflow_schedule
 from .execution import LABELS, PRESETS
 from .models import valid_workflow_parameter
 
@@ -20,6 +20,7 @@ TEXT_LIMITS = {"short": 256, "long": 4000, "select": 80}
 NAMES = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
 REFERENCES = re.compile(r"[A-Za-z0-9_-]{1,64}\.[A-Za-z_][A-Za-z0-9_]{0,39}")
 VARIABLE = re.compile(r"\{\{\s*(" + REFERENCES.pattern + r")\s*\}\}")
+KNOWLEDGE_KINDS = ("knowledge", workflow_knowledge.KIND)
 KINDS = {
     "classifier": ("问题分类器", "按关键词顺序匹配类别，可设默认出口"),
     "branch": ("条件分支", "按顺序判断上游变量，只选择第一个命中的出口"),
@@ -28,6 +29,7 @@ KINDS = {
     "assign": ("变量赋值", "在当前运行的节点作用域内声明变量"),
     "extract": ("参数提取器", "从 JSON 文本提取并校验已声明字段"),
     "document": ("文档提取器", "读取有权访问且处理完成的知识库文件文本与来源"),
+    workflow_knowledge.KIND: ("多库知识检索", "合并同一授权范围内的多个知识库的文本命中"),
     "list": ("列表操作", "筛选标量值、排序、切片或取值"),
     "llm": ("LLM", "调用已配置模型并返回文本或 JSON 对象"),
     "answer": ("直接回复", "向流程对话交付文本，可继续连接下游节点"),
@@ -41,7 +43,8 @@ KINDS = {
 CONFIG = {
     "input": {"fields", "schedule", "webhook", "integration"}, "classifier": {"source", "cases", "fallback"}, "branch": {"source", "cases", "fallback"},
     "template": {"template"}, "aggregate": {"sources", "entries", "empty", "mode", "value_type"}, "assign": {"source", "name", "value_type"},
-    "extract": {"source", "fields"}, "document": {"source", "mode"}, "list": {"source", "operation", "start", "end", "value"},
+    "extract": {"source", "fields", "strategy", "model", "instruction"},
+    "document": {"source", "mode"}, "list": {"source", "operation", "start", "end", "value"},
     "knowledge": {"source", "limit", "library", "as_of", "start_date", "stock_code", "entity"},
     "llm": {"model", "template", "system", "assistant", "context", "parameters", "format", "fields"},
     "analysis": {"model", "template", "format", "fields", "tools", "source"}, "tool": {"binding", "source"},
@@ -192,13 +195,9 @@ def prepare(graph, raw, knowledge_owner, knowledge):
     if needs_knowledge(graph) and not knowledge_owner:
         error("知识检索", "请选择有访问权的知识库", "FORBIDDEN")
     for node in graph["nodes"]:
-        if node["data"]["type"] == "knowledge" and (library := node["data"]["config"].get("library")) and library != "default":
-            try:
-                knowledge.library_owner(knowledge_owner, library)
-            except ServiceError as exc:
-                if exc.code != "NOT_FOUND":
-                    raise
-                error(node["id"], exc.message, "FORBIDDEN", field="library")
+        kind, config = node["data"]["type"], node["data"]["config"]
+        if kind in KNOWLEDGE_KINDS:
+            knowledge_bindings(knowledge, knowledge_owner, kind, config, node["id"])
     for field in declared:
         name, kind = field["name"], field["type"]
         if name not in values or kind not in FILE_TYPES:
@@ -216,6 +215,17 @@ def prepare(graph, raw, knowledge_owner, knowledge):
             "_knowledge_owner": knowledge_owner}
 
 
+def knowledge_bindings(knowledge, owner, kind, config, key):
+    field = "library" if kind == "knowledge" else "libraries"
+    libraries = [config.get("library", "default")] if kind == "knowledge" else config["libraries"]
+    try:
+        return {library: knowledge.library_owner(owner, library) for library in libraries}
+    except ServiceError as exc:
+        if exc.code != "NOT_FOUND":
+            raise
+        error(key, exc.message, "FORBIDDEN", field=field)
+
+
 def needs_knowledge(graph):
     if not dataflow(graph):
         return False
@@ -223,7 +233,7 @@ def needs_knowledge(graph):
         data = node.get("data", {}) if isinstance(node, dict) else {}
         if not isinstance(data, dict):
             continue
-        if data.get("type") in ("knowledge", "document"):
+        if data.get("type") in (*KNOWLEDGE_KINDS, "document"):
             return True
         config = data.get("config", {})
         declared = config.get("fields") if isinstance(config, dict) else None
@@ -357,14 +367,19 @@ def validate_config(kind, config, key):
         name = config.get("name")
         if not isinstance(name, str) or not NAMES.fullmatch(name) or config.get("value_type") not in TYPES:
             error(key, "请填写目标变量名和类型")
-    if kind == "knowledge" and (type(config.get("limit")) is not int or not 1 <= config["limit"] <= 8):
-        error(key, "检索条数须为 1 至 8")
-    if kind == "knowledge":
-        from ..private_knowledge.service import stock_codes
+    if kind in KNOWLEDGE_KINDS:
+        from ..private_knowledge.service import RETRIEVAL_MODES, stock_codes
 
-        library = config.get("library", "default")
-        if not isinstance(library, str) or library != "default" and not FILE_ID.fullmatch(library):
-            error(key, "资料库标识无效", field="library")
+        if type(config.get("limit")) is not int or not 1 <= config["limit"] <= workflow_knowledge.MAX_HITS:
+            error(key, "检索条数须为 1 至 8", field="limit")
+        field = "library" if kind == "knowledge" else "libraries"
+        libraries = [config.get("library", "default")] if kind == "knowledge" else config.get("libraries")
+        if (not isinstance(libraries, list) or not 1 <= len(libraries) <= workflow_knowledge.MAX_LIBRARIES
+                or any(not isinstance(item, str) or item != "default" and not FILE_ID.fullmatch(item) for item in libraries)
+                or len(set(libraries)) != len(libraries)):
+            error(key, "请选择有效且互不重复的知识库", field=field)
+        if config.get("retrieval", "inherit") not in ("inherit", *RETRIEVAL_MODES):
+            error(key, "请选择可用的文本检索方式", field="retrieval")
         for name in ("as_of", "start_date"):
             if name in config:
                 value = config[name]
@@ -430,7 +445,7 @@ def outputs(node):
         return {"selected": "text", "label": "text"}
     if kind == "assign":
         return {config["name"]: config["value_type"]}
-    if kind == "knowledge":
+    if kind in KNOWLEDGE_KINDS:
         return {"hits": "list"}
     if kind == "document":
         return ({"value": "list", "source": "list", "files": "file_list"} if config.get("mode") == "list"
@@ -473,8 +488,8 @@ def input_ports(node):
         if config.get("mode") == "object":
             return {}
         return {"sources": {"type": "list", "item_type": config.get("value_type", "any"), "required": True}}
-    if kind in ("classifier", "branch", "assign", "extract", "document", "knowledge", "list", "output", "iteration", "loop", "code", "http"):
-        expected = {"classifier": "text", "extract": "text", "document": "text", "knowledge": "text", "list": "list",
+    if kind in ("classifier", "branch", "assign", "extract", "document", *KNOWLEDGE_KINDS, "list", "output", "iteration", "loop", "code", "http"):
+        expected = {"classifier": "text", "extract": "text", "document": "text", **dict.fromkeys(KNOWLEDGE_KINDS, "text"), "list": "list",
                     "iteration": "list", "http": "object", "assign": config.get("value_type")}.get(kind) or "any"
         if kind == "branch" and any(case["operation"] == "contains" for case in config["cases"]):
             expected = "text"
@@ -770,10 +785,14 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         filters = {key: cfg[key] for key in ("start_date", "stock_code", "entity") if key in cfg}
         response = await asyncio.to_thread(engine.knowledge.answer, owner, source, limit=cfg["limit"],
                                            as_of=cfg.get("as_of", utcnow().date().isoformat()), **filters)
-        hits = [{field: item[field] for field in ("citation_id", "filename", "logical", "text", "document_id", "source_hash", "location", "metadata")
-                 if field in item}
+        hits = [{**{field: item[field] for field in ("citation_id", "filename", "logical", "text", "document_id", "source_hash", "location", "metadata")
+                    if field in item}, "library_id": cfg.get("library", "default"), "source_version": item["document_id"]}
                 for item in response.get("results", [])]
         return {"hits": hits}
+    if kind == workflow_knowledge.KIND:
+        libraries = knowledge_bindings(engine.knowledge, request["_knowledge_owner"], kind, cfg, key)
+        return await workflow_knowledge.retrieve(engine.knowledge, libraries, source, cfg,
+                                                 cfg.get("as_of", utcnow().date().isoformat()), budget, key)
     if kind == "document":
         many = cfg.get("mode") == "list"
         if not matches_type(source, "file_list" if many else "file"):

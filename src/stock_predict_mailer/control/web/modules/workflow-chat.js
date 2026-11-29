@@ -751,10 +751,19 @@ window.WorkflowChat = (() => {
       row.append(label);
       text(row, 'span', [stateLabel[li.dataset.state] || li.dataset.state, duration(node.duration)].filter(Boolean).join(' · '), 'wfchat-status');
       details.append(row);
+      const latestModel=node.events.findLastIndex(event=>event.kind==='model');
+      for (const channel of ['text','reasoning_content']) {
+        const draft=node.events.slice(latestModel+1).filter(event=>event.kind==='model_delta' && event.channel===channel)
+          .map(event=>event.delta).join('');
+        if(draft) {
+          text(details,'span',channel==='text'?'模型增量正文':'模型增量推理','wfchat-detail-label');
+          text(details,'pre',draft);
+        }
+      }
       for (const event of node.events) {
         const sections = [['输入摘要', event.input_summary], ['输出摘要', event.summary], ['来源', event.source],
           ['字段提取',event.kind==='extraction'?{'已提取':event.extracted,'待补齐':event.missing,'校验失败':event.invalid}:null],
-          ['工具调用', event.kind==='tool'?event.label:null], ['原因', event.reason], ['错误', event.code]];
+          ['工具调用', event.kind==='tool'?WorkflowNodeUI.toolEvent(event):null], ['原因', event.reason], ['错误', event.code]];
         for (const [label,value] of sections) if (value != null && value !== '') {
           text(details, 'span', label, 'wfchat-detail-label');
           text(details, typeof value === 'object' ? 'pre' : 'p', typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value));

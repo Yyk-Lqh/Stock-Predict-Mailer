@@ -584,6 +584,7 @@ function editModel(p, saved = false) {
   $('model-key').value = '';
   $('model-temperature').checked = p.supported_parameters.includes('temperature');
   $('model-supported').value = p.supported_parameters.filter(k => k !== 'temperature').join(',');
+  $('model-workflow-capabilities').value = (p.workflow_capabilities || []).join(',');
   $('model-params').value = JSON.stringify(p.parameters, null, 2);
   $('model-effort-map').value = JSON.stringify(p.reasoning_effort_map || {}, null, 2);
   window.DesktopSettings?.modelFields();
@@ -606,6 +607,7 @@ $('model-form').onsubmit = async event => {
       name: $('model-name').value, provider: $('model-provider').value, base_url: $('model-url').value,
       model: $('model-model').value, timeout_seconds: num('model-timeout'), retries: num('model-retries'),
       supported_parameters: supported, temperature_min: num('model-temp-min'), temperature_max: num('model-temp-max'),
+      workflow_capabilities: $('model-provider').value==='mock'?[]:csv($('model-workflow-capabilities').value),
       parameters: JSON.parse($('model-params').value), reasoning_effort_map: JSON.parse($('model-effort-map').value),
       input_usd_per_million: $('model-price-in').value === '' ? null : num('model-price-in'),
       output_usd_per_million: $('model-price-out').value === '' ? null : num('model-price-out'),

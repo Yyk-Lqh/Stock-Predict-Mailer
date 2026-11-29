@@ -389,6 +389,7 @@
         </div>
         <div class="grid-2 mt-14">
           <label class="field"><span>原生推理强度映射（JSON）</span><textarea id="model-effort-map" class="mono" rows="2">{}</textarea></label>
+          <label class="field"><span>工作流模型能力（逗号分隔）</span><input id="model-workflow-capabilities" placeholder="stream, stream_usage, json_schema"><small>可选 stream、stream_usage、json_schema、reasoning_content、image_url、pdf_file、tool_calls。按供应商实际能力填写。</small></label>
           <label class="field"><span>生成参数（JSON）</span><textarea id="model-params" class="mono" rows="2">{"max_tokens":512}</textarea></label>
         </div>
         <div class="submit-bar">

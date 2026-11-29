@@ -420,13 +420,33 @@ class Knowledge:
         value["stock_codes"] = stock_codes(" ".join(value["stock_codes"]), explicit=True)
         return value
 
+    @staticmethod
+    def attachment_mime(suffix, raw):
+        formats = {
+            ".png": ("image/png", raw.startswith(b"\x89PNG\r\n\x1a\n")),
+            ".jpg": ("image/jpeg", raw.startswith(b"\xff\xd8\xff")),
+            ".jpeg": ("image/jpeg", raw.startswith(b"\xff\xd8\xff")),
+            ".webp": ("image/webp", raw.startswith(b"RIFF") and raw[8:12] == b"WEBP"),
+            ".pdf": ("application/pdf", raw.startswith(b"%PDF-")),
+        }
+        mime, signature = formats.get(suffix, (None, False))
+        if not signature:
+            raise ServiceError("FORMAT_UNSUPPORTED", "附件格式与内容不匹配，或需要先提取文本")
+        return mime
+
     def upload(self, owner, filename, raw, metadata=None, logical=None, *, chunk_size=1600, origin=None):
         self.ensure(owner)
+        suffix = Path(filename).suffix.lower() if isinstance(filename, str) else ""
+        image = suffix in (".png", ".jpg", ".jpeg", ".webp")
         if (not isinstance(filename, str) or Path(filename).name != filename or "/" in filename or "\\" in filename
-                or len(filename) > 200 or Path(filename).suffix.lower() not in FORMATS):
-            raise ServiceError("FORMAT_UNSUPPORTED", "支持 PDF/DOCX/TXT/MD/CSV/XLSX/JSON，不接受路径")
+                or len(filename) > 200 or not (suffix in FORMATS or image)):
+            raise ServiceError("FORMAT_UNSUPPORTED", "支持 PDF/DOCX/TXT/MD/CSV/XLSX/JSON/PNG/JPEG/WebP，不接受路径")
         if not isinstance(raw, bytes) or not 1 <= len(raw) <= 10 * 1024 * 1024:
             raise ServiceError("FILE_LIMIT", "原文件须为 1 字节至 10 MiB")
+        if image:
+            self.attachment_mime(suffix, raw)
+            if len(raw) > 1_500_000:
+                raise ServiceError("FILE_LIMIT", "图像附件须小于 1.5 MB")
         meta = self.metadata(metadata or {})
         if type(chunk_size) is not int or not 400 <= chunk_size <= 4000:
             raise ServiceError("INVALID_INPUT", "分段长度需要 400–4000 字符")
@@ -456,8 +476,9 @@ class Knowledge:
                 did = uuid.uuid4().hex
                 folder = self.root / owner
                 atomic_write(folder / (did + ".bin"), self.store.cipher.encrypt(raw))
-                con.execute("INSERT INTO documents(id,owner,logical,filename,hash,metadata,uploaded,status,step) VALUES (?,?,?,?,?,?,?,'pending','received')",
-                            (did, owner, logical, filename, fingerprint, packed(meta), utcnow().isoformat()))
+                status, step = ("ready", "attachment") if image else ("pending", "received")
+                con.execute("INSERT INTO documents(id,owner,logical,filename,hash,metadata,uploaded,status,step) VALUES (?,?,?,?,?,?,?,?,?)",
+                            (did, owner, logical, filename, fingerprint, packed(meta), utcnow().isoformat(), status, step))
                 con.execute("UPDATE owners SET revision=revision+1 WHERE owner=?", (owner,))
         return self.document(owner, did)
 
@@ -491,6 +512,20 @@ class Knowledge:
                 result["chunks"] = chunks
                 result["relations"] = [dict(r) for r in con.execute("SELECT * FROM relations WHERE doc=? AND owner=?", (did, owner))]
         return result
+
+    def model_attachment(self, owner, did, limit):
+        with self.db() as con:
+            row = self._row(con, owner, did)
+            if row["status"] != "ready":
+                raise ServiceError("WORKFLOW_VALUE", "附件尚未就绪")
+            try:
+                raw = self.store.cipher.decrypt((self.root / owner / (did + ".bin")).read_bytes())
+            except OSError:
+                raise ServiceError("NOT_FOUND", "附件原件已不可用") from None
+            if len(raw) > limit:
+                raise ServiceError("INPUT_TOO_LARGE", "视觉附件合计最多 1.5 MB")
+            name = row["filename"]
+            return self.attachment_mime(Path(name).suffix.lower(), raw), name, raw
 
     def catalog(self, owner, *, limit=50, offset=0, status=None):
         # Paged summaries: one query per page instead of one query per document.

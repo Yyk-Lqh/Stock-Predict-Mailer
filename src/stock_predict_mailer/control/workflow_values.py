@@ -784,7 +784,9 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
             budget.check()
             doc = await asyncio.to_thread(engine.knowledge.document, request["_knowledge_owner"], ref, True)
             if doc["status"] != "ready":
-                error(key, "文档尚未完成处理", "WORKFLOW_VALUE")
+                error(key, "文档尚未完成处理", "WORKFLOW_VALUE", field="source")
+            if doc.get("step") == "attachment":
+                error(key, "此文件仅可作为模型附件，文档提取需要已解析的文本资料", "WORKFLOW_VALUE", field="source")
             content = "\n".join(chunk.get("text", "") for chunk in doc["chunks"])
             limit = 12_000 // len(refs)
             texts.append(content.encode()[:limit].decode(errors="ignore"))

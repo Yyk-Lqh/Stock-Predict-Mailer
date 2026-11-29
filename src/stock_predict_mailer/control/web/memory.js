@@ -1340,7 +1340,7 @@ window.KnowledgeUI = (() => {
       <div data-kb-pane="documents">
         <div class="section-head"><h2>资料</h2><span id="knowledge-count" class="hint"></span><button type="button" id="knowledge-refresh" class="btn tiny">刷新</button></div>
         <details class="input-editor"><summary>上传资料 / 更新版本</summary><form id="knowledge-upload" class="card stack">
-          <label class="field"><span>文件 · 最大 10 MiB</span><input id="knowledge-file" type="file" accept=".pdf,.docx,.txt,.md,.csv,.xlsx,.json" required></label>
+          <label class="field"><span>文件 · 图像附件最大 1.5 MB，文档最大 10 MiB</span><input id="knowledge-file" type="file" accept=".pdf,.docx,.txt,.md,.csv,.xlsx,.json,.png,.jpg,.jpeg,.webp" required></label>
           <label class="field"><span>资料名称 <em>更新时使用相同名称</em></span><input id="knowledge-logical" maxlength="200" placeholder="留空时使用文件名"></label>
           <div class="grid-4"><label class="field"><span>来源</span><input id="knowledge-source" value="用户上传" maxlength="200"></label><label class="field"><span>文档日期</span><input type="date" id="knowledge-date"></label><label class="field"><span>实际可用日期</span><input type="date" id="knowledge-available" required></label><label class="field"><span>失效日期 <em>选填</em></span><input type="date" id="knowledge-valid"></label></div>
           <div class="grid-3"><label class="field"><span>主体名称 <em>逗号分隔</em></span><input id="knowledge-companies" maxlength="400" placeholder="例如：甲公司, 乙公司"></label><label class="field"><span>行业 <em>逗号分隔</em></span><input id="knowledge-industries" maxlength="400" placeholder="例如：汽车零部件"></label><label class="field"><span>主题 <em>逗号分隔</em></span><input id="knowledge-topics" maxlength="400" placeholder="例如：产能扩张, 供应链"></label></div>

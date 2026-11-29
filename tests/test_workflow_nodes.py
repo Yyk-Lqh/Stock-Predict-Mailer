@@ -97,6 +97,95 @@ class VariableWorkflowTests(unittest.TestCase):
         invalid = self.client.post("/api/tasks", headers=MODE, json=request)
         self.assertGreaterEqual(invalid.status_code, 400)
 
+    def test_semantic_classifier_routes_only_to_a_declared_exit(self):
+        from stock_predict_mailer.control.workflow import workflow_issues
+
+        self.access()
+        store = self.server.store
+        model = store.put("models", {
+            "provider": "openai_compatible", "name": "Classifier fixture", "model": "router", "api_key": "test-only",
+            "base_url": "http://127.0.0.1:1/v1", "input_usd_per_million": 0.0, "output_usd_per_million": 0.0,
+            "supported_parameters": ["response_format", "max_tokens"],
+        })
+        cases = [{"id": "prices", "label": "行情", "description": "关于证券价格或走势", "match": "行情"},
+                 {"id": "reports", "label": "财报", "description": "关于营收和财务表现", "match": "财报"}]
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[]),
+            node("route", "classifier", strategy="model", model=model["id"], cases=cases, fallback=True,
+                 instruction="利润问题归入财报"),
+            node("prices", "output", template="行情 / {{route.label}}", format="text"),
+            node("reports", "output", template="财报 / {{route.label}}", format="text"),
+            node("other", "output", template="其他 / {{route.label}}", format="text"),
+        ], "edges": [
+            {**edge("start", "route", "message"), "input": "source"},
+            edge("route", "prices", "prices"), edge("route", "reports", "reports"), edge("route", "other", "default"),
+        ]}
+        flow = self.save("模型语义分类", graph)
+        responses = ['{"selected":"reports"}', '{"selected":"default"}', '{"selected":"other"}',
+                     '{"selected":["reports"]}', '{"selected":"reports","extra":1}', 'not JSON']
+        with patch("stock_predict_mailer.control.models.request_json", new=AsyncMock(
+            side_effect=[{"choices": [{"message": {"content": item}}]} for item in responses],
+        )) as transport:
+            task = self.run_flow(flow, "上一季赚了多少？")
+            self.assertEqual(self.result(task), "财报 / 财报")
+            events = self.events(task)
+            branch = next(event for event in events if event["kind"] == "branch")
+            self.assertEqual((branch["strategy"], branch["selected"]), ("model", ["reports"]))
+            used = next(event for event in events if event["kind"] == "model")
+            self.assertEqual((used["step"], used["model_id"], used["model_source"]), ("route", model["id"], "node"))
+            payload = transport.call_args.args[1]
+            self.assertEqual(payload["response_format"], {"type": "json_object"})
+            self.assertIn('利润问题归入财报', payload["messages"][0]["content"])
+            self.assertIn('关于营收和财务表现', payload["messages"][0]["content"])
+            self.assertEqual(json.loads(payload["messages"][1]["content"]), {"text": "上一季赚了多少？"})
+            self.assertEqual(self.result(self.run_flow(flow, "一个无关问题")), "其他 / 默认出口")
+            self.assertEqual(self.result(self.run_flow(flow, "")), "其他 / 默认出口")
+            self.assertEqual(transport.await_count, 2)
+            for _ in range(4):
+                failure = self.run_flow(flow, "上一季赚了多少？")
+                self.assertEqual(failure["metadata"]["error"]["code"], "WORKFLOW_MODEL_JSON")
+                self.assertFalse(any(event["kind"] == "branch" for event in self.events(failure)))
+
+        config = graph["nodes"][1]["data"]["config"]
+        config["fallback"] = False
+        graph["nodes"].pop()
+        graph["edges"].pop()
+        without_default = self.save("仅允许分类出口", graph)
+        with patch("stock_predict_mailer.control.models.request_json", new=AsyncMock(
+            return_value={"choices": [{"message": {"content": '{"selected":"default"}'}}]},
+        )):
+            failed = self.run_flow(without_default, "一个无关问题")
+        self.assertEqual(failed["metadata"]["error"]["code"], "WORKFLOW_MODEL_JSON")
+
+        disabled = dict(store.get("models", model["id"]), enabled=False)
+        disabled.pop("has_secret")
+        store.put("models", disabled, model["id"])
+        issues = workflow_issues({"mode": "custom", "key": "check", "graph": graph}, self.server.engine, store.settings())
+        self.assertTrue(any(item.get("field") == "model" and item["code"] == "PERMISSION_DENIED" for item in issues), issues)
+        config.pop("strategy")
+        config.pop("model")
+        config.pop("instruction")
+        self.assertEqual(self.result(self.run_flow(self.save("旧版关键词分类", graph), "查看行情")), "行情 / 行情")
+
+    def multi_graph(self):
+        def fields(*items):
+            return [{"name": name, "type": kind, "required": True} for name, kind in items]
+
+        return {"version": 2, "nodes": [
+            node("start", "input", fields=[{"name": "count", "type": "number", "required": True, "default": 2}]),
+            node("model", "llm", template="摘要 {{start.message}}", format="text"),
+            node("detail", "template", template="数量 {{start.count}}"),
+            node("reply", "output", format="json", fields=fields(("summary", "text"), ("notes", "list"))),
+            node("audit", "output", format="json", fields=fields(("summary", "text"), ("quantity", "text"))),
+        ], "edges": [
+            edge("start", "model"), edge("start", "detail"),
+            {**edge("model", "reply"), "input": "summary"},
+            {**edge("model", "reply"), "input": "notes"},
+            {**edge("detail", "reply"), "input": "notes"},
+            {**edge("model", "audit"), "input": "summary"},
+            {**edge("detail", "audit"), "input": "quantity"},
+        ]}
+
     def test_named_fields_fan_out_and_rejoin_in_graph_order(self):
         self.access()
         value = self.multi_graph()
@@ -384,6 +473,74 @@ class VariableWorkflowTests(unittest.TestCase):
                                          headers={"X-Analysis-Mode": "standard"}).status_code, 403)
         self.access()
         self.assertEqual(self.client.get(path, params={"node": "quote", "kind": "template"}, headers=MODE).status_code, 404)
+
+    def test_model_extraction_enforces_declared_fields_and_keeps_falsy_values(self):
+        self.access()
+        model = self.server.store.put("models", {
+            "provider": "openai_compatible", "name": "Extractor fixture", "model": "extractor", "api_key": "test-only",
+            "base_url": "http://127.0.0.1:1/v1", "input_usd_per_million": 0.0, "output_usd_per_million": 0.0,
+            "supported_parameters": ["response_format", "max_tokens"],
+        })
+        fields = [
+            {"name": "quantity", "type": "number", "required": True, "description": "订购数量"},
+            {"name": "notify", "type": "boolean", "required": True, "label": "是否发通知"},
+            {"name": "market", "type": "text", "required": True, "default": "CN"},
+            {"name": "note", "type": "text", "required": False},
+        ]
+        outputs = [{key: field[key] for key in ("name", "type", "required")} for field in fields[:3]]
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[]),
+            node("extract", "extract", strategy="model", model=model["id"], instruction="按原文读取数量",
+                 source="start.message", fields=fields),
+            node("out", "output", format="json", fields=outputs),
+        ], "edges": [edge("start", "extract"), *(
+            {**edge("extract", "out", field["name"]), "input": field["name"]}
+            for field in outputs
+        )]}
+        flow = self.save("自然语言参数提取", graph)
+        responses = ['{"quantity":0,"notify":false,"market":null}', '{"notify":false}',
+                     '{"quantity":"0","notify":"false"}', '{"quantity":0,"notify":false,"surplus":"value"}', "not JSON"]
+        with patch("stock_predict_mailer.control.models.request_json", new=AsyncMock(
+            side_effect=[{"choices": [{"message": {"content": item}}]} for item in responses],
+        )) as transport:
+            task = self.run_flow(flow, "数量设成零，也无须发通知。")
+            self.assertEqual(self.result(task), {"quantity": 0, "notify": False, "market": "CN"})
+            events = self.events(task)
+            extraction = next(event for event in events if event["kind"] == "extraction")
+            self.assertEqual(extraction["extracted"], ["quantity", "notify"])
+            self.assertEqual(extraction["defaulted"], ["market"])
+            self.assertEqual(extraction["missing"], ["note"])
+            self.assertEqual(extraction["strategy"], "model")
+            used = next(event for event in events if event["kind"] == "model")
+            self.assertEqual((used["step"], used["model_id"], used["model_source"]), ("extract", model["id"], "node"))
+            payload = transport.call_args.args[1]
+            self.assertEqual(payload["response_format"], {"type": "json_object"})
+            self.assertIn("订购数量", payload["messages"][0]["content"])
+            self.assertIn("按原文读取数量", payload["messages"][0]["content"])
+            self.assertNotIn("CN", payload["messages"][0]["content"])
+            self.assertEqual(json.loads(payload["messages"][1]["content"]), {"text": "数量设成零，也无须发通知。"})
+            for index, code in enumerate(("WORKFLOW_VALUE", "WORKFLOW_VALUE", "WORKFLOW_MODEL_JSON", "WORKFLOW_MODEL_JSON")):
+                failed = self.run_flow(flow, "数量设成零，也无须发通知。")
+                self.assertEqual(failed["metadata"]["error"]["code"], code)
+                logs = self.events(failed)
+                self.assertFalse(any(event["kind"] == "node_result" and event["step"] == "out" for event in logs))
+                diagnostics = next((event for event in logs if event["kind"] == "extraction"), None)
+                if index == 0:
+                    self.assertIn("quantity", diagnostics["missing"])
+                elif index == 1:
+                    self.assertEqual(diagnostics["invalid"], ["quantity", "notify"])
+                elif index == 2:
+                    self.assertEqual(diagnostics["unexpected"], 1)
+                    self.assertNotIn("surplus", diagnostics)
+                else:
+                    self.assertIsNone(diagnostics)
+
+        config = graph["nodes"][1]["data"]["config"]
+        for option in ("strategy", "model", "instruction"):
+            config.pop(option)
+        legacy = self.save("JSON 参数解析兼容", graph)
+        self.assertEqual(self.result(self.run_flow(legacy, '{"quantity":0,"notify":false,"ignored":"legacy"}')),
+                         {"quantity": 0, "notify": False, "market": "CN"})
 
     def test_extraction_list_assignment_and_mock_model(self):
         self.access()

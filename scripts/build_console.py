@@ -4,8 +4,8 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1] / "src" / "stock_predict_mailer" / "control" / "web"
 MODULES = ("memory", "tools-center", "workspace", "knowledge", "knowledge-import", "pony-door", "pony-model", "pony-screen", "pony-reference", "pony-rig", "pony-children", "pony-progress", "hall-data", "hall-wall", "market-feed", "plugin-board", "pony-office", "analysis-input", "mail-recipients", "composer-controls", "observation-preview", "forecasts", "workflow-node-ui", "workflow-canvas-ui", "desktop-workbench", "desktop-report", "desktop-library", "desktop-settings", "desktop-records", "desktop-poll", "desktop-sessions", "desktop-interactions", "workflow-chat", "console-guide")
-# Include the model inspector, canvas entry and typed workflow controls.
-BUDGETS = {"memory.js": 2_339_000, "app.js": 105_000, "style.css": 221_500}
+# Include the dedicated Agent editor, canvas card and execution inspector.
+BUDGETS = {"memory.js": 2_400_000, "app.js": 105_000, "style.css": 250_000}
 
 
 def build():

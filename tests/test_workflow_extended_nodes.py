@@ -6,7 +6,7 @@ import time
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import httpx
@@ -107,8 +107,10 @@ class ExtendedWorkflowTests(unittest.TestCase):
         self.assertEqual(self.terminal(canceled)["status"]["state"], "canceled")
         timed_out = self.client.post("/api/tasks", json={**direct, "workflow": {**direct["workflow"], "key": uuid.uuid4().hex}},
                                      headers=MODE).json()["id"]
-        self.waiting(timed_out)
-        self.assertEqual(self.terminal(timed_out)["metadata"]["error"]["code"], "WORKFLOW_INPUT_TIMEOUT")
+        waiting = self.waiting(timed_out)
+        deadline = datetime.fromtimestamp(waiting["expires_at"], UTC)
+        with patch("stock_predict_mailer.control.orchestrator.utcnow", return_value=deadline):
+            self.assertEqual(self.terminal(timed_out)["metadata"]["error"]["code"], "WORKFLOW_INPUT_TIMEOUT")
 
     def restart_console(self, key):
         self.assertEqual(self.server.engine.close_admission(), [])

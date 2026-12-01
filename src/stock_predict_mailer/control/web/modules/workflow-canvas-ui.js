@@ -366,5 +366,5 @@ window.WorkflowCanvasUI = (() => {
         api.boxSelect(selection);if(selection.length)api.message(`已框选 ${selection.length} 个节点`);
       },ignoreClick(){suppressClick=true;setTimeout(()=>{suppressClick=false;},0);}};
   }
-  return {install,normalize,decorate};
+  return {install,normalize,decorate,markdown};
 })();

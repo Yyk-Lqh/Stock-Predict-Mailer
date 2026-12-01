@@ -3,9 +3,9 @@ import json
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1] / "src" / "stock_predict_mailer" / "control" / "web"
-MODULES = ("memory", "tools-center", "workspace", "knowledge", "knowledge-import", "pony-door", "pony-model", "pony-screen", "pony-reference", "pony-rig", "pony-children", "pony-progress", "hall-data", "hall-wall", "market-feed", "plugin-board", "pony-office", "analysis-input", "mail-recipients", "composer-controls", "observation-preview", "forecasts", "workflow-node-ui", "workflow-canvas-ui", "desktop-workbench", "desktop-report", "desktop-library", "desktop-settings", "desktop-records", "desktop-poll", "desktop-sessions", "desktop-interactions", "workflow-chat", "console-guide")
-# Include the dedicated Agent editor, canvas card and execution inspector.
-BUDGETS = {"memory.js": 2_400_000, "app.js": 105_000, "style.css": 250_000}
+MODULES = ("memory", "tools-center", "workspace", "knowledge", "knowledge-import", "pony-door", "pony-model", "pony-screen", "pony-reference", "pony-rig", "pony-children", "pony-progress", "hall-data", "hall-wall", "market-feed", "plugin-board", "pony-office", "analysis-input", "mail-recipients", "composer-controls", "observation-preview", "forecasts", "workflow-node-ui", "workflow-node-upgrade", "workflow-canvas-ui", "desktop-workbench", "desktop-report", "desktop-library", "desktop-settings", "desktop-records", "desktop-poll", "desktop-sessions", "desktop-interactions", "workflow-chat", "console-guide")
+# Include the node configuration upgrade used by the editor and workflow catalog.
+BUDGETS = {"memory.js": 2_490_000, "app.js": 105_000, "style.css": 285_500}
 
 
 def build():

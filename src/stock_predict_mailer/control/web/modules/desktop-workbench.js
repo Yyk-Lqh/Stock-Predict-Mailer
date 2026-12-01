@@ -141,6 +141,23 @@ window.DesktopWorkbench = (() => {
     return value;
   }
 
+  function safeNodeData(data, type=data.type, portable=false) {
+    const cleaned=safeLegacy(data);
+    if(type==='http' && Array.isArray(data.config?.headers)) {
+      const credentials=/(token|secret|password|credential|api.?key|authorization|cookie|(?:^|-)auth(?:-|$))/i;
+      const headers=portable?data.config.headers.filter(row=>!credentials.test(row?.name)):data.config.headers;
+      cleaned.config.headers=safeLegacy(headers);
+    }
+    return cleaned;
+  }
+
+  const safeNode = ({data,...node},portable=false) => ({...safeLegacy(node),data:safeNodeData(data,data.type,portable)});
+  const safeGraph = ({nodes,...value},portable=false) => ({...safeLegacy(value),nodes:nodes.map(node=>safeNode(node,portable))});
+  const safeDraftEdits = () => [...nodeDrafts].flatMap(([id,edit])=>{
+    const node=nodeById(id);
+    return node?[[id,safeNodeData(edit,node.data.type)]]:[];
+  });
+
   function normalizeGraph(raw, {historical=false}={}) {
     if (!raw || ![1,2].includes(raw.version) || !Array.isArray(raw.nodes) || !Array.isArray(raw.edges) ||
         raw.nodes.length > 24 || raw.edges.length > 64) throw Error('流程文件版本、节点或连线数量无效');
@@ -686,7 +703,7 @@ window.DesktopWorkbench = (() => {
   }
   function canvasSnapshot() {
     canvasUI?.flush();
-    return {definition, graph:safeLegacy(customCopy()), edits:safeLegacy([...nodeDrafts].filter(([id])=>nodeById(id))),source:graph};
+    return {definition, graph:safeGraph(customCopy()), edits:safeDraftEdits(),source:graph};
   }
   function useDefinition(value, {empty=false} = {}) {
     if (!focus) return false;
@@ -713,7 +730,7 @@ window.DesktopWorkbench = (() => {
     write('canvas-definition', value);
     write('canvas-blank', false);
     write(canvasKey('workflow'), savedGraph);
-    dirty=JSON.stringify(safeLegacy([...nodeDrafts]))!==JSON.stringify(snapshot.edits);
+    dirty=JSON.stringify(safeDraftEdits())!==JSON.stringify(snapshot.edits);
     persistDraft(); persistUI(); saveCanvasViewport();
     setMessage((value.draft?'已保存流程草稿 · ':'已保存可运行版本 · ')+value.revision.slice(0,8));
     update();
@@ -728,7 +745,7 @@ window.DesktopWorkbench = (() => {
       setMessage('每条手动流程只使用一个用户输入节点。');return;
     }
     if(graph.nodes.length>=24){setMessage('此流程已达到 24 个节点的上限。');return;}
-    const copy=safeLegacy(node);
+    const copy=safeNode(node);
     copy.id=crypto.randomUUID();copy.data.label=(copy.data.label+' 副本').slice(0,80);
     copy.position=position || availableNodePosition({x:copy.position.x,y:copy.position.y+165});
     selected=copy.id;commit({...graph,nodes:[...graph.nodes,copy]},'节点已复制，请连接输入和输出');
@@ -809,7 +826,7 @@ window.DesktopWorkbench = (() => {
     selectNode(existing.id,true);
   }
   function exportWorkflow() {
-    const blob=new Blob([JSON.stringify(safeLegacy(graph),null,2)],{type:'application/json'}), url=URL.createObjectURL(blob);
+    const blob=new Blob([JSON.stringify(safeGraph(graph,true),null,2)],{type:'application/json'}), url=URL.createObjectURL(blob);
     const link=document.createElement('a');link.href=url;link.download='stock-predict-mailer-workflow.json';link.click();URL.revokeObjectURL(url);
     setMessage('工作流已导出');
   }
@@ -2442,7 +2459,7 @@ window.DesktopWorkbench = (() => {
 
   function graphSubmission(key,debug=null) {
     const draft=debug?customCopy():graph;
-    return {mode:draft.mode,key,...(draft.mode==='custom'?{graph:safeLegacy({version:draft.version,nodes:draft.nodes,edges:draft.edges})}:{}),...(debug?{debug}:{})};
+    return {mode:draft.mode,key,...(draft.mode==='custom'?{graph:safeGraph({version:draft.version,nodes:draft.nodes,edges:draft.edges})}:{}),...(debug?{debug}:{})};
   }
   function runVariableCanvas() {
     if (document.querySelector('[data-workflow-run-form][open]')) return;
@@ -2728,7 +2745,7 @@ window.DesktopWorkbench = (() => {
       const label=form.elements.label.value.trim();
       if (!label) return;
       try {
-        const saved={label,graph:safeLegacy(customCopy())};
+        const saved={label,graph:safeGraph(customCopy())};
         write('workflow-library',[saved,...records.filter(entry=>entry.label!==label)].slice(0,20));
         dialog.close();setMessage('已另存自定义流程 '+label);
       } catch(error){form.querySelector('[role=status]').textContent='无法保存流程 · '+error.message;}
@@ -2909,7 +2926,7 @@ window.DesktopWorkbench = (() => {
     canvasUI=CanvasUI.install({board,rail,panel:host,button:makeButton,
       data:()=>showingRun()?null:graph,node:nodeById,selected:()=>nodeById(selected),owner:()=>AnalysisMode.capture().key,
       editable:()=>AnalysisMode.active()===professional && !showingRun() && board.getClientRects().length,
-      commit,message:setMessage,copy:safeLegacy,duplicate:duplicateNode,remove:removeNode,removeEdge:removeConnection,run:runWorkflow,undo,redo,
+      commit,message:setMessage,copy:safeNode,duplicate:duplicateNode,remove:removeNode,removeEdge:removeConnection,run:runWorkflow,undo,redo,
       fit:fitCanvas,export:exportWorkflow,add:openLibrary,select:id=>selectNode(id),
       world:event=>worldPoint(canvasPoint(board,event)),
       screen:point=>{const rect=board.getBoundingClientRect();return {x:rect.left+canvasPan.x+point.x*canvasZoom,y:rect.top+canvasPan.y+point.y*canvasZoom};},

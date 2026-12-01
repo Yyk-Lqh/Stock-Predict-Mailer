@@ -3,6 +3,7 @@ import asyncio
 import json
 from itertools import zip_longest
 
+from ..agent_service.contracts import ServiceError
 from ..private_knowledge.service import stock_codes
 
 KIND = "knowledge-retrieval-v2"
@@ -62,11 +63,18 @@ def merge_hits(batches, limit):
     return chosen
 
 
-def emit_search(budget, key, as_of, filters, searched, hits, config):
+def library_receipt(library, profile, response):
+    warnings = list(dict.fromkeys(response.get("warnings", ())))
+    return {"id": library, "name": profile["name"], "retrieval": response.get("retrieval_mode"),
+            "candidates": len(response.get("results", ())), "warnings": [value[:200] for value in warnings[:4]]}
+
+
+def emit_search(budget, key, as_of, filters, searched, hits, config, **details):
     budget.progress.emit("knowledge_search", step=key, as_of=as_of, filters=filters, libraries=searched,
                          limit=config["limit"], score_threshold=config.get("score_threshold"),
-                         citations=[{name: hit[name] for name in ("library_id", "citation_id", "filename", "source_hash") if name in hit}
-                                    for hit in hits])
+                         citations=[{name: hit[name] for name in ("library_id", "citation_id", "filename",
+                                                                 "source_version", "source_hash") if name in hit}
+                                    for hit in hits], **details)
 
 
 async def retrieve(knowledge, libraries, source, config, as_of, budget, key):
@@ -76,17 +84,21 @@ async def retrieve(knowledge, libraries, source, config, as_of, budget, key):
     threshold = config.get("score_threshold", 0)
     for library, namespace in libraries.items():
         budget.check()
-        profile = await asyncio.to_thread(knowledge.profile, namespace)
-        retrieval = config.get("retrieval", "inherit")
-        if retrieval == "inherit":
-            retrieval = profile["retrieval"]
-        match = await asyncio.to_thread(knowledge.search, namespace, source, limit=limit,
-                                        retrieval=retrieval, as_of=as_of, **filters)
+        try:
+            profile = await asyncio.to_thread(knowledge.profile, namespace)
+            retrieval = config.get("retrieval", "inherit")
+            if retrieval == "inherit":
+                retrieval = profile["retrieval"]
+            match = await asyncio.to_thread(knowledge.search, namespace, source, limit=limit,
+                                            retrieval=retrieval, as_of=as_of, **filters)
+        except ServiceError as exc:
+            emit_search(budget, key, as_of, filters, searched, (), config,
+                        failure={"library_id": library, "code": exc.code})
+            raise
         budget.check()
         # Three reciprocal-rank signals each contribute at most 1/61.
         batches.append([(library, item) for item in match["results"] if item["score"] * 61 / 3 >= threshold])
-        searched.append({"id": library, "name": profile["name"], "retrieval": match["retrieval_mode"],
-                         "candidates": len(match["results"])})
+        searched.append(library_receipt(library, profile, match))
     hits = merge_hits(batches, limit)
     emit_search(budget, key, as_of, filters, searched, hits, config)
     return {"result": hits, "hits": hits}

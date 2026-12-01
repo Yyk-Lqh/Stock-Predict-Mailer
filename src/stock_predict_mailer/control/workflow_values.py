@@ -1364,8 +1364,9 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
                 for item in response.get("results", [])]
         profile = await asyncio.to_thread(engine.knowledge.profile, owner)
         budget.check()
-        workflow_knowledge.emit_search(budget, key, as_of, filters, [{"id": library, "name": profile["name"],
-                                       "retrieval": response.get("retrieval_mode"), "candidates": len(hits)}], hits, cfg)
+        workflow_knowledge.emit_search(budget, key, as_of, filters, [
+            workflow_knowledge.library_receipt(library, profile, response),
+        ], hits, cfg)
         return {"result": hits, "hits": hits}
     if kind in KNOWLEDGE_KINDS:
         libraries = knowledge_bindings(engine.knowledge, request["_knowledge_owner"], kind, cfg, key)

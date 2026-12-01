@@ -1041,11 +1041,17 @@ class VariableWorkflowTests(unittest.TestCase):
         })
         graph = {"version": 2, "nodes": [
             node("start", "input", fields=[]),
+            node("route", "branch", source="start.message", fallback=True, cases=[
+                {"id": "research", "label": "查询资料", "conditions": [{"operation": "contains", "match": "inventory"}]},
+            ]),
             node("search", KIND, source="start.message", libraries=[a, b], limit=4, retrieval="inherit",
                  start_date="2026-10-01", as_of="2026-10-10", stock_code="000001.SZ"),
             node("model", "llm", model=model["id"], context="search.hits", template="{{start.message}}", format="text"),
+            node("answer", "answer", template="资料分析：{{model.value}}"),
             node("out", "output", source="model.value", format="text"),
-        ], "edges": [edge("start", "search"), edge("search", "model"), edge("model", "out")]}
+            node("unused", "output", template="无需检索", format="text"),
+        ], "edges": [edge("start", "route"), edge("route", "search", "research"), edge("search", "model"),
+                     edge("model", "answer"), edge("answer", "out"), edge("route", "unused", "default")]}
         flow = self.save("多库检索与模型上下文", graph)
         with patch.object(kb, "search", wraps=kb.search) as search, patch(
             "stock_predict_mailer.control.models.request_json",
@@ -1053,6 +1059,8 @@ class VariableWorkflowTests(unittest.TestCase):
         ) as transport:
             task = self.run_flow(flow, "Steel inventory")
             self.assertEqual(self.result(task), "reviewed")
+            reply = task["artifacts"][0]["parts"][0]["data"]["workflow_replies"]
+            self.assertEqual([item["value"] for item in reply], ["资料分析：reviewed"])
             self.assertEqual([(call.args[0], call.kwargs["retrieval"]) for call in search.call_args_list],
                              [(ns_a, "lexical"), (ns_b, "auto")])
         prompt = next(item["content"] for item in transport.call_args.args[1]["messages"]
@@ -1062,15 +1070,48 @@ class VariableWorkflowTests(unittest.TestCase):
                          [(a, first["id"]), (b, second["id"])])
         self.assertTrue(all(item["citation_id"] and item["source_hash"] for item in hits))
         self.assertIn("mills cut production", hits[1]["text"])
-        events = {event["kind"]: event for event in self.events(task)}
+        recorded_events = self.events(task)
+        events = {event["kind"]: event for event in recorded_events}
         self.assertEqual([item["id"] for item in events["knowledge_search"]["libraries"]], [a, b])
         self.assertEqual(events["knowledge_search"]["filters"]["stock_code"], "000001.SZ")
+        self.assertEqual(events["knowledge_search"]["libraries"][0].get("warnings", []), [])
+        self.assertTrue(any("未启用语义向量索引" in warning
+                            for warning in events["knowledge_search"]["libraries"][1]["warnings"]))
+        self.assertEqual([item["source_version"] for item in events["knowledge_search"]["citations"]],
+                         [first["id"], second["id"]])
         self.assertEqual([item["library_id"] for item in events["model_context"]["citations"]], [a, b])
+        self.assertEqual(events["branch"]["selected"], ["research"])
+        detail = self.client.get(f"{BASE}/{flow['id']}/runs/{task['id']}", headers=MODE)
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()["version"], flow["revision"])
+        self.assertEqual(detail.json()["task"]["artifacts"], task["artifacts"])
+        self.assertEqual(self.events(task), recorded_events)
+        with patch.object(kb, "search", wraps=kb.search) as search:
+            alternative = self.run_flow(flow, "无股票资料请求")
+            self.assertEqual(self.result(alternative), "无需检索")
+            search.assert_not_called()
 
-        config = graph["nodes"][1]["data"]["config"]
+        def fail_second(namespace, source, **options):
+            if namespace == ns_b:
+                raise ServiceError("INDEX_CHANGED", "索引已切换，请重试当前步骤", True)
+            return search_first(namespace, source, **options)
+
+        search_first = kb.search
+        with patch.object(kb, "search", side_effect=fail_second), patch(
+            "stock_predict_mailer.control.models.request_json", new=AsyncMock(),
+        ) as transport:
+            task = self.run_flow(flow, "Steel inventory")
+        self.assertEqual(task["status"]["state"], "failed")
+        self.assertEqual(task["metadata"]["error"]["code"], "INDEX_CHANGED")
+        receipt = next(event for event in self.events(task) if event["kind"] == "knowledge_search")
+        self.assertEqual(receipt["failure"], {"library_id": b, "code": "INDEX_CHANGED"})
+        self.assertEqual(receipt["citations"], [])
+        transport.assert_not_awaited()
+
+        config = graph["nodes"][2]["data"]["config"]
         config.update(retrieval="lexical", stock_code="600000.SH")
-        graph["nodes"][2:] = [node("out", "output", source="search.hits", format="json")]
-        graph["edges"][1:] = [edge("search", "out", "hits")]
+        graph["nodes"][3:] = [node("out", "output", source="search.hits", format="json"), graph["nodes"][-1]]
+        graph["edges"][2:] = [edge("search", "out", "hits"), edge("route", "unused", "default")]
         empty = self.save("无匹配标的", graph)
         with patch.object(kb, "search", wraps=kb.search) as search:
             self.assertEqual(self.result(self.run_flow(empty, "Steel inventory")), [])

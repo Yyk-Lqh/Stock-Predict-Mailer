@@ -14,7 +14,7 @@ import httpx
 
 import test_workflow_nodes as existing
 from stock_predict_mailer.agent_service.contracts import utcnow
-from stock_predict_mailer.control import workflow_expression, workflow_http
+from stock_predict_mailer.control import workflow_expression, workflow_http, workflow_values
 from stock_predict_mailer.control.server import make_server
 from test_workflow_chat import BASE, MODE
 from test_workflow_nodes import edge, node
@@ -563,3 +563,92 @@ class ExtendedWorkflowTests(unittest.TestCase):
                 "key": uuid.uuid4().hex, "message": "授权过期", "parameters": {"params": {}}, "revision": flow["revision"]})
             self.assertEqual(response.status_code, 403)
             self.assertEqual(len(seen), 4)
+
+    def test_http_custom_request_retries_and_routes_with_typed_outputs(self):
+        self.access()
+        token_env = "STOCK_PREDICT_MAILER_WORKFLOW_HTTP_TOKEN_QA"
+        target = {"url": "https://quotes.fixture.invalid/order?market=CN", "method": "POST", "token_env": token_env,
+                  "headers": ["X-Trace"], "body_modes": ["json", "form", "raw"], "retry_safe": True}
+        config = {"target": "orders", "timeout": 4, "timeouts": {"connect": 1, "read": 2, "write": 3},
+                  "headers": [{"name": "X-Trace", "value": "{{start.trace}}"}],
+                  "query": [{"name": "market", "value": "ignored"}, {"name": "active", "value": "{{start.active}}"}],
+                  "body": {"mode": "form", "source": "start.payload"}, "retry": {"count": 1, "delay_ms": 0},
+                  "on_error": {"mode": "branch"}}
+        normal = node("normal", "output", format="json", fields=[
+            {**field("body", "any"), "source": "request.body"},
+            {**field("status", "number"), "source": "request.status_code"},
+            {**field("headers", "object"), "source": "request.headers"},
+        ])
+        graph = chain(node("start", "input", fields=[field("trace", "text"), field("payload", "object"), field("active", "boolean")]),
+                      node("request", "http", **config), normal)
+        graph["nodes"].append(node("failure", "output", source="request.error", format="json"))
+        graph["edges"].append(edge("request", "failure", "error"))
+        seen, statuses = [], iter((503, 201, 401, 302, 200))
+
+        def handler(request):
+            seen.append(request)
+            return httpx.Response(next(statuses), json={"saved": True}, headers={
+                "etag": '"sample"', "set-cookie": "ignored=server-only", "location": "https://other.fixture.invalid/"})
+
+        http_client = httpx.AsyncClient
+        with patch.dict(os.environ, {workflow_http.TARGETS_ENV: json.dumps({"orders": target}), token_env: "fixture-only"}), \
+                patch.object(httpx, "AsyncClient", side_effect=lambda **kwargs: http_client(
+                    **kwargs, transport=httpx.MockTransport(handler))) as transport:
+            flow = self.save("HTTP 请求扩展配置", graph)
+            inputs = {"trace": "example", "active": False, "payload": {"units": 0, "notify": False}}
+            task = self.run_flow(flow, "", **inputs)
+            result = self.result(task)
+            self.assertEqual(result["body"], {"saved": True})
+            self.assertEqual(result["status"], 201)
+            self.assertEqual(result["headers"]["etag"], '"sample"')
+            self.assertNotIn("set-cookie", result["headers"])
+            self.assertNotIn("location", result["headers"])
+            self.assertEqual([(item.method, item.url.host, item.url.path) for item in seen],
+                             [("POST", "quotes.fixture.invalid", "/order")] * 2)
+            self.assertEqual(dict(seen[0].url.params), {"active": "false", "market": "CN"})
+            self.assertEqual(seen[0].content, b"units=0&notify=false")
+            self.assertEqual(seen[0].headers["authorization"], "Bearer fixture-only")
+            self.assertEqual(seen[0].headers["x-trace"], "example")
+            self.assertFalse(transport.call_args.kwargs["follow_redirects"])
+            self.assertEqual(transport.call_args.kwargs["timeout"].as_dict(), {"connect": 1, "read": 2, "write": 3, "pool": 4})
+            events = self.events(task)
+            self.assertEqual([(event["attempt"], event["status"]) for event in events
+                              if event["kind"] == "tool" and event["status"] != "running"], [(1, "failed"), (2, "completed")])
+            self.assertNotIn("fixture-only", json.dumps(events))
+            self.assertTrue(any(event.get("step") == "failure" and event.get("status") == "skipped" for event in events))
+
+            task = self.run_flow(flow, "", **inputs)
+            self.assertEqual(self.result(task)["code"], "WORKFLOW_HTTP_STATUS")
+            events = self.events(task)
+            self.assertTrue(any(event.get("step") == "normal" and event.get("status") == "skipped" for event in events))
+            self.assertEqual([event["selected"] for event in events if event["kind"] == "workflow_http_exit"], ["error"])
+            self.assertEqual(len(seen), 3)
+
+            graph["nodes"].pop()
+            graph["edges"].pop()
+            request = graph["nodes"][1]["data"]["config"]
+            request["on_error"] = {"mode": "default", "value": "服务暂不可用", "status": 0}
+            fallback = self.save("HTTP 请求的默认输出", graph)
+            task = self.run_flow(fallback, "", **inputs)
+            self.assertEqual(self.result(task), {"body": "服务暂不可用", "status": 0, "headers": {}})
+            self.assertEqual([event["selected"] for event in self.events(task) if event["kind"] == "workflow_http_exit"], ["default"])
+            self.assertEqual(len(seen), 4)
+            catalog = json.dumps(self.client.get("/api/workflows/catalog").json())
+            self.assertNotIn("quotes.fixture.invalid/order", catalog)
+            self.assertNotIn("market=CN", catalog)
+            self.assertNotIn(token_env, catalog)
+
+            target["show_endpoint"] = True
+            os.environ[workflow_http.TARGETS_ENV] = json.dumps({"orders": target})
+            catalog = json.dumps(self.client.get("/api/workflows/catalog").json())
+            self.assertIn("https://quotes.fixture.invalid/order", catalog)
+            self.assertNotIn("market=CN", catalog)
+            request["body"] = {"mode": "raw", "content": '{"nested":{"active":{{start.active}}}}'}
+            raw = self.save("HTTP 原始正文与变量", graph)
+            self.assertEqual(self.result(self.run_flow(raw, "", **inputs))["body"], {"saved": True})
+            self.assertEqual(seen[-1].content, b'{"nested":{"active":false}}')
+
+            request["headers"][0]["name"] = "Authorization"
+            rejected = self.client.post(BASE, headers=MODE, json={"name": "禁用鉴权头覆盖", "graph": graph})
+            self.assertEqual(rejected.status_code, 400)
+            self.assertIn("headers", rejected.text)

@@ -14064,6 +14064,7 @@ window.WorkflowChat = (() => {
   const terminal = state => ['completed', 'failed', 'canceled'].includes(state);
   const stateLabel = {submitted:'排队中', working:'运行中', running:'运行中', completed:'已完成',
     failed:'失败', skipped:'已跳过', canceled:'已取消', degraded:'已降级', waiting:'等待执行', needs_input:'等待用户处理'};
+  const reachedStates = new Set(['running', 'needs_input', 'completed', 'degraded', 'failed', 'canceled']);
   const flows = new Map(), workspaces = new Map(), runs = new Map(), articles = new Map();
   let root, directoryRoot, shortcut, canvasShortcut, current = '', fields = {}, timer, catalogRequest, identity = '', failedCatalog = '';
   let typedInputs, cardMenu;
@@ -14844,7 +14845,7 @@ window.WorkflowChat = (() => {
   }
   function trace(entry, host, opened) {
     const task = entry.task, graph = task.metadata.workflow.graph, events = [...entry.events.values()].sort((a,b) => a.seq - b.seq);
-    const nodes = new Map();
+    const nodes = new Map(), reached = new Set();
     const specs = new Map((graph?.nodes || []).flatMap(node => [[node.id,node.data],[node.data.actualKey,node.data]]));
     for (const event of events) {
       for (const step of event.steps || []) if (!nodes.has(step.id)) nodes.set(step.id, {label:step.label, events:[]});
@@ -14854,6 +14855,8 @@ window.WorkflowChat = (() => {
       item.events.push(event);
       if (event.kind === 'step') Object.assign(item, {status:event.status, duration:event.duration_ms, label:event.label || item.label});
       if (event.kind === 'node_result' && !item.status) item.status = event.status;
+      // Legacy runners can emit a branch check before deciding to skip the node.
+      if ((event.kind === 'step' || event.kind === 'node_result') && reachedStates.has(event.status)) reached.add(event.step);
       const type = specs.get(event.step)?.type;
       const hits=event.summary?.hits || event.summary?.citations;
       if (event.kind === 'node_result' && type === 'knowledge' && Array.isArray(hits)) {
@@ -14870,8 +14873,8 @@ window.WorkflowChat = (() => {
       write(storage, {...read(storage), [key]:value});
     };
     const list = mk('ol', 'wfchat-timeline');
-    for (const [id, node] of nodes) {
-      if (!node.status && terminal(task.status.state) && !node.events.length) continue;
+    for (const id of reached) {
+      const node = nodes.get(id);
       const li = mk('li', 'wfchat-step');
       li.dataset.state = node.status || 'waiting';
       const details = mk('details'); details.dataset.step = id; details.open = opened.has(id);

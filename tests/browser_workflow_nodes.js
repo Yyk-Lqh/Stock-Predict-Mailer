@@ -54,7 +54,7 @@
       await wait(()=>!document.querySelector('.workflow-catalog').hidden,'Directory did not restore');
       const saved=await wait(()=>[...document.querySelectorAll('.wfcat-card')].find(el=>el.textContent.includes('行情与财报分流')),
         'Saved workflow card did not reload');
-      press(saved,'打开画布').click();
+      saved.click();
       await wait(()=>getNode('classifier'),'Saved topology did not restore');
       assert(graph().edges.length===5,'Saved edges did not restore');
       assert(getNode('classifier').data.config.cases.map(item=>item.label).join(',')==='财报,行情','Stable branch order was lost');
@@ -231,12 +231,12 @@
     for(const [message,answer,skipped] of [['行情','行情输出 3',b.id],['财报','财报输出 财报',a.id]]) {
       set(ui('message'),message);ui('form').requestSubmit();
       await wait(()=>ui('messages').querySelector('.wfchat-run:last-child .wfchat-output')?.textContent.includes(answer),'Chat output missing: '+answer);
-      assert(ui('messages').querySelector('.wfchat-run:last-child details[data-step="'+skipped+'"]')?.textContent.includes('已跳过'),'Skipped branch absent');
+      assert(!ui('messages').querySelector('.wfchat-run:last-child details[data-step="'+skipped+'"]'),'Skipped branch appeared in the chat timeline');
       await wait(()=>!ui('send').disabled,'Run did not settle');
     }
     const latest=ui('messages').querySelector('.wfchat-run:last-child');
     press(latest,'在画布查看本次运行').click();
-    await wait(()=>card(a.id)?.dataset.status==='skipped'&&card(b.id)?.dataset.status==='completed','Canvas run diverged from chat timeline');
+    await wait(()=>card(a.id)?.dataset.status==='skipped'&&card(b.id)?.dataset.status==='completed','Canvas did not show the full branch outcome');
     card(cid).click();applyTheme('dark',false);
     await stage('execution');
     ui('nav').click();

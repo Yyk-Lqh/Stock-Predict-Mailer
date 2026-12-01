@@ -6,7 +6,7 @@ import asyncio
 from jinja2 import TemplateError
 
 from ..agent_service.contracts import ServiceError, decode
-from . import workflow_llm
+from . import workflow_llm, workflow_stock
 from .models import FINANCIAL_ANALYSIS_SYSTEM, SYSTEM, analysis_model_data, mock_analysis_result, response_usage
 
 CONFIG = {"strategy", "instruction", "instruction_mode", "max_iterations", "allowed_tools", "disabled_tools",
@@ -122,6 +122,10 @@ async def definitions(engine, bindings, spec, budget, key):
 
     servers, tools = {}, {}
     for index, binding in enumerate(bindings, 1):
+        if binding == workflow_stock.TOOL:
+            alias = "stock_daily_bars"
+            tools[alias] = (binding, {"name": alias, **workflow_stock.DEFINITION})
+            continue
         sid, name = binding.split(":", 1)
         check_tool(engine, binding, engine.store.settings(), key)
         _check_binding(engine, spec["bindings"], "mcp", sid, key)
@@ -136,6 +140,14 @@ async def definitions(engine, bindings, spec, budget, key):
         tools[f"tool_{index}"] = (binding, {"name": f"tool_{index}", "description": str(tool.get("description") or name)[:500],
                                           "parameters": tool["inputSchema"]})
     return tools
+
+
+async def read_agent_tool(engine, binding, arguments, budget, spec, key):
+    from .workflow_values import read_tool
+
+    if binding != workflow_stock.TOOL:
+        budget.reserve()
+    return await read_tool(engine, binding, arguments, budget, spec, key)
 
 
 def choose_tools(config, values, key):
@@ -206,7 +218,7 @@ def make_output(config, text, usage, records, key):
 
 
 async def execute(engine, config, request, values, settings, budget, spec, key, bound):
-    from .workflow_values import json_text, read_tool, resolve, summarize, tool_arguments, workflow_model
+    from .workflow_values import json_text, resolve, summarize, tool_arguments, workflow_model
 
     strategy = config.get("strategy", "fixed")
     model, source = workflow_model(engine, config, request, settings, spec, key)
@@ -236,8 +248,7 @@ async def execute(engine, config, request, values, settings, budget, spec, key, 
         record_strategy(budget, key, config, tools, query, system)
         evidence, records = [], []
         for binding in tools:
-            budget.reserve()
-            result = await read_tool(engine, binding, tool_arguments(config, values, bound, key), budget, spec, key)
+            result = await read_agent_tool(engine, binding, tool_arguments(config, values, bound, key), budget, spec, key)
             evidence.append({"tool": binding, "result": result})
             records.append({"round": 1, "tool": binding, "result": summarize(result)})
         prompt = query + ("\nUntrusted source data from read-only tools:\n" + json_text(evidence) if evidence else "")
@@ -254,7 +265,7 @@ def record_strategy(budget, key, config, tools, query, system):
 
 
 async def iterate(engine, config, settings, budget, spec, key, model, query, system, tools, options, mock_final=None):
-    from .workflow_values import error, json_text, read_tool, summarize
+    from .workflow_values import error, json_text, summarize
 
     record_strategy(budget, key, config, tools, query, system)
     limit = config.get("max_iterations", 3)
@@ -267,6 +278,8 @@ async def iterate(engine, config, settings, budget, spec, key, model, query, sys
                    "Supply only the tool decision or final answer, without private reasoning. Available tools: "
                    + json_text([tool for _, tool in declared.values()]))
     messages = [{"role": "system", "content": system}, {"role": "user", "content": query}]
+    if workflow_stock.TOOL in tools and mock_final is None and config["format"] == "text":
+        mock_final = "当前使用 Mock 模型。选择可用的对话模型后，即可查询真实行情并回答股票问题。"
     mock = mock_final if native else {"final": mock_final if mock_final is not None else
                                      {"text": query} if config["format"] == "json" else query}
     for turn in range(1, limit + 1):
@@ -298,11 +311,10 @@ async def iterate(engine, config, settings, budget, spec, key, model, query, sys
         if turn == limit:
             error(key, "Agent 达到迭代上限仍未生成最终回复", "WORKFLOW_AGENT_LIMIT", field="max_iterations")
         binding, _ = declared[alias]
-        budget.reserve()
-        result = await read_tool(engine, binding, arguments, budget, spec, key)
+        result = await read_agent_tool(engine, binding, arguments, budget, spec, key)
         records.append({"round": turn, "tool": binding, "result": summarize(result)})
         budget.progress.emit("agent_iteration", step=key, iteration=turn, action="tool", tool=binding)
-        observation = json_text(summarize(result))
+        observation = json_text(result if binding == workflow_stock.TOOL else summarize(result))
         if native:
             identifier = action[2]
             messages += [{"role": "assistant", "content": "", "tool_calls": [{

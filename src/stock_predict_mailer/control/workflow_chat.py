@@ -8,7 +8,7 @@ from datetime import datetime
 
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
-from . import workflow_entry
+from . import workflow_entry, workflow_stock
 from .execution import PRESETS
 from .memory import LOCAL_KNOWLEDGE_OWNER
 from .modes import PROFESSIONAL, TASK_MODE_SQL
@@ -37,6 +37,9 @@ IMAGE_TYPES = {
     "image/png": (b"\x89PNG\r\n\x1a\n",),
     "image/jpeg": (b"\xff\xd8\xff",),
     "image/webp": (b"RIFF", b"WEBP"),
+}
+BUILTIN_DEFINITIONS = {
+    workflow_stock.FLOW_ID: workflow_stock.definition,
 }
 
 
@@ -107,8 +110,9 @@ class WorkflowChat:
                 "revision": spec["version"], "graph_version": spec["version"], "graph": spec["graph"], "inputs": DEFAULT_INPUTS}
 
     def get(self, owner, flow_id, revision=None):
-        if flow_id == "system":
-            value = self.system()
+        builtin = self.system if flow_id == "system" else BUILTIN_DEFINITIONS.get(flow_id)
+        if builtin:
+            value = builtin()
             if revision is None or revision == value["revision"]:
                 return value
         else:
@@ -132,7 +136,7 @@ class WorkflowChat:
             enabled = dict(con.execute("SELECT flow,revision FROM workflow_schedules WHERE owner=? AND next_at IS NOT NULL", (owner,)))
             hooks = dict(con.execute("SELECT flow,revision FROM workflow_webhooks WHERE owner=? AND enabled=1", (owner,)))
             subscriptions = dict(con.execute("SELECT flow,revision FROM workflow_integrations WHERE owner=? AND enabled=1", (owner,)))
-        flows = [self.system(), *(json.loads(row[0]) for row in rows)]
+        flows = [self.system(), *(json.loads(row[0]) for row in rows), *(build() for build in BUILTIN_DEFINITIONS.values())]
         for flow in flows:
             flow["chat_start"] = workflow_entry.kind(flow["graph"]) == "manual"
             if flow["id"] in enabled:
@@ -180,7 +184,7 @@ class WorkflowChat:
     def restore(self, owner, flow_id, revision, raw):
         if set(raw) - {"base_revision", "model_id", "tools"} or not isinstance(raw.get("base_revision"), str):
             raise ServiceError("INVALID_INPUT", "恢复需要当前流程版本")
-        if flow_id == "system":
+        if flow_id == "system" or flow_id in BUILTIN_DEFINITIONS:
             raise ServiceError("FORBIDDEN", "系统模板由当前配置生成")
         source = self.get(owner, flow_id, revision)
         if revision == raw["base_revision"]:
@@ -211,7 +215,7 @@ class WorkflowChat:
                     if error.code != "NOT_FOUND":
                         raise
             elif flow_id:
-                if flow_id == "system":
+                if flow_id == "system" or flow_id in BUILTIN_DEFINITIONS:
                     raise ServiceError("FORBIDDEN", "请将系统模板另存为自定义流程")
                 current = self.get(owner, flow_id)
                 if current["revision"] != raw.get("base_revision"):

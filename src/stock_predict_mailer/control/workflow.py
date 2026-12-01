@@ -7,7 +7,16 @@ import re
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError
 from ..plugins.registry import renderer_options
-from . import workflow_agent, workflow_database, workflow_http, workflow_llm, workflow_tools, workflow_values, workflow_wiring
+from . import (
+    workflow_agent,
+    workflow_database,
+    workflow_http,
+    workflow_llm,
+    workflow_stock,
+    workflow_tools,
+    workflow_values,
+    workflow_wiring,
+)
 
 # Input and output are named ports with one bounded business-object type each.
 NODES = {
@@ -55,7 +64,8 @@ def catalog():
     nodes["analysis"]["label"] = "Agent"
     nodes["input"]["variable_detail"] = "声明本轮输入，需求正文自动传入 message"
     nodes["analysis"]["variable_detail"] = "执行工作区模型，可先读取授权的 MCP 上下文"
-    nodes["tool"]["variable_detail"] = "以 JSON 参数调用工作区授权的只读 MCP 工具"
+    nodes["tool"]["variable_detail"] = "以 JSON 参数调用内置只读插件或工作区授权的 MCP 工具"
+    nodes["delivery"]["variable_detail"] = "运行所有者确认并填写地址后，投递本轮回答"
     nodes["knowledge"]["variable_detail"] = "根据上游查询和时间范围检索有权访问的资料"
     for kind in workflow_values.CONFIG:
         nodes[kind]["variables"] = True
@@ -153,7 +163,7 @@ def validate_node(item, engine, settings, dataflow):
         binding = config["binding"]
         if not isinstance(binding, str) or not _TOOL.fullmatch(binding):
             graph_error("工具须为已授权的服务 ID:工具名", key)
-        if enabled:
+        if enabled and not (dataflow and kind == "tool" and binding == workflow_stock.TOOL):
             check_tool(engine, binding, settings, key)
     elif kind == "retrieval" and enabled:
         for binding in settings["agents"]["main"]["tools"]:
@@ -173,7 +183,8 @@ def validate_node(item, engine, settings, dataflow):
         if len(tools) != len(set(tools)):
             graph_error("工具重复", key)
         for tool in workflow_agent.enabled_tools(config):
-            check_tool(engine, tool, settings, key)
+            if not (dataflow and tool == workflow_stock.TOOL):
+                check_tool(engine, tool, settings, key)
     if dataflow and workflow_values.uses_model(kind, config):
         if "model" in config and (not isinstance(config["model"], str) or not _IDENT.fullmatch(config["model"])):
             workflow_values.error(key, "模型须为已配置的模型 ID", field="model")
@@ -308,9 +319,11 @@ def bindings(engine, graph, settings):
                 fallback = config["on_error"]["model"]
                 groups["models"][fallback] = identity(profile_for(engine, "models", fallback, key))
             for tool in workflow_agent.enabled_tools(config):
+                if typed and tool == workflow_stock.TOOL:
+                    continue
                 sid = tool.split(":", 1)[0]
                 groups["mcp"][sid] = identity(profile_for(engine, "mcp", sid, key))
-        elif data["type"] == "tool" and typed:
+        elif data["type"] == "tool" and typed and config["binding"] != workflow_stock.TOOL:
             reference = config["binding"].split(":", 1)[0]
             groups["mcp"][reference] = identity(profile_for(engine, "mcp", reference, key))
         elif data["type"] == "retrieval":

@@ -23,6 +23,7 @@ from . import (
     workflow_llm,
     workflow_schedule,
     workflow_session,
+    workflow_stock,
     workflow_subgraph,
 )
 from .execution import LABELS, PRESETS
@@ -1413,6 +1414,8 @@ async def read_tool(engine, binding, arguments, budget, spec, key):
     from .workflow import check_tool
     from .workflow_runtime import _check_binding
 
+    if binding == workflow_stock.TOOL:
+        return await workflow_stock.execute(engine.store.root, arguments, budget, key)
     service, name = binding.split(":", 1)
     progress = budget.progress
 

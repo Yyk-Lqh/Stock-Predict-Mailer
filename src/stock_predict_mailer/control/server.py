@@ -324,9 +324,10 @@ def make_server(root, port=8767, master_key=None, market=None):
                     elif method == "GET" and parts[2:] == ["catalog"]:
                         self.output(catalog())
                     elif method == "GET" and parts[2:] == ["tools", "mcp"]:
+                        from .workflow_stock import TOOL, TOOL_NAME
                         from .workflow_tools import authorized_mcp
 
-                        self.output({"bindings": authorized_mcp(store)})
+                        self.output({"bindings": authorized_mcp(store), "agent_tools": {TOOL: TOOL_NAME}})
                     elif method == "GET" and parts[2:] == ["database", "discover"]:
                         from .workflow_database import discover
 

@@ -2015,7 +2015,7 @@ body.workflow-chat-view .topbar { position: fixed; inset: 0 0 auto; }
   border: 1px solid var(--rule); border-radius: 12px 12px 3px 12px; background: var(--accent-soft);
 }
 .wfchat-message p { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.wfchat-execution { padding: 14px 16px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); }
+.wfchat-execution { padding: 14px 16px; }
 .wfchat-run-head, .wfchat-result { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .wfchat-run-head button, .wfchat-result button { margin-left: auto; }
 .wfchat-trace { margin-top: 10px; }
@@ -2082,7 +2082,8 @@ body.workflow-chat-view .topbar { position: fixed; inset: 0 0 auto; }
 .wfchat-step-name { display: grid; gap: 2px; min-width: 0; }
 .wfchat-status { flex: none; }
 .wfchat-detail-label { color: var(--ink-2); font-size: 11px; }
-.wfchat-run pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 170px; overflow: auto; padding: 7px; background: var(--surface-2); }
+.wfchat-run pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 170px; overflow: auto; padding: 7px; }
+.wfchat-output > pre { border: 0; background: none; }
 .wfchat-run-actions { margin-top: 10px; }
 .wfchat-result { margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 10px; }
 .workflow-chat-dialog { width: min(620px,calc(100vw - 24px)); max-height: 86dvh; overflow: auto; }

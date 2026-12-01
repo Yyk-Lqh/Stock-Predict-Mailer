@@ -1,4 +1,5 @@
 """Execute the remaining node types through saved workflows and the task APIs."""
+import asyncio
 import json
 import os
 import threading
@@ -145,6 +146,63 @@ class ExtendedWorkflowTests(unittest.TestCase):
             "workflow": {"mode": "custom", "key": "loop-validation", "graph": graph}}).json()
         self.assertFalse(validated["runnable"])
         self.assertTrue(any(item.get("node") == "loop" and item.get("field") == "body" for item in validated["issues"]))
+
+    def test_parallel_iteration_selects_and_flattens_named_results(self):
+        self.access()
+        body = chain(node("local", "input", fields=[field("item", "number"), field("index", "number")]),
+                     node("calculate", "code", source="local.item", expression="[12 / value, value]", value_type="list"),
+                     node("result", "output", format="json", fields=[{**field("part", "list"), "source": "calculate.value"}]))
+        graph = chain(node("start", "input", fields=[field("items", "list")]),
+                      node("repeat", "iteration", source="start.items", body=body, result_field="part",
+                           parallel=3, flatten=True, limit=6, on_error="null"),
+                      node("output", "output", source="repeat.value", format="json"))
+        flow = self.save("并行迭代", graph)
+        active, peak = 0, 0
+        evaluate = workflow_values.evaluate
+
+        async def with_delay(engine, item, request, values, settings, budget, spec, key, bound, progress, session):
+            nonlocal active, peak
+            if key != "calculate":
+                return await evaluate(engine, item, request, values, settings, budget, spec, key, bound, progress, session)
+            active += 1
+            peak = max(peak, active)
+            try:
+                await asyncio.sleep((3 - values["local.index"]) * 0.015)
+                return await evaluate(engine, item, request, values, settings, budget, spec, key, bound, progress, session)
+            finally:
+                active -= 1
+
+        with patch.object(workflow_values, "evaluate", side_effect=with_delay):
+            run = self.run_flow(flow, "", items=[3, 0, 4])
+        self.assertEqual(peak, 3)
+        self.assertEqual(self.result(run), [4, 3, None, 3, 4])
+        self.assertEqual({event["index"]: event["status"] for event in self.events(run) if event["kind"] == "workflow_subgraph_round"},
+                         {0: "completed", 1: "failed", 2: "completed"})
+        graph["nodes"][1]["data"]["config"].update(flatten=False, on_error="skip")
+        self.assertEqual(self.result(self.run_flow(self.save("并行保留结果结构", graph), "", items=[3, 0, 4])), [[4, 3], [3, 4]])
+
+    def test_named_loop_variables_conditions_and_child_exit(self):
+        self.access()
+        body = chain(node("local", "input", fields=[field("state", "object"), field("round", "number")]),
+                     node("update", "code", program='def main(s):\n    return {"count": s["count"] + 1, "finish": s["count"] >= 2}',
+                          bindings=[{"name": "s", "source": "local.state"}], fields=[field("count", "number"), field("finish", "boolean")]),
+                     node("result", "output", format="json", fields=[{**field("count", "number"), "source": "update.count"},
+                                                                      {**field("finish", "boolean"), "source": "update.finish"}]))
+        graph = chain(node("start", "input", fields=[field("initial", "number")]),
+                      node("repeat", "loop", body=body, limit=5, break_field="finish", variables=[
+                          {"name": "count", "type": "number", "source": "start.initial"}, {"name": "valid", "type": "boolean", "value": False}],
+                           logic="and", conditions=[{"source": "local.count", "operation": "gte", "match": 2},
+                                                    {"source": "local.valid", "operation": "equals", "match": False}]),
+                      node("output", "output", source="repeat.value", format="json"))
+        run = self.run_flow(self.save("具名循环状态", graph), "", initial=0)
+        self.assertEqual(self.result(run), {"count": 2, "valid": False})
+        stop = next(event for event in self.events(run) if event["kind"] == "workflow_subgraph_stop")
+        self.assertEqual((stop["reason"], stop["rounds"]), ("condition", 2))
+        graph["nodes"][1]["data"]["config"]["conditions"] = []
+        run = self.run_flow(self.save("子流程退出", graph), "", initial=2)
+        self.assertEqual(self.result(run), {"count": 3, "valid": False})
+        stop = next(event for event in self.events(run) if event["kind"] == "workflow_subgraph_stop")
+        self.assertEqual((stop["reason"], stop["rounds"]), ("break", 1))
 
     def test_child_branch_uses_local_index_and_cancel_does_not_continue_to_later_items(self):
         self.access()

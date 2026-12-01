@@ -27,6 +27,14 @@
     window.workflowAgentQA={stage:name};
     await wait(()=>window.workflowAgentContinue===name,'Screenshot gate timed out '+name);
   };
+  const selectOutput=ref=>{
+    const outputPanel=config();
+    outputPanel.querySelector('[aria-label="添加输出变量"]').click();
+    set(outputPanel.querySelector('[aria-label="输出变量名"]'),'result');
+    outputPanel.querySelector('[aria-label="选择输出变量来源"]').click();
+    const choice=document.querySelector('.workflow-knowledge-popup:popover-open [data-ref="'+ref+'"]');
+    assert(choice,'Output variable unavailable '+ref);choice.click();
+  };
   const save=()=>click(config(),'保存节点');
   const pick=type=>{
     const tab=$('workflow-node-library').querySelector('[data-node-type="'+type+'"]');
@@ -63,7 +71,7 @@
       $('workflow-node-config-tab').click();
       set(field('on_error'),'branch');set(field('max_iterations'),'1');save();
       add(agent,'output','error');
-      set(field('source'),agent.id+'.error');set(field('format'),'json');save();
+      selectOutput(agent.id+'.error');save();
       await run('测试异常出口');
       card(agent).click();
       await wait(()=>history().textContent.includes('WORKFLOW_AGENT_LIMIT'),'Agent failure record missing');
@@ -99,7 +107,8 @@
     set(field('template'),'请阅读资料，回答 {{'+start.id+'.message}}');
     set(field('parameters.temperature'),'0');
     save();
-    add(agent,'output');set(field('source'),agent.id+'.value');save();
+    add(agent,'output');
+    selectOutput(agent.id+'.value');save();
     card(agent).click();
     const inspector=$('desktop-workflow-inspector');
     assert(card(agent).offsetWidth===208 && card(agent).offsetHeight===160,'Card size does not match the reference');

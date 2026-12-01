@@ -28,6 +28,10 @@
 
 #### 变量工作流
 
+手动输入节点可通过 `config.session_variables` 声明 `[{name,type,default}]`。这些字段出现在输入节点的输出中，流程对话的 `parameters` 仍只接收普通输入字段。赋值节点配置 `scope: "conversation"`、`name`、`value_type` 和可选的 `operation`。`overwrite` 使用上游 `source`，`reset` 使用本版本默认值。
+
+已保存的手动流程通过定义运行接口启动对话时使用当前所有者的流程会话。`conversation: false` 的画布运行及单节点调试从默认值开始。成功任务和会话更新原子提交。并发更新后，使用旧快照的写入任务终态为 `failed`，错误码为 `WORKFLOW_SESSION_CONFLICT`，可用新的提交标识重试。`workflow_session` 事件记录会话版本、变量名称和读写状态。历史查询不会重新执行该任务。
+
 专业模式的「画布 → 新建流程」可创建以自定义字段开头的变量流程，「分析模板」可打开预测分析画布。仍使用第 2 版流程图。开始节点的 `config.fields` 声明字段 `name`、`label`、`type`、`required` 和可选 `default`。类型包括 `text`、`number`、`boolean`、`object` 和 `list`。已保存定义回显 `fields`。需求正文自动映射为开始节点的 `message` 字段，补充字段放在运行请求的 `parameters` 中。没有 `config.fields` 的旧流程继续使用原有预测参数和报告执行契约。
 
 画布可直接运行变量流程。未保存的图通过 `POST /api/tasks` 提交，附带 `message`、`parameters` 和 `workflow` 图快照。已保存且没有草稿修改的流程使用定义运行接口，结果归入该流程历史。

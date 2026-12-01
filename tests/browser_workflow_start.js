@@ -36,6 +36,15 @@
     return pick(kind,index);
   };
   const save=()=>press(panel(),'保存节点');
+  const jinja=ref=>'{{ vars['+JSON.stringify(ref)+'] | workflow_json }}';
+  const template=()=>panel().querySelector('[data-config-key=template]');
+  const selectOutput=ref=>{
+    panel().querySelector('[aria-label="添加输出变量"]').click();
+    set(panel().querySelector('[aria-label="输出变量名"]'),'result');
+    panel().querySelector('[aria-label="选择输出变量来源"]').click();
+    const choice=document.querySelector('.workflow-knowledge-popup:popover-open [data-ref="'+ref+'"]');
+    assert(choice,'Output variable unavailable '+ref);choice.click();
+  };
   const flowName='资料与分支验收';
   const runForm=()=>document.querySelector('[data-workflow-run-form][open] form');
   const latest=()=>ui('messages').querySelector('.wfchat-run:last-child');
@@ -69,20 +78,26 @@
     card(start.id).click();
     panel().querySelector('.workflow-config-row:first-child').open=true;
     await stage('input');
-    const route=add(start,'value','classifier');
-    set(field('上游变量'),start.id+'.route');
-    const outlets=()=>[...panel().querySelectorAll('.workflow-config-row')];
-    set(field('出口名称',outlets()[0]),'行情');set(field('关键词（逗号分隔）',outlets()[0]),'行情');
-    press(panel(),'添加分类出口');
-    set(field('出口名称',outlets()[1]),'财报');set(field('关键词（逗号分隔）',outlets()[1]),'财报');
-    field('启用默认出口').click();save();
+    const route=add(start,'value','branch');
+    press(panel(),'＋ ELIF');
+    const outlets=[...panel().querySelectorAll('.workflow-branch-group')];
+    for(const [index,label] of ['行情','财报'].entries()){
+      const group=outlets[index];press(group,'＋ 添加条件');
+      const row=group.querySelector('.workflow-branch-condition');
+      set(row.querySelector('[aria-label="条件变量"]'),start.id+'.route');
+      set(row.querySelector('[aria-label="运算符"]'),'equals');
+      set(row.querySelector('[aria-label="比较值"]'),label);
+    }
+    save();
     const [aPort,bPort]=graph().nodes.find(node=>node.id===route.id).data.config.cases;
     const quote=add(route,aPort.id,'template',0);
+    panel().querySelector('[aria-label="删除输入变量"]').click();
     set(field('节点名称'),'行情路径');
-    set(field('模板'),`行情 {{${start.id}.market}} {{${start.id}.count}} {{${start.id}.enabled}}`);save();
+    set(template(),`行情 ${jinja(start.id+'.market')} ${jinja(start.id+'.count')} ${jinja(start.id+'.enabled')}`);save();
     const filing=add(route,bPort.id,'template',1);
+    panel().querySelector('[aria-label="删除输入变量"]').click();
     set(field('节点名称'),'财报路径');
-    set(field('模板'),`财报 {{${start.id}.rules}}`);save();
+    set(template(),`财报 ${jinja(start.id+'.rules')}`);save();
     const merge=add(quote,'value','aggregate');
     set(field('汇合方式'),'exclusive');
     const connect=panel().querySelector('.desktop-flow-connect');
@@ -101,26 +116,25 @@
     assert(graph().edges.some(link=>link.source===filing.id&&link.target===merge.id),'Second branch not connected');
     const out=add(merge,'value','output',0);
     set(field('节点名称'),'分支结果');
-    set(field('上游变量'),merge.id+'.value');save();
+    selectOutput(merge.id+'.value');save();
     const extraction=add(start,'document','document');
     set(field('上游文件引用'),start.id+'.document');save();
     add(extraction,'value','output',1);
     set(field('节点名称'),'资料摘录');
-    field('使用文本模板').click();
-    set(field('模板'),`{{${extraction.id}.value}}`);save();
+    selectOutput(extraction.id+'.value');save();
     DesktopWorkbench.fitCanvas();
     card(merge.id).click();
     await stage('merge');
 
     card(filing.id).click();
-    set(field('模板'),'{{missing.value}}');save();
+    set(template(),jinja('missing.value'));save();
     press($('desktop-focus'),'校验流程');
     const issue=await wait(()=>[...window.document.querySelectorAll('dialog.workflow-issues[open] button')]
       .find(el=>el.textContent.includes('变量引用无效')),'Missing error diagnosis');
     issue.click();
-    assert(field('模板').getAttribute('aria-invalid')==='true','Issue did not locate template field');
+    assert(template().getAttribute('aria-invalid')==='true','Issue did not locate template field');
     await stage('error');
-    set(field('模板'),`财报 {{${start.id}.rules}}`);save();
+    set(template(),`财报 ${jinja(start.id+'.rules')}`);save();
 
     const scope={...AnalysisMode.capture(),knowledgeScope:'local',knowledgeLibrary:'default'};
     const file=await api('knowledge/documents','POST',{filename:'workflow-qa.txt',data:btoa('Reviewed synthetic reference.'),metadata:{}},undefined,scope);

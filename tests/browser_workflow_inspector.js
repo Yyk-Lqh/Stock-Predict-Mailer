@@ -29,10 +29,11 @@
     window.inspectorQA={stage:name};
     await wait(()=>window.inspectorContinue===name,'Screenshot timed out: '+name);
   };
+  const captureAll=new URLSearchParams(location.search).get('capture')==='all';
   const legacySpecs={
     input:[{},'任务表单'],validation:[{},'任务契约'],forecast:[{},'预测归档'],
     knowledge:[{},'私有知识库'],retrieval:[{binding:'expired:context'},'授权 MCP 工具'],
-    analysis:[{instruction:'核对证据',tools:['expired:context']},'授权工具'],merge:[{},'分析模型'],
+    analysis:[{instruction:'核对证据',tools:['expired:context']},'工具列表'],merge:[{},'分析模型'],
     chart:[{},'渲染插件'],report:[{},'渲染插件'],delivery:[{},'邮件策略'],
     database:[{source:'tasks',query:'recent',scope:'same',limit:8},'数据来源'],tool:[{tool:'facts_audit'},'选择工具'],
     human:[{prompt:'核对来源'},'此类型保留在草稿中'],iteration:[{},'此类型保留在草稿中'],
@@ -42,19 +43,27 @@
   };
   const typedSpecs={
     input:[{fields:[{name:'items',type:'list',required:false,default:[1,2]}]},'items · 列表'],
-    classifier:[{source:'input.message',fallback:true,cases:[{id:'value_case',label:'行情',match:'行情'}]},'分类出口'],
-    branch:[{source:'input.message',fallback:true,cases:[{id:'value_case',label:'匹配项',operation:'equals',match:'内容'}]},'条件出口'],
+    classifier:[{source:'input.message',fallback:true,cases:[{id:'value_case',label:'行情',match:'行情'}]},'添加分类'],
+    branch:[{source:'input.message',fallback:true,cases:[{id:'value_case',label:'匹配项',operation:'equals',match:'内容'}]},'添加条件'],
     template:[{template:'{{input.message}}'},'插入上游变量'],
     aggregate:[{sources:['input.items'],empty:'omit'},'聚合来源'],
     assign:[{source:'input.message',name:'result',value_type:'text'},'目标变量名'],
     extract:[{source:'input.message',fields:[]},'添加字段'],
     document:[{source:'input.message'},'上游文件引用'],
-    knowledge:[{source:'input.message',limit:4},'检索条数'],
+    knowledge:[{source:'input.message',limit:4},'召回设置'],
+    'knowledge-retrieval-v2':[{source:'input.message',limit:4,libraries:['default']},'召回设置'],
     list:[{source:'input.items',operation:'slice',start:0,end:5},'切片结束索引'],
     llm:[{template:'分析 {{input.message}}',format:'text'},'提示词'],
-    output:[{source:'llm.value',format:'text'},'返回设置']
+    output:[{source:'llm.value',format:'text'},'返回设置'],
+    answer:[{template:'{{input.message}}'},'回复文本'],
+    human:[{prompt:'请核对来源',fields:[],wait_seconds:60},'等待时限'],
+    iteration:[{source:'input.items',expression:'item',limit:4,on_error:'stop'},'逐项计算'],
+    loop:[{source:'input.message',expression:'state',until:'True',limit:2},'停止条件'],
+    code:[{source:'input.message',expression:'value',value_type:'text'},'计算表达式'],
+    http:[{target:'fixture',timeout:5},'授权目标'],
+    tool:[{binding:'expired:context'},'授权工具']
   };
-  const inventory=(specs,nodes,displayed)=>{
+  const inventory=async(specs,nodes,displayed,mode)=>{
     for(const item of nodes) {
       select(item.id);
       assert($('desktop-workflow-inspector').dataset.node===item.id,'Missing node: '+item.id);
@@ -64,6 +73,10 @@
       assert(config().textContent.includes(specs[item.data.type][1]),'Missing configuration: '+item.data.type);
       assert($('desktop-node-close').getClientRects().length,'Missing close control');
       displayed.add(item.data.type);
+      if(captureAll){
+        card(item.id).scrollIntoView({block:'nearest',inline:'nearest'});
+        await stage(mode+'-'+item.id);
+      }
     }
   };
   window.inspectorQA={stage:'starting'};
@@ -80,11 +93,11 @@
     });
     const displayed=new Set();
     load('inspector-legacy',legacyNodes,[edge('input','analysis')]);
-    inventory(legacySpecs,legacyNodes,displayed);
+    await inventory(legacySpecs,legacyNodes,displayed,'prediction');
     select('analysis');
-    assert(config().querySelector('[name="agent_tools"]').selectedOptions[0].textContent.includes('已失去授权'),
+    await wait(()=>config().querySelector('[data-config-key=tools]')?.textContent.includes('授权已失效'),
       'Inactive tool selection was not labeled');
-    assert(!config().querySelector('[name="required"]').getClientRects().length,'Agent exposed an unrelated tool option');
+    assert(!config().querySelector('[name="required"]'),'Agent exposed an unrelated tool option');
     click($('desktop-node-close'));
     assert($('desktop-workflow-inspector').hidden,'Closing did not hide the drawer');
     select('analysis');await stage('agent');
@@ -103,7 +116,25 @@
     files.items.add(new File([JSON.stringify({version:2,mode:'custom',nodes:typedNodes,edges})],'inspector.json',{type:'application/json'}));
     picker.files=files.files;picker.dispatchEvent(new Event('change',{bubbles:true}));
     await wait(()=>card('llm'),'Typed node fixture did not import');
-    inventory(typedSpecs,typedNodes,displayed);
+    await inventory(typedSpecs,typedNodes,displayed,'variable');
+    select('assign');
+    const assignment=key=>config().querySelector('[data-config-key="'+key+'"]');
+    set(assignment('value_type'),'list');
+    assert(assignment('source').value==='input.message' && assignment('source').getAttribute('aria-invalid')==='true',
+      'Changing the assignment type lost the existing reference');
+    assert([...assignment('source').options].some(option=>option.value==='input.items'),'Compatible list reference is missing');
+    set(assignment('source'),'input.items');
+    assert(!assignment('source').hasAttribute('aria-invalid'),'Selecting a compatible list did not clear the mismatch');
+    press('保存节点');
+    select('aggregate');
+    set(assignment('mode'),'exclusive');
+    const source=config().querySelector('[data-reference]');
+    assert(source.value==='input.items' && source.getAttribute('aria-invalid')==='true',
+      'An incompatible source was not retained for repair when switching to exclusive mode');
+    set(assignment('value_type'),'list');
+    assert(source.value==='input.items' && !source.hasAttribute('aria-invalid'),'The exclusive picker did not refresh after a type change');
+    press('保存节点');
+    if(captureAll)await stage('variable-aggregate-matched');
     select('llm');await stage('llm');
     set(config().querySelector('[data-config-key="template"]'),'长提示词\n'+('分析 {{input.message}}\n'.repeat(70)));
     set($('desktop-node-description'),'未保存的模型说明');

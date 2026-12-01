@@ -60,11 +60,14 @@ class Progress:
     def emit(self, kind, **data):
         self.store.append_event(self.tid, {"kind": kind, "timestamp": utcnow().isoformat(), **data})
 
-    def start_step(self, key, label, *, count=True, **details):
+    def reserve_step(self, count=True):
         self.budget.check()
         if count and self.steps >= self.budget.limits["max_steps"]:
             raise ServiceError("STEP_LIMIT", "执行步骤额度已用完")
         self.steps += int(count)
+
+    def start_step(self, key, label, *, count=True, **details):
+        self.reserve_step(count)
         self.emit("step", step=key, status="running", label=label, **details)
 
     @contextmanager

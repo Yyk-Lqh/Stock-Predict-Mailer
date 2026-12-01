@@ -445,6 +445,36 @@ class VariableWorkflowTests(unittest.TestCase):
         self.assertEqual(failed["metadata"]["error"]["code"], "WORKFLOW_VALUE")
         self.assertTrue(any(event.get("step") == "agent" and event.get("status") == "failed" for event in self.events(failed)))
 
+    def test_variable_tool_uses_discovered_schema_and_current_authorization(self):
+        self.access()
+        service = self.f.mcp()
+        binding = service["id"] + ":get_context"
+        settings = self.server.store.settings()
+        settings["agents"]["main"]["tools"] = [binding]
+        self.server.store.save_settings(settings)
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[{"name": "arguments", "type": "object", "required": True}]),
+            node("tool", "tool", binding=binding, source="start.arguments"),
+            node("out", "output", source="tool.value", format="json"),
+        ], "edges": [edge("start", "tool"), edge("tool", "out")]}
+        flow = self.save("执行已授权的 MCP 工具", graph)
+        task = self.run_flow(flow, "", arguments={"subject": "FIXTURE.SZ"})
+        result = self.result(task)
+        self.assertEqual((result["subject"], result["facts"][0]["id"]), ("FIXTURE.SZ", "mcp-close"))
+        events = self.events(task)
+        self.assertEqual([item["status"] for item in events if item["kind"] == "tool" and item["step"] == "tool"],
+                         ["running", "completed"])
+        invalid = self.run_flow(flow, "", arguments={"subject": False})
+        self.assertEqual(invalid["metadata"]["error"]["code"], "INVALID_TOOL_DATA")
+        self.assertTrue(any(item.get("step") == "tool" and item.get("status") == "failed" for item in self.events(invalid)))
+
+        settings["agents"]["main"]["tools"] = []
+        self.server.store.save_settings(settings)
+        rejected = self.client.post(f"{BASE}/{flow['id']}/runs", headers=MODE, json={
+            "key": uuid.uuid4().hex, "revision": flow["revision"], "message": "", "parameters": {"arguments": {"subject": "FIXTURE.SZ"}},
+        })
+        self.assertEqual(rejected.status_code, 403, rejected.text)
+
     def test_exclusive_single_input_and_skipped_nodes(self):
         self.access()
         value = classification()
@@ -893,6 +923,26 @@ class VariableWorkflowTests(unittest.TestCase):
                 data = task["artifacts"][0]["parts"][0]["data"]
                 self.assertEqual([item["value"] for item in data["workflow_replies"]], ["开始", answer])
                 self.assertEqual([item["value"] for item in self.events(task) if item["kind"] == "workflow_reply"], ["开始", answer])
+
+    def test_answer_replays_reply_before_downstream_failure(self):
+        self.access()
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[]),
+            node("reply", "answer", template="收到 {{start.message}}"),
+            node("calculate", "code", program="def main():\n    return {'result': 1 / 0}", bindings=[],
+                 fields=[{"name": "result", "type": "number", "required": True}]),
+            node("out", "output", source="calculate.result", format="json"),
+        ], "edges": [edge("start", "reply"), edge("reply", "calculate"), edge("calculate", "out")]}
+        flow = self.save("保留已发回复", graph)
+        task = self.run_flow(flow, "验收")
+        self.assertEqual(task["status"]["state"], "failed")
+        self.assertEqual(task["metadata"]["error"]["code"], "WORKFLOW_EXPRESSION")
+        self.assertEqual(task["artifacts"], [])
+        events = self.events(task)
+        reply, = [item for item in events if item["kind"] == "workflow_reply"]
+        failure = next(item for item in events if item["kind"] == "node_result" and item["status"] == "failed")
+        self.assertEqual((reply["node"], reply["value"], failure["step"]), ("reply", "收到 验收", "calculate"))
+        self.assertLess(reply["seq"], failure["seq"])
 
     def test_named_aggregate_and_list_operations_preserve_typed_values(self):
         self.access()

@@ -341,9 +341,15 @@ class VariableWorkflowTests(unittest.TestCase):
         self.assertEqual(waiting.status_code, 400)
         self.assertEqual(waiting.json()["error"]["issues"][0]["field"], "files")
         self.assertEqual(kb.process_one()["status"], "ready")
-        result = self.result(self.run_flow(flow, "", files=[doc["id"]]))
+        completed = self.run_flow(flow, "", files=[doc["id"]])
+        result = self.result(completed)
         self.assertEqual(result[0]["id"], doc["id"])
         self.assertEqual(result[0]["hash"], kb.document(owner, doc["id"])["hash"])
+        extracted = next(event for event in self.events(completed) if event["kind"] == "workflow_document")
+        self.assertEqual(extracted["files"], [{"name": "review.txt", "bytes": len(b"Approved stock report.")}])
+        value["nodes"][2]["data"]["config"]["source"] = "document.text"
+        self.assertEqual(self.result(self.run_flow(self.save("文档文本列表", value), "", files=[doc["id"]])), ["Approved stock report."])
+        value["nodes"][2]["data"]["config"]["source"] = "document.source"
         attachment = kb.upload(owner, "image.png", b"\x89PNG\r\n\x1a\nfixture-image", None)
         rejected = self.run_flow(flow, "", files=[doc["id"], attachment["id"]])
         self.assertEqual(rejected["status"]["state"], "failed")

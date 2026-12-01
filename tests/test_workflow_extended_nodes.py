@@ -196,6 +196,8 @@ class ExtendedWorkflowTests(unittest.TestCase):
                       node("output", "output", source="repeat.value", format="json"))
         run = self.run_flow(self.save("具名循环状态", graph), "", initial=0)
         self.assertEqual(self.result(run), {"count": 2, "valid": False})
+        rounds = [event for event in self.events(run) if event["kind"] == "workflow_subgraph_round"]
+        self.assertEqual([event["output"] for event in rounds], [{"count": 1, "valid": False}, {"count": 2, "valid": False}])
         stop = next(event for event in self.events(run) if event["kind"] == "workflow_subgraph_stop")
         self.assertEqual((stop["reason"], stop["rounds"]), ("condition", 2))
         graph["nodes"][1]["data"]["config"]["conditions"] = []
@@ -203,6 +205,14 @@ class ExtendedWorkflowTests(unittest.TestCase):
         self.assertEqual(self.result(run), {"count": 3, "valid": False})
         stop = next(event for event in self.events(run) if event["kind"] == "workflow_subgraph_stop")
         self.assertEqual((stop["reason"], stop["rounds"]), ("break", 1))
+
+        body["nodes"][1]["data"]["config"]["program"] = 'def main(s):\n    return {"count": "invalid", "finish": False}'
+        body["nodes"][1]["data"]["config"]["fields"][0]["type"] = "text"
+        body["nodes"][2]["data"]["config"]["fields"][0]["type"] = "text"
+        failed = self.run_flow(self.save("拒绝错误循环状态", graph), "", initial=0)
+        self.assertEqual(failed["metadata"]["error"]["code"], "WORKFLOW_VALUE")
+        rounds = [event for event in self.events(failed) if event["kind"] == "workflow_subgraph_round"]
+        self.assertEqual([(event["index"], event["status"], event["code"]) for event in rounds], [(0, "failed", "WORKFLOW_VALUE")])
 
     def test_child_branch_uses_local_index_and_cancel_does_not_continue_to_later_items(self):
         self.access()

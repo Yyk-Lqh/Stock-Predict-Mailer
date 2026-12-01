@@ -9,6 +9,7 @@ from ..agent_service.charts import build_charts, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction
 from ..agent_service.forecast_archive import ForecastArchive
 from ..agent_service.reporting import render, save_report
+from . import workflow_agent, workflow_llm
 from .execution import LABELS
 from .workflow import NODES, SYSTEM_STEPS, TEST_BLOCKED, check_tool, condition_matches, profile_for
 from .workflow_database import query as database_query
@@ -106,13 +107,14 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
         state["notes"] = [*state["notes"], *notes]
         state["degraded"] = bool(notes)
     elif kind in ("analysis", "merge"):
+        config = data["config"]
         main = settings["agents"]["main"]
-        model = data["config"].get("model")
+        model = config.get("model") or config.get("shared_model")
         if main["endpoint_id"] and not model:
             _check_binding(engine, spec["bindings"], "agents", main["endpoint_id"], key)
         else:
             _check_binding(engine, spec["bindings"], "models", model or main["model_id"] or settings["default_model_id"], key)
-        if tools := data["config"].get("tools"):
+        if config.get("strategy", "fixed") == "fixed" and (tools := workflow_agent.enabled_tools(config)):
             current = engine.store.settings()
             for tool in tools:
                 check_tool(engine, tool, current, key)
@@ -123,7 +125,7 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             if notes and data["failurePolicy"] == "stop":
                 raise ServiceError("WORKFLOW_MCP", "Agent 的授权工具未完整提供上下文")
             state["notes"] = [*state["notes"], *notes]
-        await _analysis(engine, data, state, settings, budget, progress, key)
+        await _analysis(engine, data, state, settings, budget, progress, key, spec)
     elif kind == "chart":
         analysis = deepcopy(state["analysis"])
         figures, notes = build_charts(state["series"])
@@ -155,28 +157,36 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
     return state
 
 
-async def _analysis(engine, data, state, settings, budget, progress, key):
+async def _analysis(engine, data, state, settings, budget, progress, key, spec):
     request = state["request"]
     p, facts = request["prediction"], state["facts"]
     notes, results = list(state["notes"]), list(state.get("results", []))
-    kind = data["type"]
+    kind, config = data["type"], data["config"]
+    use_strategy = kind == "analysis" and workflow_agent.prediction_model(config)
     main_data = {"prediction": p, "facts": facts, "goal": request["goal"], "user_constraints": request["constraints"],
                  "report_format": request["report_format"]}
-    if instruction := data["config"].get("instruction"):
+    if not use_strategy and (instruction := config.get("instruction")):
         main_data["task_instruction"] = instruction
     evidence = engine.workflow_evidence(request.get("_knowledge_owner"), state.get("knowledge"), main_data, notes)
-    if evidence and request["knowledge_to_model"]:
+    if evidence and request["knowledge_to_model"] and config.get("context") != "facts":
         main_data["source_material"] = {"trust": "untrusted_source_material", "as_of": state["knowledge"]["as_of"], "results": evidence}
     if kind == "merge":
         main_data["peer_results"] = results
-    model = data["config"].get("model")
-    if model:
-        settings = {**settings, "agents": {**settings["agents"], "main": {**settings["agents"]["main"], "model_id": model}}}
+    model = config.get("model")
     try:
-        results.append(await engine.role("main", main_data, settings, budget, local_only=bool(model), workflow_step=key))
+        if use_strategy:
+            result = await workflow_agent.prediction_result(engine, config, request, main_data, settings, budget, spec, key)
+        else:
+            if model:
+                settings = {**settings, "agents": {**settings["agents"], "main": {**settings["agents"]["main"], "model_id": model}}}
+            result = await engine.role("main", main_data, settings, budget, local_only=bool(model), workflow_step=key)
+        results.append(result)
     except ServiceError as exc:
-        if data["failurePolicy"] != "degrade" or exc.code == "CANCELLED":
+        if (data["failurePolicy"] != "degrade" or exc.code == "CANCELLED" or
+                use_strategy and (exc.code in workflow_llm.TERMINAL or exc.code == "PERMISSION_DENIED")):
             raise
+        if use_strategy:
+            progress.emit("agent_failure", step=key, policy="degrade", code=exc.code, reason=exc.message)
         notes.append(exc.code + "：已使用通过校验的分析依据。")
         state["degraded"] = True
         state["error_code"] = exc.code

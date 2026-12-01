@@ -126,7 +126,7 @@ def validate_node(item, engine, settings, dataflow):
         graph_error("启用状态或失败策略与端口不兼容", key)
     if not dataflow and kind in workflow_values.KINDS:
         graph_error("请先在用户输入节点启用自定义输入字段", key)
-    allowed = {"retrieval": {"binding"}, "analysis": {"model", "instruction", "tools"}, "merge": {"model"},
+    allowed = {"retrieval": {"binding"}, "analysis": workflow_agent.PREDICTION_KEYS, "merge": {"model"},
                "database": workflow_database.FIELDS, "tool": {"tool", "required"},
                "chart": {"renderer"}, "report": {"renderer"}}.get(kind, set())
     if dataflow:
@@ -162,8 +162,12 @@ def validate_node(item, engine, settings, dataflow):
         instruction, tools = config.get("instruction", ""), config.get("tools", [])
         if not isinstance(instruction, str) or len(instruction) > 2000:
             graph_error("任务指令不得超过 2000 字", key)
-        if not dataflow and instruction and not config.get("model") and settings["agents"]["main"]["endpoint_id"]:
-            graph_error("使用任务指令时请选择本工作区的模型", key)
+        if not dataflow:
+            workflow_agent.validate_prediction(config, key)
+            binding = config.get("model") or config.get("shared_model")
+            main = settings["agents"]["main"]
+            if main["endpoint_id"] and not binding and (instruction or workflow_agent.prediction_model(config)):
+                workflow_values.error(key, "此配置需要选择本工作区的模型", field="model")
         if not isinstance(tools, list) or len(tools) > 8 or any(not isinstance(tool, str) or not _TOOL.fullmatch(tool) for tool in tools):
             graph_error("请选择至多 8 个已授权 MCP 工具", key)
         if len(tools) != len(set(tools)):
@@ -176,9 +180,9 @@ def validate_node(item, engine, settings, dataflow):
         model = config.get("model") or config.get("shared_model") or settings["agents"]["main"]["model_id"] or settings["default_model_id"]
         profile = workflow_profile(engine, model, key, "model")
         if kind == "analysis" and workflow_agent.active(config):
+            workflow_agent.validate_profile(config, profile, settings, key)
+        if kind == "classifier":
             workflow_llm.validate_profile(config, profile, settings, key, None)
-            if config.get("strategy") == "function_calling" and "tool_calls" not in profile.get("workflow_capabilities", ()):
-                workflow_values.error(key, "FunctionCalling 需要模型声明 tool_calls 能力", "PARAMETER_UNSUPPORTED", field="model")
         if kind == "llm":
             workflow_llm.validate_profile(config, profile, settings, key, None)
             rule = config.get("on_error", {})
@@ -187,6 +191,13 @@ def validate_node(item, engine, settings, dataflow):
                 if fallback["id"] == profile["id"]:
                     workflow_values.error(key, "备用模型须与主模型不同", field="on_error.model")
                 workflow_llm.validate_profile(config, fallback, settings, key, "on_error.model")
+    elif kind == "analysis" and workflow_agent.prediction_model(config):
+        if "model" in config and (not isinstance(config["model"], str) or not _IDENT.fullmatch(config["model"])):
+            workflow_values.error(key, "模型须为已配置的模型 ID", field="model")
+        main = settings["agents"]["main"]
+        model = config.get("model") or config.get("shared_model") or main["model_id"] or settings["default_model_id"]
+        profile = workflow_profile(engine, model, key, "model")
+        workflow_agent.validate_profile(config, profile, settings, key)
     elif "model" in config:
         model = config["model"]
         if not isinstance(model, str) or not _IDENT.fullmatch(model):
@@ -286,7 +297,7 @@ def bindings(engine, graph, settings):
         if not data["enabled"]:
             continue
         if data["type"] in ("analysis", "merge") or typed and workflow_values.uses_model(data["type"], config):
-            category = "agents" if not typed and main["endpoint_id"] and not config.get("model") else "models"
+            category = "agents" if not typed and main["endpoint_id"] and not (config.get("model") or config.get("shared_model")) else "models"
             reference = (main["endpoint_id"] if category == "agents" else
                          config.get("model") or config.get("shared_model") or main["model_id"] or settings["default_model_id"])
             if reference:

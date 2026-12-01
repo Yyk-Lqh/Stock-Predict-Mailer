@@ -329,7 +329,7 @@ def attachment_parts(engine, cfg, profile, request, values, key):
     return attachments, evidence
 
 
-async def evaluate(engine, cfg, request, values, settings, budget, spec, key):
+async def evaluate(engine, cfg, request, values, settings, budget, spec, key, *, reply_preview=None):
     from .workflow_values import json_text, resolve, workflow_model
 
     context = resolve(values, cfg["context"], key) if "context" in cfg else None
@@ -379,6 +379,7 @@ async def evaluate(engine, cfg, request, values, settings, budget, spec, key):
             messages=[dict(item) for item in messages] if messages is not None else None,
             schema=cfg.get("schema"), rich=True, separate=cfg.get("separate_reasoning", False),
             stream=cfg.get("stream", False), retry={"count": 0} if fallback else cfg.get("retry"), attachments=files,
+            reply_preview=reply_preview,
         )
         return to_output(cfg, response, key), response
 
@@ -386,6 +387,8 @@ async def evaluate(engine, cfg, request, values, settings, budget, spec, key):
     try:
         output, response = await call(cfg)
     except ServiceError as exc:
+        if reply_preview:
+            reply_preview.reset()
         if exc.code in TERMINAL or rule["mode"] == "stop":
             raise
         budget.check()

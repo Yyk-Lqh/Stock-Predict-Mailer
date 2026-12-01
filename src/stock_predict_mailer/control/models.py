@@ -9,6 +9,7 @@ import time
 import httpx
 
 from ..agent_service.contracts import ServiceError, decode
+from .workflow_reply import FinalString
 
 
 class Budget:
@@ -274,7 +275,7 @@ class ModelAdapter:
     async def workflow_generate(self, pid, prompt, output_format, settings, budget, step, *,
                                 overrides=None, system="", assistant="", context=None, model_source=None, mock_json=None,
                                 messages=None, schema=None, rich=False, separate=False, stream=False, retry=None,
-                                attachments=(), tool_definitions=None, tool_choice=None):
+                                attachments=(), tool_definitions=None, tool_choice=None, reply_preview=None):
         profile = self.store.get("models", pid)
         if not profile["enabled"]:
             raise ServiceError("SERVICE_DISABLED", "模型配置已停用")
@@ -291,6 +292,8 @@ class ModelAdapter:
             instruction = "Return one JSON object." if output_format == "json" else "Return plain text."
         native_json = profile["provider"] != "mock" and "response_format" in profile["supported_parameters"]
         caps = profile.get("workflow_capabilities", ())
+        diagnostic_stream = stream
+        stream = stream or (reply_preview is not None and "stream" in caps)
         native_schema = schema is not None and "json_schema" in caps
         if schema is not None:
             if native_schema:
@@ -340,11 +343,12 @@ class ModelAdapter:
         return await self._completion(profile, messages, temp, settings, budget, "main", output_format,
                                       step=step, params=params, details=details, rich=rich, separate=separate, stream=stream,
                                       retry=retry, has_attachments=bool(attachments), tool_definitions=tool_definitions,
-                                      tool_choice=tool_choice)
+                                      tool_choice=tool_choice, reply_preview=reply_preview, diagnostic_stream=diagnostic_stream)
 
     async def _completion(self, profile, messages, temp, settings, budget, role, output_format, *,
                           step=None, params=None, details=None, rich=False, separate=False, stream=False, retry=None,
-                          has_attachments=False, tool_definitions=None, tool_choice=None):
+                          has_attachments=False, tool_definitions=None, tool_choice=None, reply_preview=None,
+                          diagnostic_stream=True):
         secret = self.store.secret("models", profile["id"]).get("api_key", "")
         if not secret:
             raise ServiceError("AUTH_FAILED", "未配置模型 API Key")
@@ -396,29 +400,39 @@ class ModelAdapter:
                 timeout = min(profile["timeout_seconds"], max(0.1, budget.deadline - time.monotonic()))
                 if stream:
                     splitter = ReasoningSplitter()
+                    final = FinalString() if reply_preview is not None and output_format == "json" else None
                     preview = {"text": "", "reasoning_content": ""}
                     published = dict.fromkeys(preview, 0)
 
                     def publish(channel, text, *, flush=False, preview=preview, published=published, number=number):
+                        if not diagnostic_stream:
+                            return
                         preview[channel] = (preview[channel] + text)[:4000]
                         start = published[channel]
                         if budget.progress and len(preview[channel]) > start and (flush or start == 0 or len(preview[channel]) - start >= 160):
                             budget.progress.emit("model_delta", step=step, attempt=number, channel=channel, delta=preview[channel][start:])
                             published[channel] = len(preview[channel])
 
-                    def on_delta(key, piece, splitter=splitter, publish=publish):
+                    def split_content(piece, *, flush=False, splitter=splitter, final=final):
+                        for channel, part in splitter.feed(piece, final=flush):
+                            if separate:
+                                publish(channel, part)
+                            if channel == "text" and reply_preview is not None:
+                                reply_preview.append(final.feed(part) if final is not None else part)
+
+                    def on_delta(key, piece):
                         if key == "reasoning_content":
                             if separate and "reasoning_content" in caps:
                                 publish(key, piece)
-                        elif separate:
-                            for channel, part in splitter.feed(piece):
-                                publish(channel, part)
                         else:
-                            publish("text", piece)
+                            if not separate:
+                                publish("text", piece)
+                            if separate or reply_preview is not None:
+                                split_content(piece)
 
-                    response = await request_stream(url, payload, token=secret, timeout=timeout, budget=budget, on_delta=on_delta)
-                    for channel, part in splitter.feed("", final=True):
-                        publish(channel, part)
+                    response = await request_stream(url, payload, token=secret, timeout=timeout, budget=budget,
+                                                    on_delta=on_delta)
+                    split_content("", flush=True)
                     for channel in preview:
                         publish(channel, "", flush=True)
                 else:
@@ -443,6 +457,8 @@ class ModelAdapter:
                     code = "WORKFLOW_MODEL_JSON" if step and output_format == "json" else "INVALID_RESPONSE"
                     raise ServiceError(code, message) from None
                 budget.check()
+                if reply_preview is not None:
+                    reply_preview.flush()
                 if rich:
                     usage = response_usage(response)
                     if budget.progress:
@@ -455,11 +471,15 @@ class ModelAdapter:
                     return workflow_response(content, reasoning if isinstance(reasoning, str) else "", usage, separate)
                 return result
             except asyncio.CancelledError:
+                if reply_preview is not None:
+                    reply_preview.reset()
                 if rich and budget.progress:
                     budget.progress.emit("model_attempt", step=step, attempt=number, status="canceled",
                                          duration_ms=round((time.monotonic() - began) * 1000))
                 raise
             except ServiceError as exc:
+                if reply_preview is not None:
+                    reply_preview.reset()
                 if rich and budget.progress:
                     budget.progress.emit("model_attempt", step=step, attempt=number, status="failed", code=exc.code,
                                          duration_ms=round((time.monotonic() - began) * 1000))

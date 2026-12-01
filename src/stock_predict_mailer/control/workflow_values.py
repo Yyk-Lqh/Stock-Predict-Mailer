@@ -29,6 +29,7 @@ from . import (
 )
 from .execution import LABELS, PRESETS
 from .models import response_usage
+from .workflow_reply import ReplyPreview
 
 TYPES = ("text", "number", "boolean", "object", "list")
 FILE_TYPES = ("file", "file_list")
@@ -1557,6 +1558,38 @@ async def execute_code(config, values, budget, progress, key):
             return output, "value"
 
 
+def reply_preview(key, node, nodes, incoming, progress):
+    config, kind = node["config"], node["type"]
+    if config.get("format") != "text" or "fields" in config or error_branches(node):
+        return None
+    if kind == "llm":
+        text_port = workflow_llm.typed_outputs(config)["text"][0]
+    elif kind == "analysis" and workflow_agent.active(config) and config.get("strategy") != "function_calling":
+        text_port = workflow_agent.outputs(config)["text"][0]
+    else:
+        return None
+    text_refs = {f"{key}.value", f"{key}.{text_port}"}
+    targets = []
+    for target, links in incoming.items():
+        if len(links) != 1 or links[0]["source"] != key:
+            continue
+        target_node = nodes[target]
+        output = target_node["config"]
+        if target_node["type"] == "output" and output.get("format") == "text" and "fields" not in output:
+            edge = links[0]
+            source = edge_reference(node, edge) if edge.get("input") == "source" else output.get("source")
+        elif target_node["type"] != "answer":
+            continue
+        else:
+            source = None
+        if "template" in output:
+            reference = VARIABLE.fullmatch(output["template"])
+            source = reference[1] if reference else None
+        if source in text_refs:
+            targets.append((target, target_node["label"]))
+    return ReplyPreview(progress, key, targets) if targets else None
+
+
 async def run(engine, spec, request, settings, budget, progress, *, resume=None, session=None):
     from .workflow_runtime import ancestors
 
@@ -1567,6 +1600,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         incoming[edge["target"]].append(edge)
     included = ancestors(debug, incoming) if debug else set(nodes)
     order = [key for key in spec["order"] if key in included]
+    show_replies = bool(request.get("conversation_id") and not debug and not (spec.get("flow") or {}).get("trigger"))
     start = 0
     if resume:
         saved = resume["runner"]
@@ -1600,6 +1634,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                    summarize(session.mask(values) if session else values)}
         model_exit = code_exit = http_exit = None
         count_step = not workflow_delivery.is_control(node)
+        preview = reply_preview(key, node, nodes, incoming, progress) if show_replies else None
         try:
             if node["type"] == "human" and not restored:
                 progress.start_step(key, node["label"], count=count_step, **details)
@@ -1637,9 +1672,11 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                 else:
                     bound = bind_edges(node, active, nodes, values, key)
                     if node["type"] == "llm":
-                        output, model_exit = await workflow_llm.evaluate(engine, node["config"], request, values, settings, budget, spec, key)
+                        output, model_exit = await workflow_llm.evaluate(engine, node["config"], request, values, settings,
+                                                                        budget, spec, key, reply_preview=preview)
                     elif node["type"] == "analysis" and workflow_agent.active(node["config"]):
-                        output, model_exit = await workflow_agent.evaluate(engine, node["config"], request, values, settings, budget, spec, key, bound)
+                        output, model_exit = await workflow_agent.evaluate(engine, node["config"], request, values, settings,
+                                                                          budget, spec, key, bound, reply_preview=preview)
                     elif node["type"] == "code" and "program" in node["config"]:
                         output, code_exit = await execute_code(node["config"], values, budget, progress, key)
                     else:
@@ -1656,7 +1693,13 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                     measured = {name: val for name, val in output.items() if name != "value"}
                 if len(json.dumps(measured, ensure_ascii=False, allow_nan=False).encode()) > limit * 1024:
                     error(key, f"节点输出超过 {limit} KiB", "WORKFLOW_VALUE")
+        except asyncio.CancelledError:
+            if preview:
+                preview.reset()
+            raise
         except ServiceError as exc:
+            if preview:
+                preview.reset()
             progress.emit("node_result", step=key, status="failed", label=node["label"], reason=exc.message, code=exc.code,
                           **({"field": exc.field} if isinstance(exc, FieldError) else {}))
             raise

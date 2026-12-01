@@ -217,7 +217,7 @@ def make_output(config, text, usage, records, key):
     return out
 
 
-async def execute(engine, config, request, values, settings, budget, spec, key, bound):
+async def execute(engine, config, request, values, settings, budget, spec, key, bound, *, reply_preview=None):
     from .workflow_values import json_text, resolve, summarize, tool_arguments, workflow_model
 
     strategy = config.get("strategy", "fixed")
@@ -243,7 +243,8 @@ async def execute(engine, config, request, values, settings, budget, spec, key, 
         system += "\nThe final answer must be a JSON object with these fields: " + json_text(fields)
     elif config["format"] == "json":
         system += "\nThe final answer must be a JSON object."
-    options = {"model_source": source, "overrides": config.get("parameters"), "context": context, "attachments": files, "rich": True}
+    options = {"model_source": source, "overrides": config.get("parameters"), "context": context, "attachments": files,
+               "rich": True, "reply_preview": reply_preview}
     if strategy == "fixed":
         record_strategy(budget, key, config, tools, query, system)
         evidence, records = [], []
@@ -361,13 +362,15 @@ async def prediction_result(engine, config, request, data, settings, budget, spe
                            [item["citation_id"] for item in data.get("source_material", {}).get("results", [])])
 
 
-async def evaluate(engine, config, request, values, settings, budget, spec, key, bound):
+async def evaluate(engine, config, request, values, settings, budget, spec, key, bound, *, reply_preview=None):
     from .workflow_values import json_text
 
     rule = config.get("on_error", {"mode": "stop"})
     try:
-        return await execute(engine, config, request, values, settings, budget, spec, key, bound), "value"
+        return await execute(engine, config, request, values, settings, budget, spec, key, bound, reply_preview=reply_preview), "value"
     except ServiceError as exc:
+        if reply_preview:
+            reply_preview.reset()
         if exc.code in workflow_llm.TERMINAL or exc.code == "PERMISSION_DENIED" or rule["mode"] == "stop":
             raise
         budget.check()

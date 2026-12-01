@@ -68,3 +68,26 @@ class StockWorkflowTests(unittest.TestCase):
                     self.assertEqual(market.called, called)
                 self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
                 self.assertFalse(any(event["kind"] == "chart" for event in self.events(task)))
+
+    def test_stream_displays_only_decoded_final_reply(self):
+        profile = self.model("stock-reply-stream", capabilities=("stream",))
+        self.server.store.save_settings({**self.server.store.settings(), "default_model_id": profile["id"]})
+        self.provider.actions[:] = [
+            ('{"tool":"stock_daily_bars","arguments":', '{"symbol":"600519.SH","chart":false}}'),
+            ('{"fi', 'nal":"收盘价', r'\n\uD83D', r'\uDCC8 1490.0\u0022', '"}'),
+        ]
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value={
+            "status": "ok", "symbol": "600519.SH", "source": "样例市场", "as_of": "2025-11-26",
+            "closes": [("2025-11-25", 1480.5), ("2025-11-26", 1490.0)],
+        }) as market:
+            task = self.run_flow(self.flow(), "请分析 600519.SH")
+            market.assert_called_once()
+        self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+        self.assertTrue(all(call["stream"] is True for call in self.provider.requests))
+        events = self.events(task)
+        drafts = [event for event in events if event["kind"] == "workflow_reply_delta"]
+        authoritative = next(event for event in events if event["kind"] == "workflow_reply")
+        self.assertEqual("".join(event["delta"] for event in drafts), authoritative["value"])
+        self.assertEqual(authoritative["value"], '收盘价\n📈 1490.0"')
+        self.assertTrue(all((event["step"], event["node"]) == ("agent", "reply") for event in drafts))
+        self.assertFalse(any(event["kind"] in ("workflow_reply_reset", "model_delta") for event in events))

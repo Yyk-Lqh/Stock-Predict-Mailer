@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import test_workflow_chat
 from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
+from stock_predict_mailer.agent_service.contracts import ServiceError
 from test_workflow_chat import BASE, MODE
 
 
@@ -375,10 +376,47 @@ class VariableWorkflowTests(unittest.TestCase):
         problem = next(event for event in self.events(rejected)
                        if event["kind"] == "node_result" and event.get("status") == "failed")
         self.assertEqual((problem["step"], problem["field"]), ("document", "source"))
+        with self.assertRaises(ServiceError) as empty:
+            kb.upload(owner, "empty.txt", b"", None)
+        self.assertEqual(empty.exception.code, "FILE_LIMIT")
+        for name, content, error in (("blank.txt", b"  \n", "REVIEW_REQUIRED"),
+                                     ("damaged.txt", b"\xff", "UNSUPPORTED_ENCODING")):
+            with self.subTest(name=name):
+                invalid_doc = kb.upload(owner, name, content, None)
+                parsed = kb.process_one()
+                self.assertEqual((parsed["status"], parsed["error"]), ("failed", error))
+                blocked = submit_files(flow, [invalid_doc["id"]])
+                self.assertEqual(blocked.status_code, 400, blocked.text)
+                self.assertEqual(blocked.json()["error"]["issues"][0]["field"], "files")
         self.access()
         denied = submit_files(self.save("其他工作区的文件", value), [doc["id"]])
         self.assertEqual(denied.status_code, 403, denied.text)
         self.assertEqual(denied.json()["error"]["issues"][0]["field"], "files")
+
+    def test_document_output_budget_counts_text_aliases_once(self):
+        token = self.access()
+        owner = self.server.engine.memory.owner(token)
+        kb = self.server.engine.knowledge
+        data = "可重复验证的来源内容。" * 280
+        document = kb.upload(owner, "long-review.txt", data.encode(), None)
+        self.assertEqual(kb.process_one()["status"], "ready")
+        for many, kind, port in ((False, "file", "value"), (True, "file_list", "text")):
+            with self.subTest(many=many):
+                graph = {"version": 2, "nodes": [
+                    node("start", "input", fields=[{"name": "input_file", "type": kind, "required": True}]),
+                    node("document", "document", mode="list" if many else "single", source="start.input_file"),
+                    node("out", "output", source=f"document.{port}", format="json"),
+                ], "edges": [edge("start", "document"), edge("document", "out")]}
+                reference = [document["id"]] if many else document["id"]
+                task = self.run_flow(self.save(f"大文档提取 {kind}", graph), "", input_file=reference)
+                result = self.result(task)
+                text = result[0] if many else result
+                self.assertTrue(text.startswith("可重复验证的来源内容。"))
+                size = len(text.encode())
+                self.assertGreater(size, 8192)
+                self.assertLessEqual(size, 12_000)
+                receipt = next(event for event in self.events(task) if event["kind"] == "workflow_document")
+                self.assertEqual(receipt["files"], [{"name": "long-review.txt", "bytes": size}])
 
     def test_variable_agent_tool_and_structured_model_are_checked(self):
         self.access()

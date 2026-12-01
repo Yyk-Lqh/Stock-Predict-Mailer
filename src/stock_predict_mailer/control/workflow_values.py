@@ -1635,6 +1635,8 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                     measured = {"result": output["result"]}
                 if node["type"] == "template":
                     measured = {"value": output["value"]}
+                if node["type"] == "document":
+                    measured = {name: val for name, val in output.items() if name != "value"}
                 if len(json.dumps(measured, ensure_ascii=False, allow_nan=False).encode()) > limit * 1024:
                     error(key, f"节点输出超过 {limit} KiB", "WORKFLOW_VALUE")
         except ServiceError as exc:

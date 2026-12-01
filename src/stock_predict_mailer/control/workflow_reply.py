@@ -3,7 +3,6 @@ import json
 import re
 from time import monotonic
 
-
 FINAL_HEADER = re.compile(r'\s*\{\s*"final"\s*:\s*"')
 # Keep escapes and UTF-16 surrogate pairs intact when a provider splits them.
 JSON_STRING_TEXT = re.compile(

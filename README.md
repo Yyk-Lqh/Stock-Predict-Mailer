@@ -1,37 +1,23 @@
 # Stock-Predict-Mailer
 
-**Turn upstream forecasts into evidence-grounded reports, traceable evaluations, and reliable email notifications.**
+**A local workbench for stock research, forecast evaluation, and evidence-linked reports.**
 
 English · [简体中文](README.zh-CN.md)
 
 [![CI](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Predict-Mailer?label=version&color=2563eb)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/tags)
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
-[![Tests](https://img.shields.io/badge/tests-unittest-0ea5e9)](.github/workflows/ci.yml)
-[![Platforms](https://img.shields.io/badge/CI-Linux%20%7C%20Windows-64748b)](.github/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-22c55e)](CONTRIBUTING.md)
-[![Last commit](https://img.shields.io/github/last-commit/Yyk-Lqh/Stock-Predict-Mailer/main)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/commits/main/)
+[![Release](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Predict-Mailer?label=release&color=2563eb)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/tags)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![MIT license](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
 
-A local-first Python application for consuming model predictions, checking their contracts, and explaining them with clearly separated facts, inferences, limitations, and risks. Start with synthetic inputs and local `.eml` delivery; connect your own prediction provider, models, tools, and SMTP only when you choose.
+Run the sample from the CLI or open the console to ask stock questions, configure a workflow, and review its evidence and execution history. The project runs as a single-user service on the local loopback interface.
 
-[Quick start](#quick-start) · [Runtime flow](#runtime-flow) · [Capabilities](#capabilities) · [Status](#project-status) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
-
-## Why this project
-
-- **Grounded analysis.** Strict v1 inputs, explicit freshness checks, source-linked evidence, and visible degradation when optional agents fail.
-- **Reliable delivery.** A persistent outbox, idempotency, frozen message content and endpoints, bounded retries, and manual resolution of uncertain outcomes.
-- **Point-in-time evaluation.** Predeclare the target, metric, unit, reference, and calendar; match observations before scoring. Preview never writes a receipt.
-- **Private research workspace.** Versioned documents, independent cleaning and review, optional embeddings, and task-scoped access to evidence and archives.
-- **Operational control.** Read-only diagnostics, managed component lifecycle, encrypted backups, isolated restores, and fenced single-database migrations.
-
-This is a **single-user, loopback-only tool**, not an internet-facing multi-tenant service. The default analysis does not train a model or execute trades. Forecasts and confidence values are upstream claims, not a guarantee of investment returns.
+[Quick start](#quick-start) · [Runtime flow](#runtime-flow) · [Capabilities](#capabilities) · [Project status](#project-status) · [Development](#development) · [Documentation](#documentation)
 
 ## Quick start
 
 ### 1. Install
 
-Use Python **3.11+**, Git, and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+Install Git, Python 3.11 or later, and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```shell
 git clone https://github.com/Yyk-Lqh/Stock-Predict-Mailer.git
@@ -39,25 +25,21 @@ cd Stock-Predict-Mailer
 uv sync --locked
 ```
 
-### 2. Generate a report and simulated email
-
-```shell
-uv run stock-predict-mailer --config config/agent-example.toml run --send
-```
-
-The bundled configuration uses Mock predictions, deterministic analysis, and file transport. No API key, model download, or mailbox is required. The JSON output includes the report path, analysis status, and mail ID. `simulated` means an `.eml` file was written under `data/agent-local/sent/`; it does not mean an email was sent.
-
-Use `run` without `--send` to generate the report and enqueue delivery. Mock input changes over time; idempotency applies when the analysis and delivery identity are unchanged.
-
-### 3. Open the local console
+### 2. Open the console
 
 ```shell
 uv run stock-predict-mailer --config config/agent-example.toml console --port 8767
 ```
 
-Open [127.0.0.1:8767](http://127.0.0.1:8767). The console includes conversations, structured prediction input, execution progress, reports, knowledge tools, and forecast archives. Model-driven console tasks need a configured model; without one, tasks may fall back to a clearly marked deterministic report. The CLI demo remains independent.
+Open [127.0.0.1:8767](http://127.0.0.1:8767). Add a model in Settings and select a default model to run model-driven workflows. Keep the workspace path and encryption key together when moving an existing workspace. A console launched without `STOCK_PREDICT_MAILER_MASTER_KEY` uses a separate development database and local key. [Console guide](docs/control-console.md)
 
-Without `STOCK_PREDICT_MAILER_MASTER_KEY`, the console uses a separate development database and key. Preserve existing keys and workspace paths when changing configuration. See the [console guide](docs/control-console.md).
+### 3. Try the offline CLI demo
+
+```shell
+uv run stock-predict-mailer --config config/agent-example.toml run --send
+```
+
+The sample uses synthetic forecasts, deterministic analysis, and file delivery. It can run offline after installation. The command prints the analysis status, report path, and mail ID. A `simulated` receipt corresponds to a local `.eml` under `data/agent-local/sent/`. Omit `--send` to generate the report and enqueue delivery.
 
 ## Runtime flow
 

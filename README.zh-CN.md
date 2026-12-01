@@ -1,31 +1,17 @@
 # Stock-Predict-Mailer
 
-**将上游预测转化为有据可查的分析报告、时点评估与可靠邮件通知。**
+**本机股票研究、预测分析与可视化工作流。**
 
 [English](README.md) · 简体中文
 
 [![CI](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Predict-Mailer?label=version&color=2563eb)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/tags)
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
-[![Tests](https://img.shields.io/badge/tests-unittest-0ea5e9)](.github/workflows/ci.yml)
-[![Platforms](https://img.shields.io/badge/CI-Linux%20%7C%20Windows-64748b)](.github/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-22c55e)](CONTRIBUTING.md)
-[![Last commit](https://img.shields.io/github/last-commit/Yyk-Lqh/Stock-Predict-Mailer/main)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/commits/main/)
+[![Release](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Predict-Mailer?label=release&color=2563eb)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/tags)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![MIT license](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
 
-面向本机的 Python 应用：接收模型预测，严格校验输入，并将事实、推断、限制和风险分开说明。默认使用合成预测、确定性分析和本地 `.eml` 邮件文件；上游预测服务、模型、工具及 SMTP 均由你显式配置。
+Stock-Predict-Mailer 接收上游预测，将校验过的预测与授权资料转化为可追溯的报告、按时点评估和邮件通知。专业模式提供可视化流程，用于股票问答、资料研读和自定义研究任务。应用面向单用户工作区，仅监听本机回环地址。
 
-[快速开始](#快速开始) · [动态运行流程](#动态运行流程) · [核心能力](#核心能力) · [项目状态](#项目状态) · [文档导航](#文档导航) · [贡献指南](CONTRIBUTING.md#chinese) · [安全策略](SECURITY.md#chinese)
-
-## 为什么使用这个项目
-
-- **分析有依据：** 严格 v1 契约、时效门禁、来源证据与明确的降级状态。
-- **通知可追踪：** 持久化发件箱、幂等、冻结正文与端点、有界重试和不确定状态人工确认。
-- **评价遵守时点：** 事前声明目标、指标、单位、基准和日历，匹配观测后评分；预览不写回执。
-- **私有研究空间：** 资料版本、独立清洗与复核、可选 Embedding，以及按任务权限查询证据和档案。
-- **运行可管理：** 只读诊断、组件启停、加密备份、隔离恢复与有保护的单库迁移。
-
-这是**单用户、仅监听本机回环地址的工具**，不作为公网多租户服务。默认分析不训练模型，也不执行交易。预测和置信度是上游声明，不代表投资收益保证。
+[快速开始](#快速开始) · [文档导航](#文档导航)
 
 ## 快速开始
 
@@ -39,15 +25,13 @@ cd Stock-Predict-Mailer
 uv sync --locked
 ```
 
-### 2. 生成报告与模拟邮件
+### 2. 生成报告和模拟邮件
 
 ```shell
 uv run stock-predict-mailer --config config/agent-example.toml run --send
 ```
 
-示例配置使用 Mock、确定性分析和文件投递，不需要 API 密钥、下载模型或邮箱。JSON 输出包括报告路径、分析状态和邮件 ID。`simulated` 表示 `.eml` 写入 `data/agent-local/sent/`，没有向外发送邮件。
-
-去掉 `--send` 时仅生成报告并入队。Mock 输入会随时间变化；只有分析和投递身份相同的请求才适用重复去重。
+示例配置使用合成预测、确定性分析和文件投递，无需 API 密钥或邮箱。JSON 输出包含报告路径、分析状态和邮件 ID。出现 `simulated` 时，可在 `data/agent-local/sent/` 查看本地 `.eml` 文件。省略 `--send` 时，命令生成报告并将邮件加入队列。
 
 ### 3. 打开本机控制台
 
@@ -55,11 +39,7 @@ uv run stock-predict-mailer --config config/agent-example.toml run --send
 uv run stock-predict-mailer --config config/agent-example.toml console --port 8767
 ```
 
-访问 [127.0.0.1:8767](http://127.0.0.1:8767)，使用会话、结构化预测、执行进度、报告、知识库与预测归档。控制台的模型分析任务需要配置模型；未配置时可能退回明确标注的确定性报告，CLI 演示仍独立可用。
-
-在插件面板选择「从 GitHub 添加」，即可从公开仓库导入声明式数据导出插件。支持格式和仓库声明示例见[插件系统设计](docs/插件系统设计.md#12-从-github-添加声明式插件)。
-
-未设置 `STOCK_PREDICT_MAILER_MASTER_KEY` 时使用独立开发库与开发密钥。调整配置时保留已有密钥和工作区路径，详见[控制台手册](docs/control-console.md)。
+访问 [127.0.0.1:8767](http://127.0.0.1:8767)。在控制台的模型设置中添加可用的对话模型并设为默认，即可运行股票问答等模型驱动流程。使用示例配置试用时，控制台会在未设置 `STOCK_PREDICT_MAILER_MASTER_KEY` 的情况下使用独立开发库与配套密钥。访问已有加密工作区时，请使用原工作区路径和密钥。[控制台手册](docs/control-console.md)
 
 ## 动态运行流程
 

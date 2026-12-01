@@ -187,7 +187,7 @@ window.DesktopWorkbench = (() => {
         ['chart','report'].includes(type) ? {renderer:'string'} : type==='analysis' ? {model:'string',shared_model:'string',
           instruction:'string',instruction_mode:'string',strategy:'string',max_iterations:'number',template:'string',context:'string'} :
           {model:'string',binding:'string'};
-      const variable = NodeUI.variableTypes.includes(type) || typed && ['input','analysis','tool','knowledge'].includes(type);
+      const variable = NodeUI.variableTypes.includes(type) || typed && ['input','analysis','tool','knowledge','delivery'].includes(type);
       const config = variable ? clone(data.config || {}) : Object.fromEntries(Object.entries(fields)
         .filter(([key,kind])=>typeof data.config?.[key]===kind).map(([key]) => [key,data.config[key]]));
       if(type==='analysis' && !variable) {
@@ -2696,11 +2696,16 @@ window.DesktopWorkbench = (() => {
     archived = archivedId = null; archivedEvents = [];
   }
   function showRun(value,events,{restore = false,nodeId} = {}) {
+    const mail=events.findLast(event=>event.kind==='step' && event.status==='needs_input' && event.dialog);
+    const openMail=mail && value.status.state==='working' &&
+      !events.some(event=>event.seq>mail.seq && event.kind==='step' && event.step===mail.step) &&
+      (!restore || !archivedEvents.some(event=>event.request_id===mail.request_id));
     enterRunSurface();archived=value;archivedId=value.id;archivedEvents=events;
     if (!restore) {
       selected=(nodeId && nodeById(nodeId) ? nodeId : value.metadata?.workflow?.debug) || shownGraph().nodes[0]?.id || '';
       showCanvasPanel('inspector',true);
     }
+    if(openMail){selected=mail.step;selectedEdge=null;inspectorTab='runtime';showCanvasPanel('inspector',true);}
     deriveRuntime(task);updateWorkspaceTabs();renderCanvas();renderInspector();persistUI();
     if (['working', 'submitted'].includes(value.status.state)) scheduleArchive();
   }

@@ -183,7 +183,7 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
     for key in roots:
         if key not in starts:
             issues.append(issue("UNREACHABLE", "节点没有可达的上游，请连接到流程入口", node=key))
-    outputs = {key for key, node in nodes.items() if node.get("type") in (("output", "answer") if typed else ("report",))}
+    outputs = {key for key, node in nodes.items() if node.get("type") in (("output", "answer", "delivery") if typed else ("report",))}
     if typed and len(starts) == 1:
         entry = nodes[starts[0]].get("config", {})
         if any(name in entry for name in ("schedule", "webhook", "integration")):
@@ -322,6 +322,8 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
         finished = {cube for key in outputs for cube in on[key]}
         for key in domains:
             connected = {choice for _, edge in outgoing[key] for choice in choices(key, edge.get("output", "value"))}
+            if values.human_routes(nodes[key]) and nodes[key]["config"].get("dialog"):
+                connected.update(("skip", "timeout"))
             for port in domains[key] - connected:
                 issues.append(issue("OPEN_BRANCH", f"出口 {port} 尚未连接下游", severity="warning", node=key, output=port))
             for index, edge in outgoing[key]:

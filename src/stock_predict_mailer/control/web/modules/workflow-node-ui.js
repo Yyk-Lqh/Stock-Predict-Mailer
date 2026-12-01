@@ -100,7 +100,7 @@ window.WorkflowNodeUI = (() => {
   const label = kind => appearance.get(kind)?.label;
   function ports(node, variables) {
     const kind=node.data.type, cfg=node.data.config || {};
-    if (variables && kind === 'output' || !variables && kind === 'delivery') return [];
+    if (variables && kind === 'output' && !cfg.continue_flow || kind === 'delivery') return [];
     if (variables && kind==='human' && Array.isArray(cfg.actions)) {
       return [...cfg.actions.map(item=>({id:item.id,label:item.id.toUpperCase(),route:true})),
         {id:'timeout',label:'TIMEOUT',route:true},{id:'value',label:'输出',type:'object'},
@@ -2126,6 +2126,8 @@ window.WorkflowNodeUI = (() => {
     };
   }
   function outputSettings(host,graph,node,cfg,refs) {
+    const next=checkbox(host,'输出后继续执行',cfg.continue_flow);
+    next.dataset.configKey='continue_flow';
     const rows=[], changed=()=>host.dispatchEvent(new Event('input',{bubbles:true}));
     const title=reviewHeading(host,'输出变量',()=>append({name:'',type:'text',required:false}).name.focus(),'添加输出变量');
     const heading=title.querySelector('h4'), add=title.querySelector('button');
@@ -2206,7 +2208,7 @@ window.WorkflowNodeUI = (() => {
             throw Object.assign(Error('请选择上游变量'),{field:rows[index].row.querySelector('.workflow-review-value')});
         }
       }
-      return {format:'json',fields};
+      return {format:'json',fields,...(next.checked?{continue_flow:true}:{})};
     };
   }
   function humanSettings(host,cfg,refs,structure) {
@@ -2350,7 +2352,7 @@ window.WorkflowNodeUI = (() => {
           ids.add(item.id);
         }
       }
-      return {prompt,fields:fieldValues,wait_seconds,actions:specs,channel};
+      return {prompt,fields:fieldValues,wait_seconds,actions:specs,channel,...(config.dialog?{dialog:config.dialog}:{})};
     }
     return read;
   }
@@ -2872,6 +2874,12 @@ window.WorkflowNodeUI = (() => {
       graph.edges.some(edge=>edge.target===node.id && edge.input==='source'));
     if(knowledgeKinds.includes(kind))return knowledgeSettings(host,node,graph,config,cfg,refs);
     if(kind==='human')return humanSettings(host,config,refs,structure);
+    if(kind==='delivery'){
+      const source=refField(host,'邮件正文',refs,cfg.source,'text');
+      const recipient=refField(host,'收件邮箱',refs.filter(item=>item.kind==='human' && item.ref.endsWith('.recipient')),cfg.recipient,'text');
+      for(const [key,field] of Object.entries({source,recipient})){field.dataset.configKey=key;markRequired(field);}
+      return ()=>({source:source.value,recipient:recipient.value});
+    }
     if(kind==='output')return outputSettings(host,graph,node,config,refs);
     if(kind==='extract')return extractSettings(host,node,graph,config,refs,models);
     if(kind==='http')return httpSettings(host,node,graph,cfg,refs,options);
@@ -3098,7 +3106,7 @@ window.WorkflowNodeUI = (() => {
     const branch=configRows(config?.cases).flatMap(item=>configRows(item.conditions)).flatMap(item=>[
       item.source,item.compare_ref,item.matchRaw?.trim().match(/^\{\{\s*([\w-]+\.[\w-]+)\s*\}\}$/)?.[1]]);
     const loop=configRows(config?.conditions).flatMap(item=>[item.source,item.compare_ref]).filter(ref=>typeof ref==='string' && !ref.startsWith('local.'));
-    return [config?.source,config?.context,config?.allowed_tools,config?.vision?.source,config?.body?.source,config?.pipeline?.filter?.ref,...branch,...loop,...configRows(config?.variables).map(row=>row.source),...configRows(config?.sources),
+    return [config?.source,config?.recipient,config?.context,config?.allowed_tools,config?.vision?.source,config?.body?.source,config?.pipeline?.filter?.ref,...branch,...loop,...configRows(config?.variables).map(row=>row.source),...configRows(config?.sources),
       ...configRows(config?.groups).flatMap(group=>configRows(group.sources)),
       ...[...configRows(config?.entries),...configRows(config?.bindings),...configRows(config?.fields),...configRows(config?.assignments)].map(entry=>entry.source),...templates.flatMap(value=>
       Array.from(String(value || '').matchAll(/\{\{\s*([\w-]+\.[\w-]+)\s*\}\}/g),match=>match[1])),...jinja].filter(Boolean);
@@ -3254,7 +3262,9 @@ window.WorkflowNodeUI = (() => {
     const request=events.findLast(event=>event.kind==='step' && event.status==='needs_input');
     if(!request || events.some(event=>event.seq>request.seq && event.kind==='step' && event.step===request.step))return;
     const form=element('form','workflow-human-action');
-    text(form,'strong',request.label+' · 等待用户处理');
+    const dialog=request.dialog?element('dialog','plugin-dialog workflow-mail-dialog'):null;
+    if(dialog)dialog.setAttribute('aria-label',request.label);
+    text(form,'strong',dialog?request.label:request.label+' · 等待用户处理');
     if(request.actions)window.WorkflowCanvasUI.markdown(text(form,'div',''),request.prompt);
     else text(form,'p',request.prompt);
     if(Number.isFinite(request.expires_at)) {
@@ -3263,8 +3273,11 @@ window.WorkflowNodeUI = (() => {
     }
     const fields=request.fields.map(spec=>{
       const json=['object','list'].includes(spec.type);
-      const field=control(form,spec.label || spec.name,json || request.actions && spec.type==='text'?'textarea':spec.type==='boolean'?'select':'input','',
+      const field=control(form,spec.label || spec.name,json || !dialog && request.actions && spec.type==='text'?'textarea':spec.type==='boolean'?'select':'input','',
         spec.type==='boolean'?{'':'请选择',true:'是',false:'否'}:null);
+      if(request.dialog==='mail_recipient'){
+        field.type='email';field.autocomplete='email';field.maxLength=254;field.autofocus=true;
+      }
       if(spec.type==='number'){field.type='number';field.step='any';}
       if(spec.default!==undefined && field.tagName!=='SELECT')field.placeholder=json?JSON.stringify(spec.default):String(spec.default);
       if(spec.type==='boolean' && spec.default!==undefined)field.value=String(spec.default);
@@ -3276,6 +3289,7 @@ window.WorkflowNodeUI = (() => {
     for(const item of request.actions || [{label:fields.length?'提交并继续':'确认并继续',style:'primary'}]){
       const button=text(buttons,'button',item.label,'workflow-response-button '+item.style);
       button.type='submit';button.dataset.action=item.id || '';
+      if(dialog && item.id==='skip')button.formNoValidate=true;
     }
     const actions=[...buttons.children];
     const feedback=text(form,'p','','warn');feedback.setAttribute('role','status');
@@ -3285,17 +3299,25 @@ window.WorkflowNodeUI = (() => {
       if(action.disabled)return;
       feedback.textContent='';
       const values={};
-      for(const {spec,field,json} of fields) {
+      for(const {spec,field,json} of action.formNoValidate?[]:fields) {
         if(field.value==='')continue;
         try {values[spec.name]=json?JSON.parse(field.value):spec.type==='number'?field.valueAsNumber:
           spec.type==='boolean'?field.value==='true':field.value;}
         catch (_) {feedback.textContent=`${spec.label || spec.name} 的 JSON 格式无效`;field.focus();return;}
       }
       for(const button of actions)button.disabled=true;
-      try {await submit({node:request.step,request_id:request.request_id,values,...(request.actions?{action:action.dataset.action}:{})});feedback.textContent='已提交，等待流程继续。';}
+      try {
+        await submit({node:request.step,request_id:request.request_id,values,...(request.actions?{action:action.dataset.action}:{})});
+        feedback.textContent='已提交，等待流程继续。';
+        dialog?.close();
+      }
       catch (error) {feedback.textContent=error.message;for(const button of actions)button.disabled=false;}
     };
-    host.append(form);
+    if(!dialog){host.append(form);return;}
+    const reopen=text(host,'button',request.label,'btn');reopen.type='button';
+    reopen.onclick=()=>dialog.showModal();
+    dialog.append(form);host.append(dialog);
+    queueMicrotask(()=>{if(dialog.isConnected && reopen.checkVisibility() && !dialog.open)dialog.showModal();});
   }
   return {groups, icon, modelChip, modelSettings, agentFeatures, llmOutputList, agentStrategies, toolBadge, label, appearance, isVariable, flowName, needsLibrary, knowledgeKinds, knowledgeCard, variableTypes, sourceTypes, branched, branchSummary, ports, inputPorts, outputs,
     defaults, summary, settings, types, typeMatches, references, acceptsReference, upstream, edgeField, toolEvent, humanAction, runFields, scheduleDefaults, triggerLabel,

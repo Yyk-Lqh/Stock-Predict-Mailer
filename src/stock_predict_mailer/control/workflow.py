@@ -10,6 +10,7 @@ from ..plugins.registry import renderer_options
 from . import (
     workflow_agent,
     workflow_database,
+    workflow_delivery,
     workflow_http,
     workflow_llm,
     workflow_stock,
@@ -267,6 +268,7 @@ def validate_graph(raw, engine, settings, *, debug=None):
         graph_error("此节点不可单测", debug)
     if dataflow:
         workflow_values.validate_references(nodes, order, parents, bound)
+        workflow_delivery.validate_graph(graph, debug)
     if sum(node["data"]["type"] == "delivery" for node in nodes.values()) > 1:
         graph_error("整图最多一个邮件交付节点")
     if len(json.dumps(graph, ensure_ascii=True)) > 32_768:

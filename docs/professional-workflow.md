@@ -1,5 +1,7 @@
 # 桌面专业模式工作流
 
+[2026-12-01 逐节点验收](professional-workflow-acceptance.md) 覆盖 29 种节点、3 种自动触发、5 种兼容卡片和 5 个预测内置工具变体，并附复跑结果和截图。
+
 ## 数据契约、入口和交付
 
 ### 节点版本规则
@@ -118,12 +120,19 @@ uv run python scripts/build_console.py
 uv run python scripts/build_console.py --check --check-budget
 uv run python -m unittest discover -s tests -p 'test_workflow*.py'
 uv run python -m unittest discover -s tests -p test_runtime_lifecycle.py
+uv run ruff check src/stock_predict_mailer src/mcp_server tests scripts
 uv run python tests/browser_console_fixture.py --port 8768
 ```
 
 用 gstack `/browse` 打开 `http://127.0.0.1:8768`，通过 `eval tests/browser_workflow_transform.js` 开始文件、模板与列表流程。在每个截图阶段读取 `window.workflowTransformQA`，将阶段名赋给 `window.workflowTransformContinue`。到达 `reload` 时刷新并再次执行脚本。
 
 夹具使用临时数据库和合成文件。知识检索场景可加 `--workflow-knowledge-fixtures`，并运行 `tests/browser_workflow_knowledge.js`。页面地址带 `?knowledge=multi` 时，脚本改用项目多库检索，检查本次运行中传给 LLM 的实际引用。模型和工具场景可用 `--llm-schema-port`、`--classifier-provider-port` 或 `--agent-provider-port` 启动各自的回环桩，每个场景使用独立夹具。
+
+- HTTP 请求及参数提取使用 `python tests/browser_workflow_http_fixture.py --port 20181`。用 gstack `/browse` 打开本机地址并 `eval tests/browser_workflow_request_nodes.js`。读取 `window.workflowRequestQA.stage`，将阶段写到 `window.workflowRequestContinue`。遇到 `reload` 时刷新并重新执行脚本，直到 `completed`。夹具在收到实际请求后回显测试 Header，并模拟 503 验证重试和异常出口。
+- 人工等待、预测归档和报告回放使用 `python tests/browser_console_fixture.py --port 18794 --forecast-fixtures`。执行 `tests/browser_workflow_lifecycle.js`，查询 `window.workflowLifecycleQA.stage`。在 `reload` 刷新后再次执行。`passed` 回执包含图表数、归档 ID 和 `simulated` 邮件状态。
+- 预测设置检查使用 `tests/browser_workflow_prediction_panels.js`。每到一个节点，读 `window.predictionPanelsQA.stage` 后截图，将节点 ID 赋给 `window.predictionPanelsContinue`，直到 `passed`。该用例从实际目录加载模板、数据库和内置工具。
+- 旧卡片使用任一全新的回环控制台。执行 `tests/browser_workflow_migration.js`，查询 `window.legacyNodesQA.stage`。在 `reload` 刷新后再次执行，到 `restored` 时已核对草稿的原节点位置、配置、连线和修复入口。
+- Windows 上如果 gstack 无法自动启动，可按已安装的 Windows 版本从 `browse/dist` 启动其 `server-node.mjs` 和随附的 `bun-polyfill.cjs`，为每组设置独立 `BROWSE_STATE_FILE`，待状态文件生成后使用 `browse.exe`。工作流 API 测试需要能访问回环端口，预测夹具需要在临时目录创建硬链接。
 
 本次工作区的 `.gstack/dify-workflow-audit/report.md` 记录逐节点结果，并链接官方参考与浏览器截图。配置、运行和回放通过情况按各用例列出，视觉对照仍有项目界面差异或参考缺口。
 
@@ -162,6 +171,18 @@ uv run python tests/browser_console_fixture.py --port 8768
 | 自定义与已训练模型卡片 | 名称、说明、旧条件、模型版本 | 本机浏览器图配置，已训练模型来自注册表 | 草稿 |
 
 ## 系统流程和实际运行
+
+「股票问答 Agent」是专业模式流程目录中的内置模板，也可从画布另存副本。选择「在对话中使用」，输入证券代码和问题，例如「600519.SH 下一交易日怎么看？请画收盘走势图」。ReAct Agent 使用本轮所选或继承的模型，按需调用只读的「行情插件 · 沪深日线」，查询工作区配置的行情源。支持沪深证券代码及交易所后缀，最多取最近 20 个已收盘日。选择出图时，控制台将真实收盘序列绘制为历史走势图，图和回复可在运行历史中回看。
+
+「股票综合研究」也是内置模板。选择「在对话中使用」，可让模型自动分流，也可在补充参数中选择行情研判、资料研读、综合研究或概念解释。比如选择「综合研究」，输入「结合已处理公告和近期收盘价，分析 600519.SH 下一交易日可能的情景」，再选择资料范围、可选文档和出图选项。
+
+综合路径调用行情插件、检索所选范围的默认知识库，并可筛选、读取和逐份提取最多两份文档的片段。流程汇合证据交给 Agent 作答，并记录行情日期、知识库引用和文件来源。选择人工确认时，流程在调用模型和读取研究证据前暂停。历史行情图和回答可在运行记录中回看。内置版本默认使用 Ultra 推理强度。另存的自定义流程在运行完整路径时可在对话中选择 Ultra。
+
+研究回答和证据生成后会询问是否发送邮件。选择「需要发送」后，填写一个在邮件设置中授权的收件邮箱，再点击「发送邮件」。邮件正文包含本轮问题和研究回答，发送回执显示在本次运行中。选择不用发送、取消发送或等待超时，流程保留研究结果。实际投递使用工作区设置的 SMTP 或 MCP 邮件服务，文件模式只在本机生成模拟投递记录。
+
+行情停用、来源无数据或标的不明确时，Agent 会说明限制。要执行实际的问答和插件决策，需要配置可用的对话模型。模板使用历史价格进行条件分析，图表展示实际取得的历史价格。
+
+从流程目录打开「系统分析流程」时，预测节点显示各自的设置。归档、检索和邮件显示本轮执行条件，主分析沿用新版 Agent 面板。端口以预测任务、已校验的预测与事实、分析结果、分析报告和交付回执标注。节点名称和支持的执行策略可在「节点设置」修改。系统模板及旧运行按原来的节点 ID 和连线读取。
 
 系统模板走现有编排器。资料入口完成后校验预测、上下文与来源。满足条件时依次归档预测、检索私有资料和调用授权 MCP，再交给主 Agent。子 Agent 仅在编排器作出委派决定时加入，并按预测、风险或建议的实际事件顺序串行显示。存在子任务结果才汇总，随后生成图表和报告。邮件是报告提交后的授权步骤。旧任务仍从原事件和产物回放，发生在版本化之前的任务显示「旧任务 · 无图版本」。
 

@@ -95,32 +95,32 @@ See the [workflow acceptance record](docs/professional-workflow-acceptance.md) f
 
 ## Development
 
+The full suite uses optional research, knowledge, and integration dependencies. CI runs `unittest` on Linux and Windows, including an agent-only configuration.
+
 ```shell
 uv sync --all-extras --locked
 uv run ruff check src/stock_predict_mailer src/mcp_server tests scripts
 uv run python -m unittest discover -s tests -v
 uv run python scripts/build_console.py --check --check-budget
+uv run python scripts/build_schema_catalog.py --check
 ```
 
-Tests use `unittest`. CI covers Linux and Windows, Python 3.11/3.13 full environments, and environments without research dependencies. Optional-dependency installation is required for the full suite. Keep generated `control/web/memory.js` synchronized using `scripts/build_console.py`.
+For workflow changes, run `uv run python -m unittest discover -s tests -p 'test_workflow*.py'`. Regenerate `control/web/memory.js` with `uv run python scripts/build_console.py` after editing console modules. The [workflow guide](docs/professional-workflow.md#本机复跑) documents local browser fixtures. The [desktop delivery check](docs/desktop-delivery-validation.md) bundles verification and saves local step logs.
 
-For one local entry point, run `uv run --locked --all-extras python scripts/check_desktop_delivery.py --full`. Omit `--full` for static checks. Each run stops on the first failure and keeps step logs and a JSON summary under the ignored `.tmp/desktop-delivery/` directory. See [desktop delivery validation](docs/desktop-delivery-validation.md) for isolated gstack browser fixtures, OS-privilege skips, and actual results.
-
-The distribution/CLI is `stock-predict-mailer`, the import package is `stock_predict_mailer`, and environment variables use `STOCK_PREDICT_MAILER_`. Follow the [contribution guide](CONTRIBUTING.md) for checks, naming, synthetic fixtures, and PR requirements.
+The distribution and CLI name is `stock-predict-mailer`, the import package is `stock_predict_mailer`, and environment variables use the `STOCK_PREDICT_MAILER_` prefix.
 
 ## Documentation
 
-- **Start here:** [documentation index](docs/README.md), [input contracts](docs/interfaces.md), [frontend handoff](docs/frontend-handoff.md).
-- **Understand the flow:** [runtime architecture](docs/runtime-flow.md), [current roadmap](docs/optimization-roadmap.md).
-- **Operate safely:** [security policy](SECURITY.md), [migration preflight](docs/migration-preflight.md), [schema rehearsal](docs/schema-planning.md).
-- **Explore history:** [legacy README](docs/legacy-readme.md), [remote integration record](docs/remote-update-2026-11-15.md).
+- [Documentation index](docs/README.md) · [Input contracts](docs/interfaces.md) · [Console API](docs/control-api.md)
+- [Professional workflows](docs/professional-workflow.md) · [Architecture and runtime stages](docs/runtime-flow.md)
+- [Lifecycle and service status](docs/runtime-lifecycle.md) · [Migration preflight](docs/migration-preflight.md) · [Database migration](docs/database-migration.md)
 
-Some detailed operational manuals are currently Chinese. Both landing pages link to the same source documents so their behavior stays aligned.
+Both README editions link to the same guides. Some detailed manuals are currently in Chinese.
 
 ## Community and support
 
-Read [Contributing](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) before participating. Use [Issues](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/issues) for reproducible bugs or scoped proposals. Follow [Security](SECURITY.md) for sensitive reports; never publish credentials or private datasets in an issue.
+Read [Contributing](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Use [Issues](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/issues) for reproducible bugs and scoped proposals. Send sensitive reports through the [security policy](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE) · Copyright © 2026 Yyk-Lqh. Preserve third-party notices and any separate data/model terms. The canonical English license remains unchanged; a [Chinese reference translation](LICENSE.zh-CN.md) is available.
+[MIT](LICENSE) · Copyright © 2026 Yyk-Lqh. Preserve third-party notices and separate data or model terms. [Chinese reference translation](LICENSE.zh-CN.md)

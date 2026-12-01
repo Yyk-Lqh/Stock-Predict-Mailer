@@ -11,7 +11,7 @@
 
 Stock-Predict-Mailer 接收上游预测，将校验过的预测与授权资料转化为可追溯的报告、按时点评估和邮件通知。专业模式提供可视化流程，用于股票问答、资料研读和自定义研究任务。应用面向单用户工作区，仅监听本机回环地址。
 
-[快速开始](#快速开始) · [工作流与运行路径](#工作流与运行路径) · [功能与边界](#功能与边界) · [文档导航](#文档导航)
+[快速开始](#快速开始) · [工作流与运行路径](#工作流与运行路径) · [功能与边界](#功能与边界) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
 
 ## 快速开始
 
@@ -87,34 +87,32 @@ uv run stock-predict-mailer --config config/agent-example.toml doctor
 uv run stock-predict-mailer --config config/agent-example.toml runtime status console
 ```
 
-## 开发
+## 开发与验证
+
+当前包版本为 **0.6.0**。CI 在 Linux 和 Windows 上覆盖 Python 3.11 与 3.13 的完整依赖环境，并单独检查基础依赖环境。以下命令安装开发依赖、运行检查和测试，并校验控制台资源及接口契约目录。
 
 ```shell
-uv sync --all-extras --locked
+uv sync --locked --all-extras
 uv run ruff check src/stock_predict_mailer src/mcp_server tests scripts
+uv run python -m unittest discover -s tests -p 'test_workflow*.py' -v
 uv run python -m unittest discover -s tests -v
 uv run python scripts/build_console.py --check --check-budget
+uv run python scripts/build_schema_catalog.py --check
 ```
 
-使用 `unittest`。CI 覆盖 Linux/Windows 的 Python 3.11/3.13 完整环境，以及不安装研究依赖的环境。全量测试需安装可选依赖。通过 `scripts/build_console.py` 同步生成的 `control/web/memory.js`。
-
-统一本地入口为 `uv run --locked --all-extras python scripts/check_desktop_delivery.py --full`；省略 `--full` 只执行静态检查。首个步骤失败后停止，逐步日志和 JSON 汇总保存在被忽略的 `.tmp/desktop-delivery/`。独立 gstack 浏览器夹具、系统权限跳过及实际结果见[桌面交付验收](docs/desktop-delivery-validation.md)。
-
-发行名和命令为 `stock-predict-mailer`，导入名为 `stock_predict_mailer`，环境变量使用 `STOCK_PREDICT_MAILER_` 前缀。检查、命名、合成测试资料及 PR 要求见[贡献指南](CONTRIBUTING.md#chinese)。
+修改控制台模块后，运行 `uv run python scripts/build_console.py` 更新生成的 `control/web/memory.js`。工作流浏览器验收使用临时工作区和合成服务。统一的桌面验收入口为 `uv run --locked --all-extras python scripts/check_desktop_delivery.py --full`，省略 `--full` 运行静态检查。[桌面交付验收](docs/desktop-delivery-validation.md) · [真实服务联调记录](docs/real-integration-validation.md)
 
 ## 文档导航
 
-- **入门：** [文档索引](docs/README.md#chinese)、[输入契约](docs/interfaces.md)、[前端交接](docs/frontend-handoff.md)。
-- **理解运行：** [流程与架构](docs/runtime-flow.md#chinese)、[优化路线](docs/optimization-roadmap.md)。
-- **日常运维：** [安全策略](SECURITY.md#chinese)、[迁移预检](docs/migration-preflight.md)、[结构演练](docs/schema-planning.md)。
-- **历史记录：** [原研究工具说明](docs/legacy-readme.md)、[远程集成记录](docs/remote-update-2026-11-15.md)。
-
-部分专题手册目前仅提供中文；中英文首页链接同一份行为依据，避免两套说明漂移。
+- **安装与日常操作** · [文档索引](docs/README.md#chinese) · [控制台手册](docs/control-console.md) · [本地运行手册](docs/本地运行手册.md)
+- **工作流与集成** · [专业模式手册](docs/professional-workflow.md) · [专业模式验收](docs/professional-workflow-acceptance.md) · [输入契约](docs/interfaces.md) · [控制台 API](docs/control-api.md)
+- **资料与预测** · [知识库](docs/private-knowledge.md) · [预测归档](docs/forecast-evaluation.md) · [原研究工具](docs/legacy-readme.md)
+- **运维** · [邮件与运行](docs/mail-and-running.md) · [生命周期](docs/runtime-lifecycle.md) · [备份与恢复](docs/workspace-backup.md) · [数据库迁移](docs/database-migration.md)
 
 ## 社区与支持
 
-参与前阅读[贡献指南](CONTRIBUTING.md#chinese)与[行为准则](CODE_OF_CONDUCT.md#chinese)。通过 [Issues](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/issues) 报告可复现问题或提出范围明确的建议。敏感问题按[安全策略](SECURITY.md#chinese)联系，不在公开 Issue 发布凭据或私有资料。
+参与前请阅读[贡献指南](CONTRIBUTING.md#chinese)和[行为准则](CODE_OF_CONDUCT.md#chinese)。使用 [Issues](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/issues) 提交可复现问题或范围明确的建议。敏感报告按[安全策略](SECURITY.md#chinese)处理。
 
 ## 许可证
 
-[MIT](LICENSE) · Copyright © 2026 Yyk-Lqh。第三方声明及数据/模型的独立条款仍需保留。英文许可原文保持不变，另提供[中文参考译文](LICENSE.zh-CN.md)。
+[MIT](LICENSE) · Copyright © 2026 Yyk-Lqh。第三方声明及数据和模型的独立条款仍适用。另附[中文参考译文](LICENSE.zh-CN.md)。

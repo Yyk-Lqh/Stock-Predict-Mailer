@@ -14066,7 +14066,9 @@ window.WorkflowChat = (() => {
     failed:'失败', skipped:'已跳过', canceled:'已取消', degraded:'已降级', waiting:'等待执行', needs_input:'等待用户处理'};
   const reachedStates = new Set(['running', 'needs_input', 'completed', 'degraded', 'failed', 'canceled']);
   const flows = new Map(), workspaces = new Map(), runs = new Map(), articles = new Map();
+  const replyTargets = new WeakMap(), reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let root, directoryRoot, shortcut, canvasShortcut, current = '', fields = {}, timer, catalogRequest, identity = '', failedCatalog = '';
+  let replyFrame = 0;
   let typedInputs, cardMenu;
   let stopSpeech;
   const mk = (tag, className) => Object.assign(document.createElement(tag), {className:className || ''});
@@ -14728,7 +14730,7 @@ window.WorkflowChat = (() => {
     try {
       const task = await api(path(id, '/runs'), 'POST', outgoing.body, undefined, context);
       if (context.key !== memoryKey || taskMode(task) !== mode || task.metadata?.workflow?.flow?.id !== id) return;
-      accept(receiptOf(task), id);
+      accept(receiptOf(task), id).animateReplies = true;
       if (!data.ids.includes(task.id)) data.ids.push(task.id);
       data.ids = data.ids.slice(-20);
       if (outgoing.fromDraft && data.draft.message.trim() === outgoing.body.message) data.draft.message = '';
@@ -14819,7 +14821,10 @@ window.WorkflowChat = (() => {
     if (matches(id) && pending.some(tid => {
       const entry = runs.get(tid);
       return !entry?.unavailable && (!entry?.task || !terminal(entry.task.status.state) || !entry.drained);
-    })) schedule(pending.some(tid => runs.get(tid)?.error) ? 2300 : 650);
+    })) {
+      const delay = pending.some(tid => runs.get(tid)?.task?.status.state !== 'needs_input') ? 300 : 650;
+      schedule(pending.some(tid => runs.get(tid)?.error) ? 2300 : delay);
+    }
   }
   function schedule(delay = 650) { clearTimeout(timer); timer = setTimeout(watch, delay); }
   function resume(id) {
@@ -14843,7 +14848,7 @@ window.WorkflowChat = (() => {
       if (context.key === memoryKey && matches(id)) { renderThread(); renderHistory(); }
     }
   }
-  function trace(entry, host, opened) {
+  function trace(entry, host, opened, generating) {
     const task = entry.task, graph = task.metadata.workflow.graph, events = [...entry.events.values()].sort((a,b) => a.seq - b.seq);
     const nodes = new Map(), reached = new Set();
     const specs = new Map((graph?.nodes || []).flatMap(node => [[node.id,node.data],[node.data.actualKey,node.data]]));
@@ -14906,12 +14911,68 @@ window.WorkflowChat = (() => {
       }
       li.append(details); list.append(li);
     }
+    const thinking = ['submitted', 'working', 'running'].includes(task.status.state);
+    const title = thinking ? (generating ? '正在生成回复' : '正在思考') : '执行时间线';
     if (list.children.length) {
-      const outer = mk('details', 'wfchat-trace'); outer.open = !opened.has('trace-closed');
-      outer.ontoggle = () => remember('trace-closed', !outer.open);
-      text(outer, 'summary', '执行时间线 · '+list.children.length+' 个节点');
+      const outer = mk('details', 'wfchat-trace');
+      const closed = read('trace.' + entry.id)?.['trace-closed'];
+      outer.open = closed === undefined ? thinking && !generating : !closed;
+      const summary = text(outer, 'summary', title+' · '+list.children.length+' 个节点');
+      summary.onclick = () => remember('trace-closed', outer.open);
       outer.append(list); host.append(outer);
+    } else if (thinking) {
+      text(host, 'p', title + '…', 'hint wfchat-trace');
     }
+  }
+  function scheduleReplyFrame() {
+    if (!replyFrame && active() && el('messages').querySelector('[data-typing]')) {
+      replyFrame = requestAnimationFrame(revealReplies);
+    }
+  }
+  function revealReplies() {
+    replyFrame = 0;
+    if (!active()) return;
+    const thread = el('thread'), atEnd = thread.scrollHeight - thread.clientHeight - thread.scrollTop < 48;
+    for (const body of thread.querySelectorAll('pre[data-typing]')) {
+      const target = replyTargets.get(body), content = body.firstChild;
+      if (reducedMotion.matches) content.data = target;
+      else content.appendData(String.fromCodePoint(target.codePointAt(content.length)));
+      if (content.length === target.length) body.removeAttribute('data-typing');
+    }
+    if (atEnd && !state().viewing) thread.scrollTop = thread.scrollHeight;
+    scheduleReplyFrame();
+  }
+  function collectReplies(entry, data) {
+    const replies = new Map(), activeRun = !terminal(entry.task.status.state);
+    for (const event of entry.events.values()) {
+      if (event.kind === 'workflow_reply') replies.set(event.node, event);
+      if (event.kind === 'workflow_reply_reset') replies.delete(event.node);
+      if (activeRun && event.kind === 'workflow_reply_delta') {
+        const previous = replies.get(event.node);
+        replies.set(event.node, {...event, format:'text', partial:true, value:(previous?.value || '') + event.delta});
+      }
+    }
+    for (const output of [...(data?.workflow_replies || []), ...(data?.workflow_outputs || [])]) {
+      replies.set(output.node || output.label, output);
+    }
+    return replies;
+  }
+  function renderReply(entry, host, key, reply, readonly) {
+    const result = mk('section', 'wfchat-output');
+    text(result, 'strong', reply.label);
+    const isText = reply.format !== 'json';
+    const value = String((isText ? reply.value : JSON.stringify(reply.value, null, 2)) ?? '');
+    const animate = isText && !readonly && entry.animateReplies && !reducedMotion.matches;
+    entry.replyBodies ??= new Map();
+    const body = entry.replyBodies.get(key) || mk('pre');
+    entry.replyBodies.set(key, body);
+    body.classList.toggle('wfchat-answer', isText);
+    if (!animate || !value.startsWith(body.textContent)) body.textContent = animate && reply.partial ? '' : value;
+    if (!body.firstChild) body.append(document.createTextNode(''));
+    replyTargets.set(body, value);
+    body.toggleAttribute('data-typing', animate && body.textContent !== value);
+    result.append(body);
+    host.append(result);
   }
   async function showTaskReport(id, context, current) {
     const {layer, body} = dialog('分析报告');
@@ -14941,9 +15002,9 @@ window.WorkflowChat = (() => {
     articles.set(id, currentArticle);
     const signature = JSON.stringify([task?.status, entry.cursor, entry.error, entry.canceling, readonly, entry.input, receipt?.summary]);
     if (currentArticle.dataset.signature === signature) return currentArticle;
+    const traceFocused = currentArticle.contains(document.activeElement) && document.activeElement.matches('.wfchat-trace > summary');
     const opened = new Set(Object.entries(read('trace.' + id) || {}).filter(([, open]) => open).map(([step]) => step));
     for (const node of currentArticle.querySelectorAll('details[data-step][open]')) opened.add(node.dataset.step);
-    if (currentArticle.querySelector('.wfchat-trace:not([open])')) opened.add('trace-closed');
     currentArticle.dataset.signature = signature; currentArticle.dataset.run = id;
     currentArticle.replaceChildren();
     const bubble = mk('div', 'wfchat-message');
@@ -14958,6 +15019,7 @@ window.WorkflowChat = (() => {
     currentArticle.append(bubble);
     if (entry.error) text(currentArticle, 'p', '读取或操作中断 · ' + entry.error, 'warn');
     if (!task) return currentArticle;
+    entry.animateReplies ??= !readonly && !terminal(task.status.state);
     const version = receipt.version?.slice(0, 10) || '旧版本';
     const progress = mk('div', 'wfchat-execution');
     const head = mk('header', 'wfchat-run-head');
@@ -14969,18 +15031,12 @@ window.WorkflowChat = (() => {
       const stop = button('取消运行', () => cancel(entry)); stop.disabled = Boolean(entry.canceling); head.append(stop);
     }
     progress.append(head);
-    trace(entry, progress, opened);
+    const data = task.artifacts?.[0]?.parts?.[0]?.data;
+    const analysis = data?.analysis, replies = collectReplies(entry, data);
+    trace(entry, progress, opened, [...replies.values()].some(reply => reply.partial));
     if(!readonly)WorkflowNodeUI.humanAction(progress,task,[...entry.events.values()].sort((a,b)=>a.seq-b.seq),
       values=>api('tasks/'+encodeURIComponent(id)+'/continue','POST',values,undefined,scope()));
-    const data = task.artifacts?.[0]?.parts?.[0]?.data;
-    const analysis = data?.analysis;
-    const replies = data?.workflow_replies ?? [...entry.events.values()].filter(event=>event.kind==='workflow_reply').sort((a,b)=>a.seq-b.seq);
-    for (const reply of replies) {
-      const result=mk('section','wfchat-output');
-      text(result,'strong',reply.label);
-      text(result,'pre',reply.value);
-      progress.append(result);
-    }
+    for (const [key, reply] of replies) renderReply(entry, progress, key, reply, readonly);
     if (!analysis) for (const event of entry.events.values()) {
       if (event.kind !== 'chart' || !event.svg) continue;
       const chart = mk('figure', 'wfchat-output');
@@ -14993,13 +15049,6 @@ window.WorkflowChat = (() => {
       text(result, 'strong', (analysis.prediction?.subject || '分析')+' · '+(analysis.status === 'degraded' ? '报告已生成，分析存在降级' : '报告已生成'));
       result.append(button('打开报告', () => showTaskReport(entry.id, scope(), () => matches(entry.flowId)), 'btn'));
       progress.append(result);
-    } else if (data?.workflow_outputs) {
-      for (const output of data.workflow_outputs) {
-        const result=mk('section','wfchat-output');
-        text(result,'strong',output.label);
-        text(result,'pre',output.format==='json'?JSON.stringify(output.value,null,2):output.value);
-        progress.append(result);
-      }
     } else if (task.status.state === 'failed') {
       const error = task.metadata.error;
       text(progress, 'p', error?.message || '执行失败，请查看节点时间线。', 'warn');
@@ -15017,6 +15066,7 @@ window.WorkflowChat = (() => {
       progress.append(actions);
     }
     currentArticle.append(progress);
+    if (traceFocused) progress.querySelector('.wfchat-trace > summary')?.focus({preventScroll:true});
     return currentArticle;
   }
   function renderThread({forceBottom = false, restore = false} = {}) {
@@ -15039,6 +15089,7 @@ window.WorkflowChat = (() => {
     if (restore && !data.viewing && Number.isFinite(data.scroll)) thread.scrollTop = data.scroll;
     else if (forceBottom || (!data.viewing && atEnd && !restore)) thread.scrollTop = thread.scrollHeight;
     else thread.scrollTop = restore ? (data.viewing ? 0 : thread.scrollHeight) : scroll;
+    scheduleReplyFrame();
   }
   function renderHistory() {
     const data = state(), host = el('history'), ids = [...new Set([...data.ids.slice().reverse(), ...data.history])];

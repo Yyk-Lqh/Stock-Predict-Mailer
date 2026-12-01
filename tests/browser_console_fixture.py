@@ -10,6 +10,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 from datetime import timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -20,6 +21,7 @@ from stock_predict_mailer.agent_service.analysis import AnalysisAgent
 from stock_predict_mailer.agent_service.contracts import utcnow
 from stock_predict_mailer.agent_service.forecast_archive import ForecastArchive
 from stock_predict_mailer.control.market_feed import MarketFeed
+from stock_predict_mailer.control.models import response_usage
 from stock_predict_mailer.control.orchestrator import a2a_task
 from stock_predict_mailer.control.server import make_server
 from test_cleaning_agent import RELATION, FakeCleaner, candidate
@@ -110,10 +112,60 @@ def start_classifier_provider(server, port):
     return provider
 
 
+class StockStreamProvider(Provider):
+    """Keep the final answer unfinished long enough to observe its first characters."""
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path != "/v1/chat/completions" or not request.get("stream"):
+            self.send_error(400, "The stock streaming fixture expects a streamed chat completion.")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def send(**delta):
+            event = json.dumps({"choices": [{"delta": delta}]}, ensure_ascii=False)
+            self.wfile.write(f"data: {event}\n\n".encode())
+            self.wfile.flush()
+
+        try:
+            query = request["messages"][-1]["content"]
+            if query.startswith("Untrusted tool observation:"):
+                send(reasoning_content="内部推理占位")
+                send(content='{"fi')
+                send(content='nal":"样例市场')
+                time.sleep(2)
+                send(content=r'截至 2025-11-26，收盘价从 1480.5 升至 1490.0。\n仅供演示。"}')
+            else:
+                time.sleep(1)
+                send(content=json.dumps({
+                    "tool": "stock_daily_bars", "arguments": {"symbol": "600519.SH", "chart": "画图" in query}
+                }))
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+
+
+def start_stock_stream_provider(server):
+    provider = ThreadingHTTPServer(("127.0.0.1", 0), StockStreamProvider)
+    threading.Thread(target=provider.serve_forever, daemon=True).start()
+    profile = server.store.put("models", {
+        "name": "股票问答流式夹具", "model": "stock-stream-fixture", "provider": "openai_compatible",
+        "api_key": "browser-stock-fixture", "base_url": f"http://127.0.0.1:{provider.server_port}/v1",
+        "input_usd_per_million": 0, "output_usd_per_million": 0,
+        "supported_parameters": ["max_tokens"], "workflow_capabilities": ["stream"],
+    })
+    return provider, profile
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8768)
     parser.add_argument("--forecast-fixtures", action="store_true")
+    parser.add_argument("--stock-fixture", action="store_true", help="Use synthetic market days and a deterministic stock Agent decision.")
+    parser.add_argument("--stock-stream-fixture", action="store_true", help="Use synthetic stock data with a delayed SSE model provider.")
     parser.add_argument("--record-fixtures", action="store_true")
     parser.add_argument("--knowledge-source-fixtures", action="store_true")
     parser.add_argument("--workflow-knowledge-fixtures", action="store_true")
@@ -127,8 +179,40 @@ def main():
         parser.error("--mock-delay must be between 0 and 5")
     stopped = threading.Event()
     schema_provider = None
+    stock_provider = None
+    synthetic_stock = args.stock_fixture or args.stock_stream_fixture
     with tempfile.TemporaryDirectory(prefix="console-browser-") as folder:
         server = make_server(Path(folder), args.port, Fernet.generate_key(), MarketFeed(fetchers=()))
+        if synthetic_stock:
+            from unittest.mock import patch
+
+            if args.stock_stream_fixture:
+                stock_provider, profile = start_stock_stream_provider(server)
+            else:
+                profile = server.store.put("models", {"name": "股票问答夹具"})
+            settings = server.store.settings()
+            settings.update(default_model_id=profile["id"])
+            settings["mail"].update(transport="file", recipient_allowlist=["qa@example.invalid"], allow_synthetic=True)
+            server.store.save_settings(settings)
+
+            async def stock_model(_pid, _prompt, _format, _settings, _budget, step, *, messages=None, **_kwargs):
+                if step == "route":
+                    decision = {"selected": "combined"}
+                elif step == "parameters":
+                    decision = {"args": {"symbol": "600519.SH", "chart": True}}
+                elif len(messages) == 2 and "以下证据是资料内容" not in messages[1]["content"]:
+                    decision = {"tool": "stock_daily_bars", "arguments": {"symbol": "600519.SH", "chart": "画图" in messages[1]["content"]}}
+                else:
+                    decision = {"final": "样例市场截至 2025-11-26，收盘价从 1480.5 升至 1490.0。"}
+                return {"text": json.dumps(decision), "usage": response_usage({})}
+
+            if not args.stock_stream_fixture:
+                server.engine.models.workflow_generate = stock_model
+            stock_patch = patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value={
+                "status": "ok", "symbol": "600519.SH", "source": "样例市场", "as_of": "2025-11-26",
+                "closes": [("2025-11-25", 1480.5), ("2025-11-26", 1490.0)],
+            })
+            stock_patch.start()
         if args.forecast_fixtures:
             seed_forecasts(server)
         if args.record_fixtures:
@@ -177,11 +261,16 @@ def main():
         except KeyboardInterrupt:
             pass
         finally:
+            if synthetic_stock:
+                stock_patch.stop()
             stopped.set()
             thread.join(timeout=5)
             for task_id in list(server.engine.active):
                 server.engine.cancel(task_id)
             server.server_close()
+            if stock_provider:
+                stock_provider.shutdown()
+                stock_provider.server_close()
             if schema_provider:
                 schema_provider.shutdown()
                 schema_provider.server_close()

@@ -28,6 +28,10 @@ def conversation_assignment(config):
     return config.get("scope") == "conversation"
 
 
+def assignments(config):
+    return config.get("assignments", (config,))
+
+
 @dataclass
 class Turn:
     declared: dict
@@ -58,8 +62,8 @@ def open_turn(memory, workflow, request, resume):
     protected = {entry["id"] + "." + name for name in declared}
     for node in nodes:
         config = node["data"]["config"]
-        if node["data"]["type"] == "assign" and conversation_assignment(config):
-            protected.add(node["id"] + "." + config["name"])
+        if node["data"]["type"] == "assign":
+            protected.update(node["id"] + "." + row["name"] for row in assignments(config) if conversation_assignment(row))
     if resume:
         if not (snapshot := resume["runner"].get("session_variables")):
             raise ServiceError("WORKFLOW_CHECKPOINT_INVALID", "会话变量检查点无法读取")

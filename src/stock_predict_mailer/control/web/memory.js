@@ -14532,11 +14532,15 @@ window.WorkflowChat = (() => {
     choose.setAttribute('aria-label', choose.title);
     const host = el('definition');
     host.replaceChildren();
-    if (!item) { text(host, 'p', '选择后可查看流程说明与版本。', 'hint'); return; }
-    appendFlowImage(host, item); text(host, 'h3', item.name);
-    if (item.description) text(host, 'p', item.description, 'hint');
-    text(host, 'p', (item.runnable ? '可运行版本 ' : '版本 ') + item.revision.slice(0, 10), 'wfchat-version');
-    const actions = mk('div', 'actions');
+    if (!item) { text(host, 'p', '选择后可查看流程说明与版本。', 'hint wfchat-aside-note'); return; }
+    const heading = mk('div', 'wfchat-flow-heading'), details = mk('div');
+    appendFlowImage(heading, item);
+    text(details, 'h3', item.name).title = item.name;
+    text(details, 'p', (item.runnable ? '可运行版本 ' : '版本 ') + item.revision.slice(0, 10), 'wfchat-version');
+    heading.append(details);
+    host.append(heading);
+    if (item.description) text(host, 'p', item.description, 'hint wfchat-aside-note');
+    const actions = mk('div', 'actions wfchat-aside-note');
     actions.append(button('查看流程', () => showDefinition(item)), button('画布编辑', () => enterCanvas(item)));
     host.append(actions);
   }
@@ -15037,8 +15041,9 @@ window.WorkflowChat = (() => {
     const data = state(), host = el('history'), ids = [...new Set([...data.ids.slice().reverse(), ...data.history])];
     const recordedAt = id => runs.get(id)?.receipt?.started_at || runs.get(id)?.receipt?.status.timestamp || '';
     ids.sort((a,b) => recordedAt(b).localeCompare(recordedAt(a)));
+    const focusedId = host.contains(document.activeElement) && document.activeElement.dataset.run;
     host.replaceChildren();
-    if (!flow() || !ids.length) text(host, 'p', data.historyError || (flow() ? '此流程暂无运行。' : '选择流程后查看运行。'), 'hint');
+    if (!flow() || !ids.length) text(host, 'p', data.historyError || (flow() ? '此流程暂无运行。' : '选择流程后查看运行。'), 'hint wfchat-aside-note');
     for (const id of ids) {
       const entry = runs.get(id), item = entry?.receipt;
       if (!item) continue;
@@ -15049,12 +15054,14 @@ window.WorkflowChat = (() => {
         loadRun(id, current); schedule();
       }, 'wfchat-history-row');
       row.dataset.run = id; row.setAttribute('aria-pressed', String(id === data.viewing));
-      text(row, 'strong', item.summary);
-      text(row, 'span', [stateLabel[item.status.state], shortTime(item.started_at || item.status.timestamp), item.version?.slice(0,8), duration(item.duration_ms)]
-        .filter(Boolean).join(' · '), 'hint');
+      const meta = [stateLabel[item.status.state], shortTime(item.started_at || item.status.timestamp), item.version?.slice(0,8), duration(item.duration_ms)]
+        .filter(Boolean).join(' · ');
+      text(row, 'strong', item.summary).title = item.summary;
+      text(row, 'span', meta, 'hint').title = meta;
       host.append(row);
+      if (id === focusedId) row.focus({preventScroll:true});
     }
-    if (ids.length && data.historyError) text(host,'p',data.historyError,'warn');
+    if (ids.length && data.historyError) text(host,'p',data.historyError,'warn wfchat-aside-note');
     el('more').hidden = !data.cursor;
   }
   function render() { renderCurrentFlow(); renderForm(); renderThread({restore:true}); renderHistory(); }
@@ -15192,7 +15199,7 @@ window.WorkflowChat = (() => {
         </form>
         <button type="button" class="btn tiny" id="workflow-chat-live" hidden>返回当前会话</button>
       </div>
-      <aside class="wfchat-aside">
+      <aside class="wfchat-aside" aria-label="流程与运行历史">
         <details id="workflow-chat-aside" open><summary>流程与运行历史</summary><div class="wfchat-aside-content">
           <section><h2>当前流程</h2><div id="workflow-chat-definition"></div></section>
           <section><h2>运行历史</h2><div id="workflow-chat-history"></div>

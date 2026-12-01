@@ -11,7 +11,7 @@
 
 Stock-Predict-Mailer 接收上游预测，将校验过的预测与授权资料转化为可追溯的报告、按时点评估和邮件通知。专业模式提供可视化流程，用于股票问答、资料研读和自定义研究任务。应用面向单用户工作区，仅监听本机回环地址。
 
-[快速开始](#快速开始) · [工作流与运行路径](#工作流与运行路径) · [文档导航](#文档导航)
+[快速开始](#快速开始) · [工作流与运行路径](#工作流与运行路径) · [功能与边界](#功能与边界) · [文档导航](#文档导航)
 
 ## 快速开始
 
@@ -70,81 +70,22 @@ uv run stock-predict-mailer --config config/agent-example.toml console --port 87
 
 File、HTTP 或 Mock 输入经过契约、标的和时效检查。显式提供评价定义时，本轮在调用分析服务前固定目标及评分口径。分析使用获准的事实与资料，模型、工具和委派受当前任务预算约束。报告与邮件使用同一份证据，目标到期后可用匹配的观测进行评分。图中的动画用于说明路径。[静态流程与逐阶段解释](docs/runtime-flow.md#chinese)
 
-## 核心能力
+## 功能与边界
 
-### 分析工作台
+- **研究与行情**。预测分析读取上游预测，股票问答按配置读取行情。日线数据和上游预测都应核对来源与日期。自动交易及收益保证超出项目范围。
+- **预测归档与评估**。通过 `run --evaluation-definition definition.json` 或任务字段 `evaluation_definition` 声明本轮评分定义。用 `forecast list`、`forecast show` 查看档案。网页可预览 UTF-8 JSON 或单行 CSV 观测，预览返回 `persisted=false`。正式评估回执只通过 `forecast evaluate` 追加。预测的接收有效期与目标到期时间各自生效。[归档评分](docs/forecast-evaluation.md) · [观测预览](docs/observation-preview.md)
+- **知识库**。安装对应可选依赖后，可导入 PDF、DOCX、UTF-8 文本、Markdown、CSV、JSON 和 XLSX。上传先入队，处理、清洗复核和发布按工作区配置执行。Embedding 与语义清洗可分别配置。模型只接收获准的任务资料。原件与服务凭据使用主密钥加密，文本片段和检索索引由本机磁盘权限保护。[私有知识库](docs/private-knowledge.md) · [清洗与复核](docs/cleaning-agent.md)
+- **邮件与运维**。默认使用文件模式模拟投递。`mail-list`、`send`、`mail-drain` 和 `mail-resolve` 管理持久化发件箱。启用 SMTP 需配置 TLS 和本地凭据，并遵守合成数据与收件人限制。`submitted` 表示邮件服务器已接收。`uncertain` 等待人工核对后处理。工作区提供只读诊断、加密备份、隔离恢复和迁移预检。[邮件配置](docs/mail-and-running.md) · [运行诊断](docs/runtime-diagnostics.md) · [备份与恢复](docs/workspace-backup.md)
+- **扩展**。可选采集器独立运行。插件支持行情源、报告渲染和数据导出。控制台支持从公开 GitHub 仓库导入符合声明契约的数据导出插件。[采集器](docs/crawler-service.md) · [插件](docs/插件系统设计.md)
 
-导入上游数值或方向预测，在同一会话中跟进执行事件、报告和来源证据。可选 MCP 工具及 A2A 委派受授权与预算控制；证券大厅明确区分演示内容和已配置的行情来源。
-
-桌面控制台默认进入专注工作区，直接提供模型、资料和结果入口，也可切换证券大厅。报告支持原文重点、证据往返、专注阅读及返回原历史位置。切换会话保护草稿，明确显示加载和重试状态；键盘菜单逐层关闭。
-
-隐藏场景暂停持续绘制，任务刷新合并在途读取，已加载列表复用未变化的行。搜索提示区分已加载记录与全局搜索，保留现有 API 和控制台四个静态资源路径。
-
-[会话式工作台](docs/console-workbench.md) · [桌面优化计划](docs/desktop-frontend-optimization-plan.md) · [协议与 API](docs/control-api.md) · [执行与图表](docs/hybrid-execution.md) · [证券大厅](docs/securities-hall.md)
-
-### 预测归档与观测
-
-使用 `run --evaluation-definition definition.json`，或向任务提供 `evaluation_definition`。通过 `forecast list/show` 查询，或在控制台查看有权访问任务的预测。网页接受 UTF-8 JSON 或明确字段的单行 CSV，保留来源内容摘要，并按到期/可用时点控制评分。
-
-**预测接收有效期和目标到期时间不同。** 归档预测即使已过原接收有效期，也可按事前定义评价到期结果。网页预览返回 `persisted=false`；正式回执仍需显式 CLI 评估。
-
-[归档与评分](docs/forecast-evaluation.md) · [任务绑定](docs/forecast-tasks.md) · [控制台档案](docs/forecast-console.md) · [观测预览](docs/observation-preview.md)
-
-### 私有知识库
-
-按需安装依赖后导入 PDF、DOCX、UTF-8 文本/Markdown/CSV/JSON 和 XLSX。清洗、复核、索引及发布分开运行。Embedding 和语义清洗分别配置服务；资料仅通过获准的任务流程进入分析模型。片段和全文检索索引并非静态加密存储。
+按需处理知识库队列或查看工作区状态。Worker 与控制台使用相同的工作区配置及密钥。
 
 ```shell
 uv sync --locked --extra knowledge
 uv run stock-predict-mailer --config config/agent-example.toml knowledge-worker --once
-```
-
-上传表示排队，不等于完成入库。Worker 必须与控制台沿用**同一配置、工作区和密钥**，高级语义清洗需显式开启。
-
-桌面知识工具展示队列状态、实际版本及候选/来源对照。模型设置区分保存、连接测试和默认选择，MCP 发现结果需显式保存权限。数据接入中心提供逐文件上传结果、失败项显式重传、映射校验及按处理批次记录的发布回执。
-
-[私有知识库](docs/private-knowledge.md) · [清洗与审批](docs/cleaning-agent.md) · [会话记忆](docs/conversation-memory.md)
-
-### 邮件与运行管理
-
-`mail-list`、`send`、`mail-drain` 和 `mail-resolve` 管理持久化投递。文件投递是本地模拟；SMTP 的 `submitted` 仅代表服务器接收，`uncertain` 不可静默重发。诊断与备份计划只读，迁移和恢复使用显式门禁。
-
-```shell
 uv run stock-predict-mailer --config config/agent-example.toml doctor
 uv run stock-predict-mailer --config config/agent-example.toml runtime status console
 ```
-
-[邮件配置](docs/mail-and-running.md) · [MailCore](docs/mail-core-migration.md) · [诊断](docs/runtime-diagnostics.md) · [启停](docs/runtime-lifecycle.md) · [备份恢复](docs/workspace-backup.md) · [数据库迁移](docs/database-migration.md)
-
-### 可选采集与历史研究工具
-
-默认应用消费预测。独立采集器及保留的研究工具用于显式工作流；默认 CLI 不会自动采集全市场数据或训练模型。
-
-```shell
-uv sync --locked --extra crawler
-uv run stock-predict-mailer-crawler-verify
-```
-
-[采集服务](docs/crawler-service.md) · [持久化采集任务](docs/crawler-jobs.md) · [单标的流程](docs/single-symbol-analysis.md) · [历史工具](docs/legacy-readme.md)
-
-## 项目状态
-
-版本 **0.6.0**。这是可用的本机工具，不是托管服务。下表区分当前确实演练过的能力与仍未验证的部分。
-
-| 范围 | 状态 | 说明 |
-| --- | --- | --- |
-| CLI、控制台与报告 | 可用 | Mock 输入、确定性分析、本地 `.eml` 投递 |
-| 桌面工作台 | 已完成本地验证 | 专注/大厅视图、报告证据导航、草稿保护和持续重试反馈 |
-| 真实模型与项目 MCP | 已完成有界联调 | 合成输入下通过 DeepSeek Flash 结构化输出及项目 MCP 发现/只读状态；其他配置与强度需分别验证 |
-| 预测归档与评分 | 可用 | 正式回执只能通过显式 CLI 命令写入 |
-| 私有知识库与会话记忆 | 安装可选依赖后可用 | Embedding 与语义清洗分别配置 |
-| 邮件投递 | 默认文件模拟 | QQ SMTP 接受单封测试，用户已确认收到；送达率、退信、配额与批量发送未评估 |
-| 行情数据 | 可采集，长期可用性未验证 | 大厅报价仅用于显示；`bars-fetch` 从东方财富取不复权日线写成契约 CSV，`legacy bars-audit` 核对后经快照才进入训练；公开页无授权、无 SLA |
-| 插件系统 | 行情源、报告渲染和数据导出 | 默认行情链为腾讯和新浪，东方财富可选。控制台支持从公开 GitHub 仓库添加 CSV 或 JSON 数组导出插件。`dataset-export` 还内置 CSV、JSON Lines 和 Parquet 格式。 |
-| 托管多用户 | 非目标 | 除本机 principal 外没有认证层 |
-| 分支保护 | 尚未启用 | 在启用仓库规则集前，审查与合并属于约定 |
-
-[真实联调记录](docs/real-integration-validation.md)区分供应商响应、应用预算、SMTP 提交和用户确认收件。发布内容不包含真实凭据和工作区配置；持续 SMTP 运行仍需在本机注入凭据、明确选择通道，并在后端改动后重载服务。
 
 ## 开发
 

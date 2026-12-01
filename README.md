@@ -72,79 +72,26 @@ The diagram illustrates the forecast-analysis path. Its animation is illustrativ
 
 ## Capabilities
 
-### Analysis workspace
+| Area | What you can do |
+| --- | --- |
+| Analysis workspace | Review input data, evidence, execution events, and HTML reports. Configured MCP and A2A integrations run within their authorization and budget. [Workbench](docs/console-workbench.md) · [Reports and charts](docs/hybrid-execution.md) |
+| Forecast archives | Supply `evaluation_definition` in a task or use `run --evaluation-definition definition.json`. Inspect archives with `forecast list/show` and preview matching JSON or single-row UTF-8 CSV observations. Official receipts are recorded explicitly through the CLI. [Scoring and receipts](docs/forecast-evaluation.md) · [Observation preview](docs/observation-preview.md) |
+| Private knowledge | Queue files for extraction, review, indexing, and publication. Use the same configuration, workspace, and key for the console and worker. Configure embeddings and semantic cleaning separately. Snippets and search indexes are stored unencrypted on disk. [Knowledge guide](docs/private-knowledge.md) · [Conversation memory](docs/conversation-memory.md) |
+| Email and operations | Inspect the outbox with `mail-list`, `mail-drain`, and `mail-resolve`. A real SMTP `submitted` receipt records server acceptance. Resolve `uncertain` outcomes before retrying. [Mail guide](docs/mail-and-running.md) · [Diagnostics](docs/runtime-diagnostics.md) · [Backup and restore](docs/workspace-backup.md) |
+| Data tools | Run the optional crawler, collect daily bars through configured sources, or export datasets through built-in and declarative plugins. Collection and legacy research are explicit workflows with their own setup. [Crawler](docs/crawler-service.md) · [Single-symbol workflow](docs/single-symbol-analysis.md) · [Plugin guide](docs/插件系统设计.md) · [Legacy research](docs/legacy-readme.md) |
 
-Import upstream predictions, inspect numerical or directional forecasts, follow execution events, and review reports and evidence in one conversation. Optional MCP tools and A2A delegation remain permission- and budget-bound. The securities hall distinguishes demonstration displays from configured market sources.
-
-The desktop console starts in a focused workspace with direct model, input, and result actions; the securities hall remains available. Reports offer source-based reading highlights, evidence navigation, focused reading, and a return to the same history position. Session switching protects drafts and explains loading or retry states; keyboard menus close one layer at a time.
-
-Hidden scenes stop continuous drawing, task refreshes share in-flight reads, and loaded lists reuse unchanged rows. Search labels distinguish loaded records from global search. These changes preserve the existing API and four console asset paths.
-
-[Workbench](docs/console-workbench.md) · [Desktop change plan](docs/desktop-frontend-optimization-plan.md) · [Protocols and API](docs/control-api.md) · [Execution and charts](docs/hybrid-execution.md) · [Securities hall](docs/securities-hall.md)
-
-### Forecast archives and observations
-
-Use `run --evaluation-definition definition.json` or provide `evaluation_definition` to a task. Query `forecast list/show`, or inspect authorized task archives in the console. The web observation importer accepts UTF-8 JSON or an explicit single-row CSV, preserves source-content hashes, and gates scoring on maturity and availability.
-
-**Prediction intake expiry and forecast maturity are different.** A mature archived forecast can be evaluated after its original intake expiry. Browser previews return `persisted=false`; official receipts require explicit CLI evaluation.
-
-[Archive and scoring](docs/forecast-evaluation.md) · [Task binding](docs/forecast-tasks.md) · [Console archives](docs/forecast-console.md) · [Observation preview](docs/observation-preview.md)
-
-### Private knowledge
-
-Import PDF, DOCX, UTF-8 text/Markdown/CSV/JSON, and XLSX with the relevant optional dependencies. Cleaning, review, indexing, and publication are separate stages. Optional embeddings and semantic cleaning use separately configured providers; retrieved material reaches an analysis model only through the authorized task flow. Snippets and search indexes are not encrypted at rest.
+To enable the knowledge worker for a local run:
 
 ```shell
 uv sync --locked --extra knowledge
 uv run stock-predict-mailer --config config/agent-example.toml knowledge-worker --once
 ```
 
-Uploading queues work; it does not finish ingestion. Run the worker against the **same configuration, workspace, and key** as the console. Advanced semantic cleaning is opt-in.
-
-Desktop knowledge tools expose queue states, actual versions, and candidate/source comparison. Model settings separate saving, connection tests, and default selection; MCP discovery requires explicit permission saving. The intake center shows per-file upload outcomes, explicit failed-item retries, mapping validation, and processing-specific publication receipts.
-
-[Private knowledge](docs/private-knowledge.md) · [Cleaning and review](docs/cleaning-agent.md) · [Conversation memory](docs/conversation-memory.md)
-
-### Email and operations
-
-`mail-list`, `send`, `mail-drain`, and `mail-resolve` expose persistent delivery state. File transport is local simulation. SMTP `submitted` means server acceptance, not inbox delivery; `uncertain` must not be silently resent. Diagnostics and backup plans are read-only; migration and restore operations use explicit gates.
-
-```shell
-uv run stock-predict-mailer --config config/agent-example.toml doctor
-uv run stock-predict-mailer --config config/agent-example.toml runtime status console
-```
-
-[Mail configuration](docs/mail-and-running.md) · [MailCore](docs/mail-core-migration.md) · [Diagnostics](docs/runtime-diagnostics.md) · [Lifecycle](docs/runtime-lifecycle.md) · [Backup/restore](docs/workspace-backup.md) · [Database migration](docs/database-migration.md)
-
-### Optional crawler and legacy research
-
-The default application consumes forecasts. An optional, separately operated crawler and retained research tools are available for explicit workflows; the default CLI does not automatically collect market-wide data or train models.
-
-```shell
-uv sync --locked --extra crawler
-uv run stock-predict-mailer-crawler-verify
-```
-
-[Crawler service](docs/crawler-service.md) · [Crawler jobs](docs/crawler-jobs.md) · [Single-symbol workflow](docs/single-symbol-analysis.md) · [Legacy tools](docs/legacy-readme.md)
-
 ## Project status
 
-Version **0.6.0**. This is a working local tool, not a hosted service. The table separates what is exercised today from what remains unverified.
+The source package is at **0.6.0**. The sample runs with synthetic inputs and file delivery. Professional workflows have node, trigger, and cross-node acceptance coverage with local fixtures. Real model, plugin, market-data, and mail behavior depends on the workspace configuration and provider.
 
-| Area | Status | Notes |
-| --- | --- | --- |
-| CLI, console, reports | Available | Mock input, deterministic analysis, local `.eml` delivery |
-| Desktop workbench | Locally verified | Focus/hall views, report evidence navigation, draft protection, and persistent retry feedback |
-| Real model and project MCP | Bounded integration verified | DeepSeek Flash structured output and project MCP discovery/read-only status passed with synthetic inputs; other profiles and modes need their own validation |
-| Forecast archive and scoring | Available | Official receipts only through the explicit CLI command |
-| Private knowledge and memory | Available with optional extras | Embeddings and semantic cleaning are configured separately |
-| Mail delivery | Simulated by default | One QQ SMTP test was accepted and receipt confirmed by the user; deliverability, bounces, quotas, and bulk sending were not evaluated |
-| Market data | Collectable, long-term reliability unverified | Hall quotes are display-only; `bars-fetch` pulls unadjusted daily bars from Eastmoney, `legacy bars-audit` checks them, and only a snapshot reaches training; no licence or SLA |
-| Plugin system | Quote sources, report renderers, and dataset exporters | Tencent/Sina form the default quote chain and Eastmoney is opt-in. The console imports declarative CSV or JSON array exporters from public GitHub repositories. `dataset-export` also provides built-in CSV, JSON Lines, and Parquet formats. [Manifest and usage](docs/插件系统设计.md#12-从-github-添加声明式插件) |
-| Hosted multi-user use | Out of scope | No authentication layer beyond the local principal |
-| Branch protection | Not enforced yet | Review and merge rules are conventions until repository rulesets are enabled |
-
-The [live integration record](docs/real-integration-validation.md) separates provider responses, application budgets, SMTP submission, and user-confirmed receipt. Live credentials and workspace configuration are not bundled. Continuing SMTP operation requires local credential injection, explicit transport selection, and a service reload after backend changes.
+See the [workflow acceptance record](docs/professional-workflow-acceptance.md) for the tested paths and limitations, and the [live integration record](docs/real-integration-validation.md) for the scope of external provider and SMTP checks.
 
 ## Development
 

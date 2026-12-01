@@ -2,6 +2,17 @@
 
 ## 数据契约、入口和交付
 
+### 节点版本规则
+
+专业模式工作台中的 LLM、Agent、问题分类器、条件分支、知识检索、人工介入、输出、模板转换和代码执行统一使用新版配置。后续重构的节点沿用同一规则，新建和编辑只提供当前配置入口。
+
+打开旧流程、导入或恢复草稿时，画布会转换能识别的配置。原保存版本和历史快照仍可查看。流程目录会将待升级的已保存流程标为「待保存新版」，从画布保存后可从流程对话启动。已启用的自动触发器绑定原发布版本，保存新版后通过原入口重新启用该版本。
+
+- LLM 保留原来 SYSTEM、ASSISTANT、USER 的顺序，写成有序消息。Agent 使用当前策略配置。旧关键词分类保留分类名称和出口，关键词转入分类说明，由模型执行分类。需提供可用模型，并复核转换后的分类结果。
+- 条件分支将单条规则转换为条件组。知识检索将单库引用纳入统一的知识库列表。人工确认转换为 Web 表单和提交流程动作。
+- 模板转换将原占位符转换为受限 Jinja2 表达式，保留原有 JSON 文本格式。旧代码表达式转换为 `main`，下游原标量引用改为命名结果 `result`。
+- 输出统一采用命名字段。原单值或模板保存为命名结果 `result`，保留原文本或 JSON 类型。迭代和循环的子流程会继续从该字段取原单值。遇到多条候选输入连线且无法唯一推断来源时，画布会要求重新选择来源。
+
 画布状态栏和流程目录显示「通用变量流程」或「预测分析流程」。通用画布中的分析专属节点会注明需要的上游数据。节点库中的「打开预测分析模板」切换到本机分析模板草稿，「打开通用变量草稿」可以回来继续。内置工具和图表、报告插件在预测画布应用，切换时保存原草稿和视口。
 
 通用流程从唯一的 `input` 节点读取字段定义。手动入口可用于画布调试或流程对话，保存的可运行手动版本可从对话目录启动。计划、Webhook 和 GitHub 通过启用的版本启动。通用流程可使用 `output` 交付命名结果，也可使用 `answer` 在手动流程中交付有序文本。在一次成功运行中，回复按节点实际执行顺序回放，结构化输出单独保存在运行产物中。执行到回复后发生后续错误时，已经执行的回复仍可从事件中读取。预测分析沿用预测请求、校验后上下文、分析结果、报告及授权送达回执的端口契约。
@@ -18,23 +29,23 @@
 4. **Webhook `input.config.webhook`（通用）**。默认使用私有资料范围。用配置中的回调地址、HMAC 签名和请求约定接收 JSON，验证载荷大小、幂等键和启用版本。轮换密钥保留去重记录。测试入口和真实投递各自记录来源。证据为 `test_workflow_webhook.py` 和 `browser_workflow_webhook.js`。[Webhook 触发器](https://docs.dify.ai/zh/cloud/use-dify/nodes/trigger/webhook-trigger)
 5. **大语言模型 `llm`（通用）**。支持继承、节点指定和共享模型档案，有序消息、知识引用、按能力启用的视觉与流式响应，以及本地校验的结构化输出。可单节点调试，也可从保存版本运行并重开执行记录。详见下文“配置 LLM 节点”。[大语言模型](https://docs.dify.ai/zh/cloud/use-dify/nodes/llm)
 6. **多库知识检索 `knowledge-retrieval-v2`**。在通用变量流程中同时检索多个工作区知识库，合并文本命中并保留各自的可追溯引用。图片检索、Dify Agent 知识库接入和外部重排属于后续集成范围。[Dify Agent 知识检索](https://docs.dify.ai/zh/cloud/use-dify/nodes/knowledge-retrieval-v2)
-7. **经典知识检索 `knowledge`（通用）**。授权资料库和文本查询输出 `hits`，默认取 4 段，可设 1–8。可按起始日期、截止日期、股票代码和实体过滤。命中包含文档 ID、引用、位置、哈希和可用元数据，失效库在配置和运行中提示。证据为 `test_retrieval_uses_selected_library_and_time_window`、`test_document_and_knowledge_follow_the_run_scope` 和 LLM 请求测试。[经典知识检索](https://docs.dify.ai/zh/cloud/use-dify/nodes/knowledge-retrieval)
+7. **经典知识检索 `knowledge`（通用）**。面板选择文本变量和当前资料范围内的一到多个知识库。`result` 和 `hits` 输出相同的命中数组，包含引文和来源版本。可调召回条数、分数阈值和元数据过滤。[经典知识检索](https://docs.dify.ai/zh/cloud/use-dify/nodes/knowledge-retrieval)
 8. **直接回复 `answer`（通用手动）**。新增空回复模板，支持连线可达的上游值，产生 `value` 和独立文本回复事件。可串联或分支，历史只呈现运行过的回复，并支持继续流向输出。自动触发使用 `output`。图像、文件及模型流式片段需要专用交付支持。证据为 `test_manual_reply_order_and_final_output_follow_actual_branches` 和 `browser_workflow_llm.js`。[直接回复](https://docs.dify.ai/zh/cloud/use-dify/nodes/answer)
-9. **输出 `output`（通用）**。支持单个上游值、文本模板或唯一命名的结构化字段，默认文本。服务端校验名称、类型、必填和可达路径。多个输出按实际执行顺序保存。证据为 `test_named_fields_fan_out_and_rejoin_in_graph_order`、`test_run_both_ports_and_preserve_prior_snapshot` 和 `browser_workflow_validation.js`。[输出](https://docs.dify.ai/zh/cloud/use-dify/nodes/output)
+9. **输出 `output`（通用）**。在两列编辑器中将输出名称映射到上游变量，支持拖动排序。服务端校验名称、类型和可达路径，各节点的实际结果按执行顺序保存。[输出](https://docs.dify.ai/zh/cloud/use-dify/nodes/output)
 10. **Agent `analysis`（通用）**。可选择 FunctionCalling、ReAct 或顺序调用。在节点面板配置模型、授权只读 MCP 工具、指令、知识上下文、查询、当前轮文件、迭代上限、输出和异常处理。单节点调试与整图运行均记录模型、工具、用量和出口。[Agent](https://docs.dify.ai/zh/cloud/use-dify/nodes/agent)
-11. **问题分类器 `classifier`（通用）**。可按界面顺序匹配关键词，也可调用工作区模型根据分类说明识别上游文本。两种方式共用分类出口和默认出口，策略切换和重排保留出口 ID。运行记录显示所用策略、实际模型和命中出口。回归覆盖旧版规则、模型响应校验及停用模型。 [问题分类器](https://docs.dify.ai/zh/cloud/use-dify/nodes/question-classifier)
-12. **条件分支 `branch`（通用）**。支持类型一致的 JSON 等于、文本包含和变量存在，默认可设置兜底。界面按来源提示比较类型，校验服务执行同一规则，命中首个出口。证据为 `test_port_reference_types_and_conditions` 和 `test_catalog_computation_branch_and_bounds`。[If-Else](https://docs.dify.ai/zh/cloud/use-dify/nodes/ifelse)
-13. **人工介入 `human`（通用）**。保存处理说明、声明字段和等待时间，默认 300 秒，可设置 5–900 秒。等待、继续、超时和取消会保留运行事件。等待检查点在本机加密保存，控制台进程重启后，所有者可继续提交原任务的人工请求。证据为 `test_pause_validate_resume_cancel_and_timeout` 和 `test_restart_resumes_same_revision_and_keeps_model_usage_and_replies`。[人工介入](https://docs.dify.ai/zh/cloud/use-dify/nodes/human-input)
-14. **迭代 `iteration`（通用）**。上游列表在受限表达式中暴露 `item` 和从 0 开始的 `index`，输出结果列表、已处理和跳过数。默认最多 20 项且单项失败即停止，可设 1–50 项和跳过策略。完整子图执行需要另行实现执行作用域。证据为 `test_catalog_computation_branch_and_bounds`。[迭代](https://docs.dify.ai/zh/cloud/use-dify/nodes/iteration)
-15. **循环 `loop`（通用）**。上游值初始化 `state`，每轮更新前检查布尔条件，输出状态与轮次，默认最多 10 轮，可设 1–50。失败和取消沿用运行事件。证据为 `test_catalog_computation_branch_and_bounds`。[循环](https://docs.dify.ai/zh/cloud/use-dify/nodes/loop)
-16. **代码 `code`（通用）**。只开放项目现有的受限表达式，`value` 为上游输入。默认表达式为 `value`，需声明输出类型，配置及运行均校验允许的操作和预算。证据为 `test_catalog_computation_branch_and_bounds`。[代码](https://docs.dify.ai/zh/cloud/use-dify/nodes/code)
-17. **模板转换 `template`（通用）**。使用 `{{节点ID.字段名}}` 选择上游值，对象和列表渲染为 JSON。模板默认空白，运行前校验语法、字段和路径。单节点调试显示真实渲染结果。证据为 `test_run_both_ports_and_preserve_prior_snapshot` 和 `browser_workflow_start.js`。[模板转换](https://docs.dify.ai/zh/cloud/use-dify/nodes/template)
+11. **问题分类器 `classifier`（通用）**。使用模型语义分类，初始提供两个分类卡片。分类标题、描述和出口 ID 独立，模型、输入变量、视觉、高级设置、输出和下一步按节点专用面板配置。上次运行显示命中的出口、实际模型和供应商用量。 [问题分类器](https://docs.dify.ai/zh/cloud/use-dify/nodes/question-classifier)
+12. **条件分支 `branch`（通用）**。专用面板提供 IF、ELIF、ELSE 和分支下游入口。每个 IF／ELIF 可用 AND 或 OR 组合条件，按顺序只运行首个命中的出口。支持按类型比较文本、数字和列表，运行记录显示实际检查和命中结果。升级时保留出口 ID。 [If-Else](https://docs.dify.ai/zh/cloud/use-dify/nodes/ifelse)
+13. **人工介入 `human`（通用）**。配置 Web 应用表单、用户操作、按钮样式和超时。运行所有者可提交响应，流程沿所选操作或 TIMEOUT 继续。加密等待检查点支持恢复已挂起的运行。[人工介入](https://docs.dify.ai/zh/cloud/use-dify/nodes/human-input)
+14. **迭代 `iteration`（通用）**。受限表达式和顺序子流程都提供 `item` 与从 0 开始的 `index`，输出结果列表、处理数量和失败项数量。支持停止或跳过，子流程还支持保留失败项的 null 占位。默认最多 20 项，流程的步骤额度也适用于子节点。证据为 `test_iteration_child_flow_preserves_order_and_shares_parent_budget`。[迭代](https://docs.dify.ai/zh/cloud/use-dify/nodes/iteration)
+15. **循环 `loop`（通用）**。上游值初始化 `state`，轮次 `round` 从 0 开始。受限表达式或顺序子流程生成下一轮状态。循环停止后输出状态及实际轮数。证据为 `test_loop_child_flow_carries_state_until_condition_or_round_limit`。[循环](https://docs.dify.ai/zh/cloud/use-dify/nodes/loop)
+16. **代码 `code`（通用）**。通过 `main` 接收命名输入并返回声明过的字段。配置及运行均校验允许的操作、输出类型和预算。证据为 `test_code_main_outputs_retry_defaults_and_exception_route`。[代码](https://docs.dify.ai/zh/cloud/use-dify/nodes/code)
+17. **模板转换 `template`（通用）**。使用受限 Jinja2，可绑定最多 12 个命名输入，在模板内访问嵌套字段，也可插入 `vars["节点ID.字段名"]`。支持条件、比较与单层循环，输出类型为文本。证据为 `test_jinja_template_bindings_and_list_records_survive_save_and_run` 和 `browser_workflow_transform.js`。[模板转换](https://docs.dify.ai/zh/cloud/use-dify/nodes/template)
 18. **变量聚合 `aggregate`（通用）**。保留默认列表与旧互斥单值配置，新增命名对象。列表按配置或连线顺序收集，命名对象按唯一键收集。两者可选择省略、保留 null 或报错。互斥模式在服务端验证同类型且只收到一个活动来源。证据为 `test_named_aggregate_and_list_operations_preserve_typed_values`、`test_scalar_aggregator_checks_paths_and_keeps_the_selected_value`、`browser_workflow_start.js` 和 `browser_workflow_validation.js`。[变量聚合器](https://docs.dify.ai/zh/cloud/use-dify/nodes/variable-aggregator)
 19. **文档提取 `document`（通用）**。默认读取一个已就绪文件，可配置文件列表。以当前资料范围和文件 ID 校验权限，兼容旧文本引用。输出提取文本、文件与来源哈希。可解析格式沿用知识库导入处理能力。证据为 `test_typed_files_validate_ownership_and_expose_extraction_metadata` 和 `browser_workflow_start.js`。[文档提取器](https://docs.dify.ai/zh/cloud/use-dify/nodes/doc-extractor)
-20. **变量赋值 `assign`（通用）**。选择上游字段、变量名和类型，默认名为 `result`，默认文本。新值只对本轮连接的下游可见。跨轮变量需要会话存储和并发控制。证据为 `test_extraction_list_assignment_and_mock_model`。[变量赋值器](https://docs.dify.ai/zh/cloud/use-dify/nodes/variable-assigner)
+20. **变量赋值 `assign`（通用）**。默认作用域为本次运行，目标名默认为 `result`，默认类型为文本。手动入口的会话变量可在已保存流程的对话中覆盖或恢复默认值。证据为 `test_workflow_session.py` 和 `browser_workflow_session.js`。[变量赋值器](https://docs.dify.ai/zh/cloud/use-dify/nodes/variable-assigner)
 21. **参数提取 `extract`（通用）**。可解析 JSON 对象文本，也可使用工作区模型从自然语言提取已声明的字段。两种方式输出相同的类型化端口。运行记录显示字段诊断及实际调用的模型。回归覆盖默认值、必填字段、类型校验和旧版流程。[参数提取器](https://docs.dify.ai/zh/cloud/use-dify/nodes/parameter-extractor)
 22. **HTTP 请求 `http`（通用）**。服务端授权的 HTTPS 目标决定 GET 或 POST。上游对象映射为查询参数或 JSON 请求体，凭据由服务端提供。默认超时 10 秒，可设 1–30。记录耗时、响应状态、JSON 或 UTF‑8 文本摘要及失败原因。证据为 `test_http_uses_exact_authorized_target_and_bounded_transport`，使用受控 HTTP 传输替身。[HTTP 请求](https://docs.dify.ai/zh/cloud/use-dify/nodes/http-request)
-23. **列表操作 `list`（通用）**。支持等值筛选、同类数值或文本升序、切片及按索引取值。负索引沿用现有语义，越界单项返回 null，其余操作对空列表返回空列表。证据为 `test_named_aggregate_and_list_operations_preserve_typed_values`，一次真实图运行中检查四个结果。[列表操作符](https://docs.dify.ai/zh/cloud/use-dify/nodes/list-operator)
+23. **列表操作 `list`（通用）**。支持等值筛选、同类数值或文本升降序、切片及按索引取值。旧排序默认升序。列表操作继续返回 `value`，并提供同一列表 `result` 及 `first_record` 和 `last_record`。空列表的首尾结果为 null。索引取值继续使用 `value`，越界返回 null。证据为 `test_named_aggregate_and_list_operations_preserve_typed_values` 和 `browser_workflow_transform.js`。[列表操作符](https://docs.dify.ai/zh/cloud/use-dify/nodes/list-operator)
 24. **工具 `tool`（通用 MCP／预测内置）**。通用流程仅列工作区主角色授权的只读 MCP，绑定失效时保留原标识。上游对象经 MCP 工具当前的输入 schema 和调用预算校验。预测模式走登记的内置工具和业务上下文端口。证据为 `test_variable_agent_tool_and_structured_model_are_checked`、`test_mcp_picker_exposes_only_main_role_enabled_read_tools` 和 `test_workflow_tool_catalog_debug_and_required_checks`。[工具](https://docs.dify.ai/zh/cloud/use-dify/nodes/tools)
 
 ### 预测专属与兼容节点
@@ -44,7 +55,7 @@
 - **预测归档 `forecast`** 有评价定义时固定预测、参考数据和评价口径。缺评价定义及单节点调试跳过归档。完整运行保留归档证据及版本身份。证据为 `test_forecast_tasks.py` 和 `test_forecast_console.py`。
 - **预测知识检索 `knowledge`** 使用预测日期和当前资料范围。需本轮授权才将经过校验的原引用和版本交给预测模型。证据为 `test_knowledge_reference_requires_explicit_allowlist` 和 `test_system_default_uses_real_anchor_and_skips_optional_steps`。
 - **MCP 上下文 `retrieval`** 默认继承主角色工具，可指定已授权只读工具，预算和调用结果写入事件。证据为 `test_debug_mcp_mail_and_cancel_are_visible_in_task_history`、`test_mcp_picker_exposes_only_main_role_enabled_read_tools`。
-- **主分析 `analysis`** 继续使用预测、事实、来源和协作任务契约。系统流程继承启用的主角色或工作区模型，自定义图可指定模型和指令。工作区设置将 A2A 服务绑定用于子 Agent，主 Agent 在本机使用模型档案。运行详情记录实际调用的模型、工具和降级。证据为 `test_system_analysis_uses_the_main_role_model_without_workspace_default`、`test_analysis_agent_instruction_and_read_tool_authorization` 和 `test_subagent_count_and_depth`。
+- **主分析 `analysis`** 使用预测、事实、来源和协作任务契约。画布显示 Agent 卡片，可打开策略、模型、授权工具和指令配置。自定义预测流程的本地模型可以运行 FunctionCalling 或 ReAct，结果校验后交给报告。运行详情记录实际模型、工具、用量和降级。证据为 `test_analysis_agent_instruction_and_read_tool_authorization`、`test_prediction_native_strategy_runs_report_and_keeps_verified_evidence` 和 `test_prediction_react_invalid_evidence_degrades_without_accepting_it`。
 - **结果汇总 `merge`** 合并相同预测上下文的分析，按已验证的结论和证据汇总。多路分析由同一上下文进入，冲突在汇总保留。证据为 `test_conditional_branch_changes_execution_and_version` 和 `test_subagent_count_and_depth`。
 - **数据库 `database`** 通过预测画布入口添加。可选择项目任务库或本机 SQLite，支持表、标的、查询范围、1–30 条上限及结果计数事实。只读查询。证据为 `test_database_options_filter_history_and_allow_single_node_debug`、`test_database_node_connects_to_local_sqlite_in_read_only_mode` 和 `browser_workflow_llm.js` 的画布切换。
 - **预测检查 `tool:prediction_check`** 输出上游模型版本、周期、有效期和置信度，缺少置信度时可配置拦截。可从预测节点库或插件入口绑定。证据为 `test_workflow_tool_catalog_debug_and_required_checks`。
@@ -72,6 +83,40 @@
 - HTTP 节点只调用服务端预登记的 HTTPS 目标，保留目标 ID、方法、完成状态、耗时及错误码。GET 接收文本、数值或布尔查询参数，POST 接收 JSON 对象。MCP 使用工具声明的参数 schema 和既有授权。流程画布与对话时间线显示实际调用。节点输入和输出摘要按结构化键隐藏凭据，任务产物按原交付契约保存。证据见 `test_http_uses_exact_authorized_target_and_bounded_transport` 和 `test_variable_agent_tool_and_structured_model_are_checked`。
 - LLM 的回放独立呈现异常策略及实际出口，供应商调用前的视觉准备失败也可定位。提示词和上下文构建失败走任务的校验或执行错误。可同时打开当前版本的设置和旧运行快照，历史使用当次事件记录。
 - 人工介入恢复覆盖等待中及已经落盘、尚未接管的回复。工作线程接管后，进程中断遵循任务中断规则。该边界避免重启后重复执行已开始的节点。
+
+### 模板、列表与类型化配置
+
+1. 将模板转换连接到能产生所需变量的上游。添加 Jinja2 命名输入，填写唯一的名称并选择来源。例如将文档提取器的 `value` 绑定为 `excerpt`，模板可写成 `{% if excerpt %}摘要：{{ excerpt }}{% endif %}`。
+2. Jinja2 使用与模型提示词相同的受限执行器，模板正文最多 4,000 字，Jinja2 输入和输出各限制 12 KB。可用语法包括属性或索引、字面量、比较、条件和单层循环。升级后的旧模板使用 `workflow_json` 保留原有变量文本格式。
+3. 列表操作最多读 200 项。选择「排序」后按同类数值或文本比较。输出面板可展开查看 `result`、`first_record` 和 `last_record`。不确定列表是否为空时，可先检查结果列表，再把首尾元素传给要求非空的类型化端口。
+4. 变量赋值和互斥聚合会按当前目标类型筛选可达的上游变量。切换类型时仍显示原来保存的失效引用，供用户修复。保存或运行校验会定位无效来源或模板，旧版本与历史继续按当时的快照打开。
+
+### 在流程对话中读写会话变量
+
+1. 在手动「用户输入」节点展开「会话变量」。填写独立名称、类型和 JSON 默认值。支持文本、数值、布尔、对象和列表。会话变量与普通输入字段分开声明，通过输入节点的输出端口读取本轮开始时的值。
+2. 将赋值节点的作用域选为「流程对话」，选定已声明的变量。覆盖使用同类型的上游值，恢复默认值使用当前执行版本的声明。后续节点可以读取赋值节点的输出。输入节点的快照在本轮保持稳定，下轮才会读到已提交的新值。
+3. 保存流程并在对话中运行。任务成功和会话写入在同一个数据库事务提交。两个任务基于同一快照写入时，先提交的结果保留，另一次运行返回可重试的会话冲突。失败、取消、画布测试和单节点调试不提交写入。画布和调试从默认值开始。
+4. 「上次运行」显示读到的会话版本、变量名以及写入是否提交。回放读取当时的运行记录。直接的会话变量输入输出摘要隐藏变量值，显式交付的流程结果沿用原有产物权限。存储使用工作区加密密钥，空值、历史和失败任务沿用各自的工作流契约。
+
+当前每位用户对每个流程有一个独立流程会话。名称和类型均相同的变量可跨该流程版本读取，类型改变后使用相应版本的默认值。声明最多 12 项，保存的变量合计最多 12 KB。自动触发流程和迭代、循环子流程仍使用各自的输入作用域。
+
+用 `python -m unittest discover -s tests -p test_workflow_session.py` 复跑隔离、并发、失败回滚和人工等待恢复。gstack 脚本 `tests/browser_workflow_session.js` 使用 `window.workflowSessionQA` 和 `window.workflowSessionContinue` 推进截图阶段，到达 `reload` 时刷新并重跑脚本。本次截图位于 `.gstack/workflow-session-variables/session/`。
+
+### 本机复跑
+
+```powershell
+uv run python scripts/build_console.py
+uv run python scripts/build_console.py --check --check-budget
+uv run python -m unittest discover -s tests -p 'test_workflow*.py'
+uv run python -m unittest discover -s tests -p test_runtime_lifecycle.py
+uv run python tests/browser_console_fixture.py --port 8768
+```
+
+用 gstack `/browse` 打开 `http://127.0.0.1:8768`，通过 `eval tests/browser_workflow_transform.js` 开始文件、模板与列表流程。在每个截图阶段读取 `window.workflowTransformQA`，将阶段名赋给 `window.workflowTransformContinue`。到达 `reload` 时刷新并再次执行脚本。
+
+夹具使用临时数据库和合成文件。知识检索场景可加 `--workflow-knowledge-fixtures`，并运行 `tests/browser_workflow_knowledge.js`。页面地址带 `?knowledge=multi` 时，脚本改用项目多库检索，检查本次运行中传给 LLM 的实际引用。模型和工具场景可用 `--llm-schema-port`、`--classifier-provider-port` 或 `--agent-provider-port` 启动各自的回环桩，每个场景使用独立夹具。
+
+本次工作区的 `.gstack/dify-workflow-audit/report.md` 记录逐节点结果，并链接官方参考与浏览器截图。配置、运行和回放通过情况按各用例列出，视觉对照仍有项目界面差异或参考缺口。
 
 ### 2026-11-29 回归记录
 
@@ -156,13 +201,22 @@
 
 从「专业模式 → 画布 → 新建流程」进入变量画布，可将以下节点接在用户输入与输出之间。每个节点的结果和失败原因会写入本次运行记录。
 
-- **人工介入**可以要求确认或填写带类型的字段。任务所有者可从流程对话或画布节点的「上次运行」提交。等待默认 300 秒，界面显示原截止时间，停机时间计入等待期限。恢复沿用任务 ID、提交版本、上游结果及已用调用预算。已落盘且尚未交给执行器的回复在启动后继续处理，重复请求不会产生第二次执行。服务在后续节点开始执行后再次中断时，任务沿用原有的中断规则。
-- **迭代**以 `item` 和从 0 开始的 `index` 逐项计算，输出列表及处理、跳过数量。空列表直接返回空列表。最多处理 50 项，单项失败可停止或跳过。
-- **循环**以 `state` 和已执行的 `round` 检查停止条件并更新状态，输出最终状态和执行轮数。初始轮数为 0，最多运行 50 轮，达到上限且未满足条件时报错。
-- **代码执行**用 `value` 读取上游数据，按声明的类型返回单个 JSON 值。它和迭代、循环使用相同的表达式语法，支持字面量、索引、算术、比较与条件运算。
+- **人工介入**由运行所有者从流程对话或画布节点的「上次运行」提交。新节点默认等待 3 天，旧节点沿用已保存的秒数。界面显示原截止时间，停机时间计入等待期限。恢复沿用任务 ID、提交版本、上游结果及已用调用预算。已落盘且尚未交给执行器的回复在启动后继续处理，重复请求不会产生第二次执行。
+- **迭代**以 `item` 和从 0 开始的 `index` 逐项运行，输出结果列表、`processed`（输入项数）和 `skipped`（失败后继续的项数）。空列表直接返回空列表。默认最多 20 项，可设置 1 至 50 项。
+- **循环**以 `state` 和已执行的 `round` 检查停止条件并更新状态，输出最终状态和执行轮数。初始轮数为 0，默认最多 10 轮，可设置 1 至 50 轮。受限表达式在轮次用尽且条件仍未满足时沿用原有报错。子流程模式在满足条件或达到上限时返回最后的状态，并记录停止原因。
+- **代码执行**通过 `main` 的命名参数读取上游数据，并返回包含已声明输出字段的对象。表达式升级后使用 `value` 作为 `main` 的参数名，仍由同一受限求值器执行。
 - **HTTP 请求**从控制台服务端已授权的目标中选择方法与地址。可传入一个上游对象，GET 将它作为查询参数，POST 将它作为 JSON 请求体。成功时输出状态码与响应内容，连接、超时与状态码错误遵循任务失败记录机制。
 
 控制台管理员可在服务进程环境变量 `STOCK_PREDICT_MAILER_WORKFLOW_HTTP_TARGETS` 登记 HTTP 目标。例如 `{"market":{"url":"https://example.com/api/quote","method":"GET","token_env":"STOCK_PREDICT_MAILER_WORKFLOW_HTTP_TOKEN_MARKET"}}`。`token_env` 可省略，使用时将 Bearer 凭据放在对应的服务端环境变量。画布只显示目标名称与方法。请求禁用重定向，每次调用计入工具预算，响应上限为 10 KB。
+
+### 为迭代或循环导入子流程
+
+1. 在通用变量画布建立一个子流程，使用一个手动输入和一个输出。迭代在输入节点声明 `item`、数值 `index`。循环声明 `state`、数值 `round`。每项数据的类型可选文本、数值、布尔、对象或列表。序号由父节点填写，从 0 开始。子流程的 `message` 为空。
+2. 用画布的「导出」生成第 2 版 JSON。在父流程的迭代或循环设置中选择「子流程」，导入该文件，再保存节点和流程。再次导入可替换定义。保存后的父版本携带所用子图。子图允许用户输入、代码表达式、模板、列表、条件分支、聚合、赋值和输出，最多 8 个节点、16 条连线，并计入父图的 32 KiB 配置上限。
+3. 迭代按原顺序执行。单项失败可停止、删除该项，或在原位保留 null。继续策略适用于该项的执行错误，父任务取消、超时和预算耗尽仍终止运行。循环将子流程输出交给下一轮，输出需符合 `state` 的声明类型。停止条件可留空，每轮开始前和达到上限时检查已填写的布尔条件。
+4. 单节点调试或整图运行后，在「上次运行」展开「子流程执行」查看每项或每轮的结果、耗时、实际分支和错误。子节点计入同一任务的步骤额度，共享总时限和取消状态。嵌套画布、并行、模型或工具子节点属于后续范围。
+
+用 gstack 连接一次性控制台后执行 `eval tests/browser_workflow_subgraph.js`。读取 `window.workflowSubgraphQA` 并用 `window.workflowSubgraphContinue` 推进截图阶段。到 `reload` 时刷新并重新执行脚本。本文对应的截图保存在工作区 `.gstack/workflow-subgraphs/subgraph/`。
 
 ## 草稿迁移和修复
 
@@ -223,14 +277,14 @@ HTTP 202 返回任务 ID。相同事件 ID 与相同请求体返回原任务 ID�
 
 - **用户输入**复用原有 `input` 和 `config.fields`。结构化字段和文件引用在服务端校验。旧预测入口仍按原任务契约和分析资料表单运行。
 - **LLM**通过消息使用上游变量，可从正文、用量、结构化结果或异常出口连接下游。设置、调试和「上次运行」均在节点详情中。
-- **Agent** 复用 `analysis`。预测流程的同类型节点继续使用项目约定的预测、事实、证据、模型和协作设置。
+- **Agent** 复用 `analysis`。预测分析和通用变量流程共享卡片、设置和上次运行布局。端口由流程的输入和输出契约决定。
 
 - **知识检索**在变量流程可选已授权的知识库、查询变量、Top K、起始和截止日期，输出命中片段、引文 ID、文档 ID 及内容版本。预测流程按预测时点检索，模型取用资料遵循原有授权。
-- **多库知识检索**使用一个上游文本变量，按运行所选的本机或私有资料范围检查 1 至 10 个知识库。可沿用各库的检索方式，也可统一指定自动或词法检索。支持起始日期、截止日期、股票代码和实体过滤。结果按各库排名交错合并，同名次按配置顺序取用，重复来源片段只保留一次。合并输出 `hits` 最多 8 段，总计最多 8,000 字节，包含知识库 ID、引用 ID 和来源版本。可在 LLM 的「知识检索结果」选用 `hits`。运行记录显示实际检索库、检索方式和命中引用。
-- **问题分类器**默认按关键词顺序匹配。使用「模型分类」时，为每个出口填写能区分意图的说明，可选填分类指令。上游文本、分类名称和说明会发送给所选模型，并计入运行预算。模型须返回已声明的出口 ID，启用默认出口后才接受 `default`。空文本可直接走默认出口，非法响应会停止节点。Mock 模型固定选择首个分类，可用于验证连线和运行记录。
+- **知识检索**使用上游文本变量和运行资料范围授权的一到十个知识库。LLM 的「知识检索结果」可选 `result` 或原有 `hits`。运行记录会显示实际检索库、检索方式和命中引用。
+- **问题分类器**默认对新节点启用模型分类。为每类填写可区分意图的说明，可在高级设置补充指令。上游文本、分类标题和说明会发送给所选模型，并计入运行预算。模型须返回已声明的出口 ID，启用默认出口后才接受 `default`。无视觉输入的空文本可走默认出口，非法响应会停止节点。Mock 模型固定选择首个分类，可用于验证连线和运行记录。
 - **参数提取器**默认解析 JSON 对象文本。使用「模型提取」需声明至少一个字段，可选填提取指令。上游文本与字段说明会发送给所选模型，并计入运行预算。模型返回的 `null` 按缺失处理，由节点填充已配置的默认值。缺少必填字段、类型不符或模型返回未声明字段时，节点停止并记录诊断。Mock 模型返回空对象，可用来验证默认值与必填规则。
 - **文档提取器**读取一个文件引用或文件列表。列表模式按引用顺序输出文本和来源。输出文本合计最多 12 KB。内容由知识库既有文档处理机制生成。
-- **问题分类器**以逗号分隔的关键词按规则顺序匹配。**条件分支**支持等于、文本包含和变量存在。两者输出实际命中的稳定端口及标签，可配置默认出口。问题分类器使用关键词策略。
+- **条件分支**支持条件组和逐条变量选择，输出实际命中的稳定端口和标签。没有 IF 或 ELIF 命中时执行 ELSE。
 - **变量聚合器**默认沿用列表收集模式，按配置或连线顺序收集本轮结果。互斥模式要求所有执行路径上恰有一个同类型值。可并行到达的多来源会在验证阶段标出，改用列表收集或分字段汇合后可执行。当前执行器按拓扑顺序处理可同时激活的路径，并在其依赖完成后执行汇合。
 - **模板转换**使用 `{{节点ID.字段名}}` 语法。**变量赋值**在本轮下游作用域输出指定类型。**参数提取器**从 JSON 对象文本提取声明的字段，记录已提取、待补齐与校验失败的字段。**列表操作**支持筛选、升序、切片和取值。
 - **迭代、循环、代码执行**复用受限表达式。迭代和循环上限均为 50，支持节点实际错误、取消和运行详情。每个计算节点的作用域和示例可见于配置面板。
@@ -243,6 +297,43 @@ HTTP 202 返回任务 ID。相同事件 ID 与相同请求体返回原任务 ID�
 
 行为参考见 [Dify 开始节点](https://docs.dify.ai/zh/cloud/use-dify/nodes/start)、[用户输入](https://docs.dify.ai/zh/cloud/use-dify/nodes/user-input)、[变量聚合器](https://docs.dify.ai/zh/cloud/use-dify/nodes/variable-aggregator)、[文档提取器](https://docs.dify.ai/zh/cloud/use-dify/nodes/doc-extractor)及[人工介入](https://docs.dify.ai/zh/cloud/use-dify/nodes/human-input)。
 
+## 配置模板转换和代码执行
+
+- 模板转换使用 Jinja2。通过「输入变量」为可达的上游值命名，然后在模板中使用 `{{ arg1 }}` 等引用。编辑器可显示行号、复制、展开并插入上游引用。渲染文本可通过 `output` 或兼容字段 `value` 获取。
+- 代码执行选择命名输入，编写 `def main(...):`，并声明返回对象的字段及类型。可用「从 main 同步输入变量」更新参数行，同名已有绑定会保留。正常出口支持整个对象 `value` 和各个命名字段。由旧表达式升级的节点通过 `result` 输出原标量。
+- `main` 在项目受限求值器中执行，支持 JSON 值、索引、算术、比较、条件表达式、局部赋值与对象返回。当前执行器不开放通用 Python、外部库、文件或网络能力。JavaScript 需要独立沙箱。
+- 可配置最多 10 次重试和 0–5000 毫秒间隔。默认输出按已声明字段校验。异常分支只激活错误出口，输出包含错误代码和说明的 `error` 对象。「上次运行」显示实际尝试次数、错误和最终出口。
+- 浏览器验收脚本为 `tests/browser_workflow_code_template.js`。在隔离控制台通过 gstack `/browse eval` 加载，读取 `window.workflowCodeTemplateQA.stage` 并将 `window.workflowCodeTemplateContinue` 设为当前截图阶段，到达 `reload` 时刷新并重新加载脚本。API 回归见 `test_code_main_outputs_retry_defaults_and_exception_route`。
+
+## 配置人工介入和输出
+
+- 人工介入按「提交方式」「表单内容」「用户操作」「超时设置」配置。选择 Web 应用后，可用 Markdown 和上游变量描述审核内容，也可为表单添加带类型的字段。操作 ID 对应画布出口，按钮文本和按钮样式用于实际提交表单。提交者必须是运行所有者。当前交付渠道为项目 Web 界面，邮件表单与文件上传需要对应适配。
+- 节点输出 `__action_id`、`__action_value`、`__rendered_content` 和已提交字段。超时沿 TIMEOUT 出口执行，未连接时结束该路径。已挂起的旧版确认按当次运行快照恢复。API `POST /api/tasks/{id}/continue` 接受 `action`，取值为保存版本定义的操作 ID。
+- 点击「输出变量」旁的加号，逐行填写名称并选择可达的上游变量。可以拖动手柄或用方向键排序。只有实际执行路径提供的变量才会进入对应节点的命名结果。由旧输出模板升级的行可点击「文本模板」编辑文本，或选取上游变量作为来源。
+- 浏览器验收在隔离服务运行 `python tests/browser_console_fixture.py --port 9668` 后，通过 gstack `/browse eval tests/browser_workflow_human_output.js` 启动。通过 `window.workflowReviewQA.stage` 读取阶段，截图后将 `window.workflowReviewContinue` 设为阶段名。到达 `reload` 时刷新并重新加载脚本。API 回归见 `test_human_actions_timeout_and_named_output_references`。
+
+## 配置知识检索
+
+- 在「查询文本」选择可达的上游变量，搜索框只显示文本或可在运行时解析为文本的变量。已接入查询端口的旧节点可以保留原连线输入，显式选择变量后以所选变量为准。
+- 点击知识库区域的「＋」打开选择弹窗。可选择当前本机或私有资料范围内的一到十个已授权知识库。点击「召回设置」可沿用各库设置或选择自动、词法检索，并设置 Top K（1–8）、可选 Score 阈值（0–1）和资料截止日期。多库结果按各库排名交错合并，去重后最多返回 8 段、8,000 字节。阈值使用本地倒数排名融合的归一化分数。
+- 元数据过滤可禁用、自动或手动。自动模式识别查询中唯一一个带市场后缀的股票代码，例如 `000001.SZ`。手动模式可填起始日期、股票代码和实体。资料截止日期始终生效。当前执行器提供文本检索，图片查询、Agent 知识库和外部重排需要另接适配器。
+- `result` 与 `hits` 都可用于下游变量和已有通过端口连线的流程。「上次运行」显示输入摘要、库和筛选条件、候选数、引用及输出。API 回归在 `tests/test_workflow_nodes.py`，浏览器可执行 `python tests/browser_console_fixture.py --port 9618 --workflow-knowledge-fixtures` 后用 gstack `/browse eval tests/browser_workflow_knowledge.js` 验收。
+
+## 配置条件分支
+
+- 新节点自带 IF 和 ELSE。点击「添加条件」，为每条规则选择可达的上游变量、运算符和比较值。输入已连线的旧节点可以选用连线输入，也可以逐条件指定变量。可在比较值中输入 `{{节点ID.变量名}}` 引用另一个上游值。
+- 同一分支的多条规则可选 AND 或 OR。条件类型决定可用运算符。文本支持包含、开头、结尾和精确比较，数字支持大小比较，列表支持检查元素。比较保持类型一致，`0` 和 `false` 算作已提供。存在和判空条件可处理未提供的可选输入。
+- 「＋ ELIF」立即增加画布出口和「下一步」入口。提交节点设置前须完成每个 IF／ELIF 的条件。删除已连线分支会提示确认，可以撤销。已有节点的端口 ID 和自定义标签可以继续使用，关闭过默认出口的旧流程可在 ELSE 区域重新启用它。
+- 单节点调试和整图运行按 IF、ELIF、ELSE 顺序选择路径。「上次运行」显示实际执行的条件检查和命中出口，未执行的条件不会记为命中。API 回归位于 `tests/test_workflow_branch_node.py`。
+- 浏览器验收用 `python tests/browser_console_fixture.py --port 9588` 启动隔离工作区，再用 gstack `/browse eval tests/browser_workflow_branch.js` 执行。读取 `window.workflowBranchQA.stage` 查看阶段，每阶段截图后将 `window.workflowBranchContinue` 设为阶段名，到达 `reload` 时刷新页面并再次加载脚本。
+
+## 配置问题分类器
+
+- 模型分类可以选择指定、共享或继承的模型档案。输入变量可以选择已连接的文本，或显式选择可达的上游文本变量。显式选择只改变分类文本来源，原连线继续决定节点的执行依赖。视觉开关打开附件配置，保存前须选择声明 `image_url` 或 `pdf_file` 的模型，附件沿用工作区文件范围和所有权校验。
+- 分类卡片分别编辑标题和描述。可插入可达变量、复制内容、展开编辑，拖动卡片头部或在标题中按 Alt 和方向键调序。保存时沿用原有出口 ID。旧关键词会转入分类描述，可在保存前修改。
+- 下游可读取 `class_name`（描述）、`class_label`（标题）、`class_id`（出口 ID）及 `usage`（供应商用量），既有 `label` 和 `selected` 引用也可继续使用。上次运行显示脱敏输入、分类处理、命中输出及实际用量。
+- API 回归覆盖变量渲染、旧分类规则、稳定出口、真实模型用量及视觉权限。浏览器验收可运行 `python tests/browser_console_fixture.py --port 9478 --classifier-provider-port 9578`，再用 gstack `/browse eval` 加载 `tests/browser_workflow_classifier.js`。
+
 ## 配置通用变量流程的 Agent
 
 - **策略**。旧节点以「顺序调用」打开。该策略按列表顺序调用启用的工具，调用参数可来自同一个上游对象，留空使用空对象。FunctionCalling 需要在模型档案声明 `tool_calls`，每轮接收一个供应商原生工具调用或最终回答。ReAct 用提示词要求模型返回工具决策或最终回答，使用 JSON 解析。动态策略默认 3 轮，可设为 1 至 10 轮，最终回答占一轮。工具发现、调用和模型请求使用当前运行预算。
@@ -250,6 +341,14 @@ HTTP 202 返回任务 ID。相同事件 ID 与相同请求体返回原任务 ID�
 - **指令、查询和资料**。指令支持普通 `{{节点ID.字段名}}` 语法和受限 Jinja2（`vars['节点ID.字段名']`）。查询沿用普通模板。上下文选择上游知识检索的 `hits`。当前轮文件选择可访问的上游附件，模型档案须声明相应的 `image_url` 或 `pdf_file` 能力。
 - **输出与历史**。沿用 `value` 及原有 JSON 字段，应用新版配置后支持 `text`、供应商实际 `usage` 和 `json` 工具回执。旧字段重名时，新端口使用 `_agent_` 前缀。异常处理可停止、返回类型匹配的默认值或激活异常出口。上次运行展示脱敏输入、处理和输出，以及实际模型、用量和出口。供应商未返回用量时界面明确显示「未返回」。
 - **回归**。执行 `python -m unittest discover -s tests -p "test_workflow_agent_node.py" -v`，通过真实工作流 API 与本地 OpenAI 兼容测试桩检查请求和历史。浏览器验收以 `python tests/browser_console_fixture.py --port 8788 --agent-provider-port 8808` 启动隔离环境，再通过 gstack `/browse` 的 `eval` 加载 `tests/browser_workflow_agent.js`。可读取 `window.workflowAgentQA.stage` 获取当前阶段。截图后将 `window.workflowAgentContinue` 设为当前阶段名。到达 `reload` 时刷新页面并再次加载脚本。模型名沿用录屏示例，数据和工具由本机测试桩提供。
+
+## 配置预测分析流程的 Agent
+
+- 旧配置以「顺序调用」打开。现有预测事实工具按原工作流规则执行。继承的主 A2A Agent 服务使用原服务契约。要使用 FunctionCalling、ReAct 或节点模型参数，请选择可用的工作区模型。FunctionCalling 需要模型档案声明 `tool_calls`。
+- 「工具列表」显示工作区授予主 Agent 的只读 MCP 工具，每项可开关。动态策略的工具返回作为模型观察资料使用，预测分析结果中的引用仍须来自原预测、已校验事实或本轮获准知识。
+- 「查询」留空时取本轮分析目标。提示词可引用 `request.subject`、`request.direction`、`request.goal`、`request.facts`、`request.constraints`，指令也支持受限 Jinja2。「上下文」可选择上游事实和获准知识，或仅上游事实。文件变量来自通用变量流程的文件输入。
+- 输出变量为预测分析结果 `analysis`，报告、图表和汇总继续接收既有输出。异常处理可选择停止流程或按已校验证据降级。上次运行可查看本次输入、工具调用、实际模型与用量。
+- gstack 验收可用 `python tests/browser_console_fixture.py --port 9328 --agent-provider-port 9428 --agent-prediction` 启动隔离环境，加载 `tests/browser_workflow_prediction_agent.js`，覆盖预测画布的设置、真实工具请求、报告生成和回放。
 
 ## 配置 LLM 节点
 

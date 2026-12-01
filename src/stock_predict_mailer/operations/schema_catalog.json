@@ -9,7 +9,7 @@
   "groups": {
     "mail.core": {
       "source": "stock_predict_mailer/mail_core/service.py",
-      "source_id": "7f32ef7bc07992ecd771babe0feb882cefe65e6835ead0a663d8d79ea2110abf",
+      "source_id": "4684f53572d650a39d7f6ba3c8ca08cdad024a9dc6ee90e7dd706163c4eea113",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS mail (\n                id TEXT PRIMARY KEY, recipient TEXT NOT NULL, sender TEXT NOT NULL, transport TEXT NOT NULL,\n                status TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt TEXT NOT NULL,\n                error TEXT, payload_hash TEXT NOT NULL, analysis TEXT NOT NULL);",
         "CREATE TABLE IF NOT EXISTS mail_audit (\n                id TEXT PRIMARY KEY, message_id TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL);"
@@ -20,7 +20,7 @@
     },
     "mail.bindings": {
       "source": "stock_predict_mailer/mail_core/service.py",
-      "source_id": "7f32ef7bc07992ecd771babe0feb882cefe65e6835ead0a663d8d79ea2110abf",
+      "source_id": "4684f53572d650a39d7f6ba3c8ca08cdad024a9dc6ee90e7dd706163c4eea113",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS mail_binding(\n                message_id TEXT PRIMARY KEY,kind TEXT NOT NULL,principal TEXT NOT NULL,source_id TEXT,report_id TEXT,\n                source_record TEXT,profile TEXT,request TEXT,binding_hash TEXT NOT NULL);",
         "CREATE TABLE IF NOT EXISTS mail_alias(\n                namespace TEXT,source_id TEXT,principal TEXT,message_id TEXT,PRIMARY KEY(namespace,source_id,principal));",

@@ -285,10 +285,11 @@ async def iterate(engine, config, settings, budget, spec, key, model, query, sys
                                      {"text": query} if config["format"] == "json" else query}
     for turn in range(1, limit + 1):
         budget.check()
-        native_options = {"tool_definitions": [{"type": "function", "function": tool} for _, tool in declared.values()]} if native else {}
+        strategy_options = ({"tool_definitions": [{"type": "function", "function": tool} for _, tool in declared.values()]}
+                            if native else {"recover_truncated_json": True})
         response = await engine.models.workflow_generate(
             model, query, "text" if native else "json", settings, budget, key,
-            messages=[dict(message) for message in messages], mock_json=mock, **options, **native_options,
+            messages=[dict(message) for message in messages], mock_json=mock, **options, **strategy_options,
         )
         counts.append(response["usage"])
         if native:

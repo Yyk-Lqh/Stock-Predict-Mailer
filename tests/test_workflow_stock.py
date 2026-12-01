@@ -91,3 +91,41 @@ class StockWorkflowTests(unittest.TestCase):
         self.assertEqual(authoritative["value"], '收盘价\n📈 1490.0"')
         self.assertTrue(all((event["step"], event["node"]) == ("agent", "reply") for event in drafts))
         self.assertFalse(any(event["kind"] in ("workflow_reply_reset", "model_delta") for event in events))
+
+    def test_react_stream_resets_truncated_draft_and_retries_once(self):
+        profile = self.model("stock-truncated-stream", capabilities=("stream",))
+        self.server.store.save_settings({**self.server.store.settings(), "default_model_id": profile["id"]})
+        self.provider.actions = [llm.ModelReply(('{"final":"截断草稿',), "length"), ('{"final":"完整答复"}',)]
+        task = self.run_flow(self.flow(), "你好")
+        self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+        self.assertEqual([request["max_tokens"] for request in self.provider.requests], [512, 1024])
+        previews = [event for event in self.events(task) if event["kind"] in ("workflow_reply_delta", "workflow_reply_reset")]
+        self.assertEqual([(event["kind"], event.get("delta")) for event in previews],
+                         [("workflow_reply_delta", "截断草稿"), ("workflow_reply_reset", None),
+                          ("workflow_reply_delta", "完整答复")])
+
+    def test_react_retries_only_truncation_and_stops_after_one_increase(self):
+        profile = self.model("stock-truncation-limits")
+        self.server.store.save_settings({**self.server.store.settings(), "default_model_id": profile["id"]})
+        for actions, expected_caps, error in (
+            ([llm.ModelReply('{"final":"完整"}', completion_tokens=512)], [512], None),
+            ([llm.ModelReply('普通文本', "stop", 12)], [512], "WORKFLOW_AGENT_RESPONSE"),
+            ([llm.ModelReply(None, "length"), llm.ModelReply(None, "length")], [512, 1024], "WORKFLOW_AGENT_TRUNCATED"),
+        ):
+            with self.subTest(error=error):
+                self.provider.requests.clear()
+                self.provider.actions = actions
+                task = self.run_flow(self.flow(), "你好")
+                self.assertEqual(task["metadata"].get("error", {}).get("code"), error)
+                self.assertEqual([request["max_tokens"] for request in self.provider.requests], expected_caps)
+
+    def test_react_recovery_respects_the_task_call_budget(self):
+        profile = self.model("stock-truncation-budget")
+        settings = self.server.store.settings()
+        settings["default_model_id"] = profile["id"]
+        settings["limits"]["max_calls"] = 1
+        self.server.store.save_settings(settings)
+        self.provider.actions = [llm.ModelReply(None, "length")]
+        task = self.run_flow(self.flow(), "你好")
+        self.assertEqual(task["metadata"]["error"]["code"], "BUDGET_EXHAUSTED")
+        self.assertEqual(len(self.provider.requests), 1)

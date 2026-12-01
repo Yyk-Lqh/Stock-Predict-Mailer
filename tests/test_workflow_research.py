@@ -124,3 +124,44 @@ class ResearchWorkflowTests(unittest.TestCase):
                     self.assertFalse(any(e["kind"] == "chart" for e in events))
                     self.assertFalse(any(e["kind"] == "mail" for e in events))
             market.assert_called_once()
+
+    def test_research_retries_a_truncated_react_answer_without_repeating_market_lookup(self):
+        model_id = self.server.store.settings()["default_model_id"]
+        model = self.server.store.get("models", model_id)
+        self.server.store.put("models", {**model, "parameters": {"max_tokens": 1536}, "retries": 0}, model_id)
+        self.provider.actions = [
+            '{"selected":"market"}',
+            '{"args":{"symbol":"600519.SH","chart":true}}',
+            llm.ModelReply('{"final":"半截回答', completion_tokens=1536),
+            json.dumps({"final": "已按样例行情完成研判。"}),
+        ]
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=BARS) as market:
+            tid = self.start("600519.SH 下一交易日怎么看？请画走势图", chart=True)
+            self.resume(tid, "mail_confirm", "skip")
+            task = self.terminal(tid)
+            market.assert_called_once()
+        self.assertEqual(self.result(task)["market"]["as_of"], "2025-11-26")
+        self.assertEqual([call["max_tokens"] for call in self.provider.requests[-2:]], [1536, 3072])
+        self.assertEqual(self.provider.requests[-2]["messages"], self.provider.requests[-1]["messages"])
+        events = self.events(task)
+        self.assertEqual(sum(event["kind"] == "chart" for event in events), 1)
+        answer = task["artifacts"][0]["parts"][0]["data"]["workflow_replies"][0]["value"]
+        self.assertEqual(answer, "已按样例行情完成研判。")
+
+    def test_declining_confirmation_finishes_before_model_or_tool_calls(self):
+        tid = self.start("600519.SH 后市怎么看？", review=True)
+        self.resume(tid, "review", "cancel")
+        task = self.terminal(tid)
+        self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+        self.assertFalse(self.provider.requests)
+        self.assertFalse(any(event["kind"] == "tool" for event in self.events(task)))
+        self.assertIn("本轮研究已结束", task["artifacts"][0]["parts"][0]["data"]["workflow_replies"][0]["value"])
+
+    def test_recipient_form_can_be_canceled_without_erasing_the_answer(self):
+        self.actions({"selected": "concept"}, "指标解释")
+        tid = self.start("什么是成交量？")
+        self.resume(tid, "mail_confirm", "send")
+        self.resume(tid, "mail_recipient", "skip")
+        task = self.terminal(tid)
+        self.assertEqual(self.result(task)["topic"], "概念解释")
+        self.assertFalse(any(e["kind"] == "mail" for e in self.events(task)))

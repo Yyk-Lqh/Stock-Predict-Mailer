@@ -4,11 +4,19 @@ import threading
 import time
 import unittest
 import uuid
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import test_workflow_nodes as workflows
 from stock_predict_mailer.control.models import ReasoningSplitter, response_usage, workflow_response
 from test_workflow_chat import BASE, MODE
+
+
+@dataclass(frozen=True)
+class ModelReply:
+    content: str | tuple[str, ...] | None
+    finish_reason: str | None = None
+    completion_tokens: int | None = None
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -26,12 +34,16 @@ class Provider(BaseHTTPRequestHandler):
             self.end_headers()
             return
         usage = {"prompt_tokens": 8, "completion_tokens": 0, "total_tokens": 8}
+        finish_reason = None
+        if isinstance(action, ModelReply):
+            finish_reason, tokens, action = action.finish_reason, action.completion_tokens, action.content
+            usage = {} if tokens is None else {"prompt_tokens": 8, "completion_tokens": tokens, "total_tokens": 8 + tokens}
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream" if request.get("stream") else "application/json")
         self.end_headers()
         if not request.get("stream"):
             message = action if isinstance(action, dict) else {"content": action}
-            self.wfile.write(json.dumps({"choices": [{"message": message}], "usage": usage}).encode())
+            self.wfile.write(json.dumps({"choices": [{"message": message, "finish_reason": finish_reason}], "usage": usage}).encode())
             return
         try:
             pieces = action if isinstance(action, tuple) else ("丢弃草稿",) if action == "interrupted" else (
@@ -47,6 +59,9 @@ class Provider(BaseHTTPRequestHandler):
                     self.server.release.wait(4)
             if action == "interrupted":
                 return
+            if finish_reason:
+                value = json.dumps({"choices": [{"delta": {}, "finish_reason": finish_reason}]})
+                self.wfile.write(f"data: {value}\n\n".encode())
             self.wfile.write(f'data: {json.dumps({"choices": [], "usage": usage})}\n\ndata: [DONE]\n\n'.encode())
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass

@@ -2147,7 +2147,7 @@ window.DesktopWorkbench = (() => {
         if(editableVariables) variableEditor(config,node);
         else if(agent)forecastAgentEditor(config,node);
         else nodeEditor(config,node);
-        if(node.data.type==='input' && (entry!=='manual' || definition?.mode==='custom')) {
+        if(node.data.type==='input' && (entry!=='manual' || definition?.mode==='custom' && !definition.builtin)) {
           const controls=nodeSection(config,'触发管理');
           for(const kind of ['schedule','webhook','integration'])if(entry===kind || definition?.mode==='custom') {
             controls.append(makeButton(NodeUI.entryNames[kind]+'设置',()=>openTrigger(kind)));

@@ -850,6 +850,13 @@ window.WorkflowChat = (() => {
       text(result,'pre',reply.value);
       progress.append(result);
     }
+    if (!analysis) for (const event of entry.events.values()) {
+      if (event.kind !== 'chart' || !event.svg) continue;
+      const chart = mk('figure', 'wfchat-output');
+      const img = mk('img'); img.alt = event.label; img.style.maxWidth = '100%';
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(event.svg);
+      chart.append(img); text(chart, 'figcaption', event.caption, 'hint'); progress.append(chart);
+    }
     if (analysis) {
       const result = mk('div', 'wfchat-result');
       text(result, 'strong', (analysis.prediction?.subject || '分析')+' · '+(analysis.status === 'degraded' ? '报告已生成，分析存在降级' : '报告已生成'));
@@ -947,7 +954,8 @@ window.WorkflowChat = (() => {
   }
 
   async function saveCanvas(snapshot, {direct = false} = {}) {
-    const context = scope(), editing = snapshot.definition?.mode === 'custom' ? snapshot.definition : null;
+    const context = scope(), template = snapshot.definition;
+    const editing = template?.mode === 'custom' && !template.builtin ? template : null;
     const selectedAtSave = current;
     async function save(values, error) {
       try {
@@ -985,8 +993,8 @@ window.WorkflowChat = (() => {
       '<div class="wfcat-image wfcat-image-preview" data-image-preview></div><button type="button" class="btn tiny" data-image-reset>恢复默认图标</button>'+
       '<fieldset class="stack"><legend>开始节点的输入参数</legend></fieldset><p class="warn" role="alert"></p>'+
       '<button type="submit" class="btn primary">保存流程版本</button>';
-    form.elements.name.value = editing?.name || '';
-    form.elements.description.value = editing?.description || '';
+    form.elements.name.value = editing?.name || (template?.builtin ? template.name + ' 副本' : '');
+    form.elements.description.value = (editing || template)?.description || '';
     let selectedImage = editing?.image || null, resetImage = false;
     const preview = form.querySelector('[data-image-preview]');
     const showImage = image => {

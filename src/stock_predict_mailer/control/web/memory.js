@@ -6536,7 +6536,7 @@ window.WorkflowNodeUI = (() => {
     function drawTools() {
       count.textContent=Array.from(selected.values()).filter(Boolean).length+'/'+selected.size+' 启用';
       list.replaceChildren();
-      if(!selected.size)text(list,'small','请选择已授权的只读 MCP 工具。','hint');
+      if(!selected.size)text(list,'small','请选择可用的只读工具。','hint');
       for(const [id,enabled] of selected) {
         const name=catalog?.[id] || id.split(':').at(-1), row=text(list,'div','','workflow-agent-tool-row');
         toolBadge(row,name,id);
@@ -6553,9 +6553,9 @@ window.WorkflowNodeUI = (() => {
     }
     add.onclick=()=>{drawChoices();picker.showPopover();search.focus();};
     search.addEventListener('input',event=>{event.stopPropagation();drawChoices();});
-    api('workflows/tools/mcp').then(({bindings})=>{
-      catalog=bindings;
-      agentToolNames.clear();for(const [id,name] of Object.entries(bindings))agentToolNames.set(id,name);
+    api('workflows/tools/mcp').then(({bindings,agent_tools})=>{
+      catalog=prediction?bindings:{...bindings,...agent_tools};
+      agentToolNames.clear();for(const [id,name] of Object.entries(catalog))agentToolNames.set(id,name);
       for(const icon of document.querySelectorAll('.workflow-agent-card-tools [data-agent-tool]'))
         styleToolBadge(icon,agentToolNames.get(icon.dataset.agentTool) || 'MCP');
       drawTools();drawChoices();
@@ -8620,7 +8620,8 @@ window.WorkflowNodeUI = (() => {
       for(const item of current)select.append(new Option(item,item,true,true));
       read('binding',select);
       const status=text(host,'small', '工具参数使用上游 JSON 对象，留空时传入空对象。','hint');
-      api('workflows/tools/mcp').then(({bindings})=>{
+      api('workflows/tools/mcp').then(({bindings,agent_tools})=>{
+        bindings={...bindings,...agent_tools};
         for(const [id,label] of Object.entries(bindings)) {
           const option=Array.from(select.options).find(item=>item.value===id);
           if(option)option.textContent=label;
@@ -8629,7 +8630,7 @@ window.WorkflowNodeUI = (() => {
         const invalid=current.filter(id=>!Object.hasOwn(bindings,id));
         for(const option of select.options)if(invalid.includes(option.value))option.textContent='授权已失效 · '+option.value;
         if(invalid.length)status.textContent='已保存的工具绑定失效。请重新授权或选择可用工具。';
-        else if(!Object.keys(bindings).length)status.textContent='工作区暂无授权的只读 MCP 工具。';
+        else if(!Object.keys(bindings).length)status.textContent='工作区暂无可用的只读工具。';
       }).catch(error=>{status.textContent=error.message;});
     }
     if(kind==='aggregate') {
@@ -11564,7 +11565,7 @@ window.DesktopWorkbench = (() => {
         if(editableVariables) variableEditor(config,node);
         else if(agent)forecastAgentEditor(config,node);
         else nodeEditor(config,node);
-        if(node.data.type==='input' && (entry!=='manual' || definition?.mode==='custom')) {
+        if(node.data.type==='input' && (entry!=='manual' || definition?.mode==='custom' && !definition.builtin)) {
           const controls=nodeSection(config,'触发管理');
           for(const kind of ['schedule','webhook','integration'])if(entry===kind || definition?.mode==='custom') {
             controls.append(makeButton(NodeUI.entryNames[kind]+'设置',()=>openTrigger(kind)));
@@ -14876,6 +14877,13 @@ window.WorkflowChat = (() => {
       text(result,'pre',reply.value);
       progress.append(result);
     }
+    if (!analysis) for (const event of entry.events.values()) {
+      if (event.kind !== 'chart' || !event.svg) continue;
+      const chart = mk('figure', 'wfchat-output');
+      const img = mk('img'); img.alt = event.label; img.style.maxWidth = '100%';
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(event.svg);
+      chart.append(img); text(chart, 'figcaption', event.caption, 'hint'); progress.append(chart);
+    }
     if (analysis) {
       const result = mk('div', 'wfchat-result');
       text(result, 'strong', (analysis.prediction?.subject || '分析')+' · '+(analysis.status === 'degraded' ? '报告已生成，分析存在降级' : '报告已生成'));
@@ -14973,7 +14981,8 @@ window.WorkflowChat = (() => {
   }
 
   async function saveCanvas(snapshot, {direct = false} = {}) {
-    const context = scope(), editing = snapshot.definition?.mode === 'custom' ? snapshot.definition : null;
+    const context = scope(), template = snapshot.definition;
+    const editing = template?.mode === 'custom' && !template.builtin ? template : null;
     const selectedAtSave = current;
     async function save(values, error) {
       try {
@@ -15011,8 +15020,8 @@ window.WorkflowChat = (() => {
       '<div class="wfcat-image wfcat-image-preview" data-image-preview></div><button type="button" class="btn tiny" data-image-reset>恢复默认图标</button>'+
       '<fieldset class="stack"><legend>开始节点的输入参数</legend></fieldset><p class="warn" role="alert"></p>'+
       '<button type="submit" class="btn primary">保存流程版本</button>';
-    form.elements.name.value = editing?.name || '';
-    form.elements.description.value = editing?.description || '';
+    form.elements.name.value = editing?.name || (template?.builtin ? template.name + ' 副本' : '');
+    form.elements.description.value = (editing || template)?.description || '';
     let selectedImage = editing?.image || null, resetImage = false;
     const preview = form.querySelector('[data-image-preview]');
     const showImage = image => {

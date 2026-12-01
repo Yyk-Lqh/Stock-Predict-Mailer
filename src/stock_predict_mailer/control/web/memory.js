@@ -11288,29 +11288,26 @@ window.DesktopWorkbench = (() => {
         const created=await api('tasks','POST',{...raw,workflow:graphSubmission(frozenKey,node.id)},undefined,scope);
         if (scope.key !== memoryKey) return;
         rememberRun(created.id,runKey);
-        if(graph!==debugGraph)return;
-        archivedId=created.id;enterRunSurface();debugNode=null;persistUI();
-        if (!AnalysisMode.current(scope) || !dialog.open) {
-          if (AnalysisMode.active() === professional) scheduleArchive(0);
-          return;
-        }
-        currentId=created.id;cancel.disabled=false;status.textContent='调试执行中';
+        if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open)return;
+        clearArchive();
+        currentId=archivedId=created.id;enterRunSurface();debugNode=null;persistUI();
+        cancel.disabled=false;status.textContent='调试执行中';
         let record=await loadRun(currentId,scope);
-        while (AnalysisMode.current(scope) && dialog.open && ['submitted','working'].includes(record.value.status.state)) {
+        while (ownsDebug() && ['submitted','working'].includes(record.value.status.state)) {
           const waiting=record.events.findLast(event=>event.kind==='step' && event.status==='needs_input');
           if(waiting && !record.events.some(event=>event.seq>waiting.seq && event.kind==='step' && event.step===waiting.step)) {
             dialog.close();showRun(record.value,record.events,{nodeId:waiting.step});return;
           }
           await new Promise(resolve=>setTimeout(resolve,400));record=await loadRun(currentId,scope);
         }
-        if(AnalysisMode.current(scope) && dialog.open){dialog.close();showRun(record.value,record.events);}
+        if(ownsDebug()){dialog.close();showRun(record.value,record.events);}
       } catch(error){status.textContent=error.message;}
       finally{submit.disabled=false;cancel.disabled=true;}
     };
     dialog.onclose=()=>{
       write(inputKey, form.elements.request.value);
       if (AnalysisMode.current(scope)) debugNode=null;
-      if (currentId && AnalysisMode.active() === professional && !archived) scheduleArchive(0);
+      if (currentId && archivedId===currentId && AnalysisMode.active() === professional && !archived) scheduleArchive(0);
       dialog.remove();
     };document.body.append(dialog);dialog.showModal();
   }
@@ -11362,6 +11359,7 @@ window.DesktopWorkbench = (() => {
             <details><summary aria-label="更多操作" title="更多操作">···</summary><div></div></details>
           </span>
           <button type="button" id="desktop-node-copy" aria-label="复制节点" title="复制节点">⧉</button>
+    const ownsDebug=()=>AnalysisMode.current(scope) && dialog.open && graph===debugGraph && archivedId===currentId && showingRun();
           <button type="button" id="desktop-node-delete" aria-label="删除节点" title="删除节点">⌫</button>
         </div><button type="button" id="desktop-node-close" aria-label="关闭节点配置" title="关闭节点配置">×</button>
       </div>

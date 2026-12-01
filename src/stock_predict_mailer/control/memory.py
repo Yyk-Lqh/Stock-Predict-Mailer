@@ -119,6 +119,9 @@ class Memory:
                 CREATE TABLE IF NOT EXISTS workflow_conversations (
                     owner TEXT NOT NULL, workflow TEXT NOT NULL, conversation TEXT NOT NULL, PRIMARY KEY(owner,workflow));
                 CREATE UNIQUE INDEX IF NOT EXISTS workflow_conversation_id ON workflow_conversations(owner,conversation);
+                CREATE TABLE IF NOT EXISTS workflow_session_variables (
+                    owner TEXT NOT NULL, conversation TEXT NOT NULL, revision INTEGER NOT NULL,
+                    body BLOB NOT NULL, PRIMARY KEY(owner,conversation));
                 CREATE TABLE IF NOT EXISTS conversation_turns (seq INTEGER PRIMARY KEY, conversation TEXT NOT NULL, body BLOB NOT NULL);
                 CREATE INDEX IF NOT EXISTS conversation_turn_index ON conversation_turns(conversation,seq);
                 CREATE TABLE IF NOT EXISTS memory_tasks (task TEXT PRIMARY KEY, owner TEXT NOT NULL, conversation TEXT NOT NULL);
@@ -224,6 +227,7 @@ class Memory:
 
     def flow_conversation(self, owner, workflow):
         with self.store.db() as con:
+            con.execute("BEGIN IMMEDIATE")
             row = con.execute("""SELECT c.id FROM workflow_conversations w JOIN conversations c
                 ON c.id=w.conversation AND c.owner=w.owner WHERE w.owner=? AND w.workflow=?""", (owner, workflow)).fetchone()
             if row:
@@ -233,6 +237,48 @@ class Memory:
                         (cid, owner, self.seal({}), utcnow().isoformat(), PROFESSIONAL))
             con.execute("INSERT OR REPLACE INTO workflow_conversations VALUES (?,?,?)", (owner, workflow, cid))
             return cid
+
+    def _workflow_variables(self, con, owner, cid, workflow):
+        self._conversation_row(con, owner, cid, PROFESSIONAL)
+        if self._flow(con, owner, cid) != workflow:
+            raise ServiceError("FORBIDDEN", "会话属于其他流程")
+        row = con.execute("SELECT revision,body FROM workflow_session_variables WHERE owner=? AND conversation=?",
+                          (owner, cid)).fetchone()
+        return (row[0], self.open(row[1])) if row else (0, {})
+
+    def read_workflow_variables(self, owner, cid, workflow):
+        with self.store.db() as con:
+            return self._workflow_variables(con, owner, cid, workflow)
+
+    def complete_workflow_variables(self, owner, cid, workflow, revision, changes, task):
+        tid = task["id"]
+        with self.store.db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            current, values = self._workflow_variables(con, owner, cid, workflow)
+            status = con.execute("""
+                SELECT json_extract(t.body,'$.status.state') FROM tasks t JOIN memory_tasks m ON m.task=t.id
+                WHERE t.id=? AND m.owner=? AND m.conversation=?
+                """, (tid, owner, cid)).fetchone()
+            if status != ("working",):
+                raise ServiceError("CANCELLED", "会话任务已停止")
+            if current != revision:
+                raise ServiceError("WORKFLOW_SESSION_CONFLICT", "会话变量已由另一次运行更新，请重新运行本轮", True)
+            for name, change in changes.items():
+                if change["operation"] == "reset":
+                    values.pop(name, None)
+                else:
+                    values[name] = {"type": change["type"], "value": change["value"]}
+            if len(encoded(values)) > 12_000:
+                raise ServiceError("WORKFLOW_SESSION_LIMIT", "会话变量存储超过 12 KB")
+            con.execute("""
+                INSERT INTO workflow_session_variables VALUES (?,?,?,?)
+                ON CONFLICT(owner,conversation) DO UPDATE SET revision=excluded.revision,body=excluded.body
+                """, (owner, cid, revision + 1, self.seal(values)))
+            con.execute("UPDATE tasks SET body=? WHERE id=?", (json.dumps(task, ensure_ascii=False), tid))
+            for name, change in changes.items():
+                event = {"kind": "workflow_session", "timestamp": task["status"]["timestamp"], "step": change["node"],
+                         "name": name, "operation": change["operation"], "status": "committed", "revision": revision + 1}
+                con.execute("INSERT INTO task_events(task_id,body) VALUES (?,?)", (tid, json.dumps(event, ensure_ascii=False)))
 
     def _conversation_row(self, con, owner, cid, mode=None):
         row = con.execute("SELECT state,mode FROM conversations WHERE owner=? AND id=?", (owner, cid)).fetchone()

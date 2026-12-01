@@ -1,9 +1,11 @@
 """API and provider-wire regression for the classic Agent node."""
+import json
 import unittest
 from unittest.mock import AsyncMock, patch
 
 import test_workflow_llm as llm
 import test_workflow_nodes as graph
+from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
 from test_workflow_chat import BASE, MODE
 
 
@@ -33,6 +35,64 @@ class AgentWorkflowTests(unittest.TestCase):
             graph.node("agent", "analysis", **config),
             graph.node("result", "output", source=f"agent.{output}", format="json"),
         ], "edges": [graph.edge("start", "agent"), graph.edge("agent", "result", output)]}
+
+    @staticmethod
+    def prediction_flow(config, failure="stop"):
+        agent = graph.node("agent", "analysis", **config)
+        agent["data"]["failurePolicy"] = failure
+        return {"version": 2, "nodes": [
+            graph.node("start", "input"), graph.node("check", "validation"), agent, graph.node("report", "report")
+        ], "edges": [{"source": source, "target": target} for source, target in
+                     (("start", "check"), ("check", "agent"), ("agent", "report"))]}
+
+    def test_prediction_native_strategy_runs_report_and_keeps_verified_evidence(self):
+        model = self.model("prediction-agent", capabilities=["tool_calls"])
+        binding = self.tool()
+        prediction = MockPredictionAdapter().fetch()
+        receipt = {"conclusion_codes": ["MODEL_" + prediction["direction"].upper()],
+                   "evidence_ids": ["prediction:" + prediction["prediction_id"]],
+                   "uncertainty_codes": [], "delegate_roles": []}
+        self.provider.actions = [
+            {"content": None, "tool_calls": [{"id": "forecast_call", "type": "function",
+                "function": {"name": "tool_1", "arguments": json.dumps({"subject": prediction["subject"]})}}]},
+            json.dumps(receipt),
+        ]
+        config = {"strategy": "function_calling", "shared_model": model["id"], "tools": [binding],
+                  "parameters": {"temperature": 0}, "instruction_mode": "jinja2",
+                  "instruction": "检查 {{ vars['request.subject'] }}", "template": "复核 {{request.direction}}"}
+        flow = self.save("预测 Agent 原生函数", self.prediction_flow(config))
+        mcp = self.server.engine.mcp
+        with (patch.object(mcp, "discover", new=AsyncMock(return_value={"tools": [
+                {"name": "get_context", "inputSchema": {"type": "object"}}]})),
+              patch.object(mcp, "call", new=AsyncMock(return_value={"raw": "provider_observation"})) as call):
+            task = self.run_flow(flow, "预测校验", prediction=prediction)
+        self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+        call.assert_awaited_once()
+        self.assertEqual(task["artifacts"][0]["parts"][0]["data"]["analysis"]["prediction"], prediction)
+        first, final = self.provider.requests
+        self.assertEqual(first["temperature"], 0)
+        payload = json.loads(first["messages"][-1]["content"])
+        self.assertEqual(payload["query"], "复核 " + prediction["direction"])
+        self.assertEqual(payload["data"]["task_instruction"], "检查 " + prediction["subject"])
+        self.assertEqual(payload["data"]["allowed_evidence_ids"], receipt["evidence_ids"])
+        self.assertEqual(final["messages"][-1]["tool_call_id"], "forecast_call")
+        events = self.events(task)
+        self.assertTrue(any(e["kind"] == "agent_iteration" and e.get("usage", {}).get("total_tokens") == 16 for e in events))
+        self.assertTrue(any(e["kind"] == "model" and e.get("model_source") == "shared" for e in events))
+        frozen = next(item for item in task["metadata"]["workflow"]["graph"]["nodes"] if item["id"] == "agent")
+        self.assertEqual(frozen["data"]["config"], config)
+
+    def test_prediction_react_invalid_evidence_degrades_without_accepting_it(self):
+        model = self.model("react-forecast", native=False)
+        self.provider.actions = [json.dumps({"final": {"conclusion_codes": ["VERIFY"], "evidence_ids": ["fabricated"],
+                                                       "uncertainty_codes": [], "delegate_roles": []}})]
+        value = self.prediction_flow({"strategy": "react", "model": model["id"], "max_iterations": 3}, failure="degrade")
+        flow = self.save("预测 Agent 证据校验", value)
+        task = self.run_flow(flow, "预测校验", prediction=MockPredictionAdapter().fetch())
+        self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+        self.assertTrue(any(e["kind"] == "agent_failure" and e.get("code") == "INVALID_AGENT_RESULT" for e in self.events(task)))
+        self.assertNotIn("tools", self.provider.requests[0])
+        self.assertIn("INVALID_AGENT_RESULT", str(task["artifacts"][0]["parts"][0]["data"]["analysis"]["limitations"]))
 
     def test_function_calling_sends_native_schema_and_replays_usage(self):
         model = self.model("native-agent", capabilities=["tool_calls"])

@@ -266,6 +266,8 @@ def make_server(root, port=8767, master_key=None, market=None):
                             self.output(workflow_chat.save(owner, self.body()), 201)
                         elif len(route) == 1 and method == "PUT":
                             self.output(workflow_chat.save(owner, self.body(), flow_id=route[0]))
+                        elif len(route) == 1 and method == "DELETE":
+                            self.output(workflow_chat.delete(owner, route[0], self.body()))
                         elif len(route) >= 2 and route[1] == "revisions":
                             if len(route) == 2 and method == "GET":
                                 query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)

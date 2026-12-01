@@ -75,8 +75,8 @@
     DesktopWorkbench.fitCanvas();
     select('document');await stage('document');
     select('list');
-    assert(field('order').value==='asc','Legacy sort order is not ascending');
-    set(field('order'),'desc');save();
+    assert(panel().querySelector('[data-list-order="asc"]').getAttribute('aria-pressed')==='true','Legacy sort order is not ascending');
+    panel().querySelector('[data-list-order="desc"]').click();save();
     panel().querySelector('.workflow-node-output-fields summary').click();
     assert(panel().textContent.includes('first_record'),'First item is missing from output variables');
     await stage('list');

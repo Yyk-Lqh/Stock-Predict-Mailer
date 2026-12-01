@@ -13,7 +13,7 @@ import httpx
 
 import test_workflow_nodes as existing
 from stock_predict_mailer.agent_service.contracts import utcnow
-from stock_predict_mailer.control import workflow_http
+from stock_predict_mailer.control import workflow_expression, workflow_http
 from stock_predict_mailer.control.server import make_server
 from test_workflow_chat import BASE, MODE
 from test_workflow_nodes import edge, node
@@ -28,6 +28,12 @@ def chain(*nodes):
             "edges": [edge(left["id"], right["id"]) for left, right in zip(nodes[:-1], nodes[1:], strict=True)]}
 
 
+def calculation_body(value, count, expression):
+    return chain(node("start", "input", fields=[field(value, "number"), field(count, "number")]),
+                 node("compute", "code", source=f"start.{value}", expression=expression, value_type="number"),
+                 node("output", "output", source="compute.value", format="json"))
+
+
 class ExtendedWorkflowTests(unittest.TestCase):
     setUp = existing.VariableWorkflowTests.setUp
     tearDown = existing.VariableWorkflowTests.tearDown
@@ -38,6 +44,156 @@ class ExtendedWorkflowTests(unittest.TestCase):
     run_flow = existing.VariableWorkflowTests.run_flow
     result = existing.VariableWorkflowTests.result
     events = existing.VariableWorkflowTests.events
+
+    def test_code_main_outputs_retry_defaults_and_exception_route(self):
+        self.access()
+        config = {"program": "def main(a: int, b: int) -> dict:\n    total = a / b\n    return {'result': total}",
+                  "bindings": [{"name": "a", "source": "start.a"}, {"name": "b", "source": "start.b"}],
+                  "fields": [field("result", "number")], "retry": {"count": 1, "delay_ms": 0},
+                  "on_error": {"mode": "default", "output": {"result": 0}}}
+        graph = chain(node("start", "input", fields=[field("a", "number"), field("b", "number")]),
+                      node("calculate", "code", **config),
+                      node("template", "template", mode="jinja2", bindings=[{"name": "total", "source": "calculate.result"}],
+                           template="结果 {{ total }}"),
+                      node("output", "output", source="template.output", format="text"))
+        flow = self.save("命名代码和模板输出", graph)
+        self.assertEqual(self.result(self.run_flow(flow, "", a=8, b=2)), "结果 4.0")
+        failed = self.run_flow(flow, "", a=8, b=0)
+        self.assertEqual(self.result(failed), "结果 0")
+        self.assertEqual([item["attempt"] for item in self.events(failed) if item["kind"] == "workflow_code_attempt"], [1, 2])
+        self.assertIn("default", [item.get("selected") for item in self.events(failed) if item["kind"] == "workflow_code_exit"])
+        graph["nodes"][1]["data"]["config"]["on_error"] = {"mode": "branch"}
+        graph["nodes"].append(node("fallback", "output", format="json", source="calculate.error"))
+        graph["edges"].append(edge("calculate", "fallback", "error"))
+        branch = self.save("异常出口", graph)
+        result = self.run_flow(branch, "", a=8, b=0)
+        self.assertEqual(self.result(result)["code"], "WORKFLOW_EXPRESSION")
+        self.assertTrue(any(item.get("step") == "template" and item.get("status") == "skipped" for item in self.events(result)))
+
+    def test_python_main_rejects_unavailable_syntax(self):
+        from stock_predict_mailer.control import workflow_values
+
+        config = {"program": "def main():\n    import math\n    return {'result': 1}",
+                  "fields": [field("result", "number")], "bindings": []}
+        with self.assertRaises(workflow_values.FieldError) as error:
+            workflow_values.validate_config("code", config, "calculate")
+        self.assertEqual(error.exception.field, "program")
+
+    def test_iteration_child_flow_preserves_order_and_shares_parent_budget(self):
+        self.access()
+        body = calculation_body("item", "index", "12 / value")
+        graph = chain(node("start", "input", fields=[field("items", "list")]),
+                      node("each", "iteration", source="start.items", body=body, limit=8, on_error="null"),
+                      node("output", "output", source="each.value", format="json"))
+        flow = self.save("逐项子流程", graph)
+        task = self.run_flow(flow, "", items=[3, 0, 4])
+        self.assertEqual(self.result(task), [4, None, 3])
+        events = self.events(task)
+        rounds = [event for event in events if event["kind"] == "workflow_subgraph_round"]
+        self.assertEqual([(item["step"], item["index"], item["status"]) for item in rounds],
+                         [("each", 0, "completed"), ("each", 1, "failed"), ("each", 2, "completed")])
+        self.assertEqual(rounds[1]["code"], "WORKFLOW_EXPRESSION")
+        self.assertEqual([(item["node"], item["status"]) for item in rounds[1]["nodes"]],
+                         [("start", "completed"), ("compute", "failed")])
+        self.assertFalse(any(event.get("step") == "compute" for event in events))
+        receipt = self.client.get(f"{BASE}/{flow['id']}/runs/{task['id']}", headers=MODE).json()
+        frozen = receipt["task"]["metadata"]["workflow"]["graph"]["nodes"][1]["data"]["config"]["body"]
+        self.assertEqual(frozen["nodes"][1]["data"]["config"]["expression"], "12 / value")
+        self.assertEqual(len([event for event in self.events(task) if event["kind"] == "workflow_subgraph_round"]), 3)
+        self.assertEqual(self.result(self.run_flow(flow, "", items=[])), [])
+
+        siblings = graph["nodes"][1]["data"]["config"]
+        siblings["on_error"] = "skip"
+        skip = self.save("跳过失败项", graph)
+        self.assertEqual(self.result(self.run_flow(skip, "", items=[0, 3])), [4])
+        limited = self.run_flow(skip, "", items=[1, 2, 3, 4, 5, 6])
+        self.assertEqual(limited["metadata"]["error"]["code"], "STEP_LIMIT")
+        siblings["on_error"] = "stop"
+        stop = self.save("停止失败项", graph)
+        failed = self.run_flow(stop, "", items=[0, 3])
+        self.assertEqual(failed["metadata"]["error"]["code"], "WORKFLOW_EXPRESSION")
+        self.assertEqual(len([event for event in self.events(failed) if event["kind"] == "workflow_subgraph_round"]), 1)
+
+    def test_loop_child_flow_carries_state_until_condition_or_round_limit(self):
+        self.access()
+        body = calculation_body("state", "round", "value + 2")
+        graph = chain(node("start", "input", fields=[field("initial", "number")]),
+                      node("loop", "loop", source="start.initial", body=body, until="state >= 4", limit=3),
+                      node("output", "output", source="loop.value", format="json"))
+        flow = self.save("循环子流程", graph)
+        task = self.run_flow(flow, "", initial=0)
+        self.assertEqual(self.result(task), 4)
+        events = self.events(task)
+        self.assertEqual([event["output"] for event in events if event["kind"] == "workflow_subgraph_round"], [2, 4])
+        early = next(event for event in events if event["kind"] == "workflow_subgraph_stop")
+        self.assertEqual((early["reason"], early["rounds"]), ("condition", 2))
+        self.assertEqual(self.result(self.run_flow(flow, "", initial=6)), 6)
+
+        del graph["nodes"][1]["data"]["config"]["until"]
+        bounded = self.run_flow(self.save("固定轮数", graph), "", initial=0)
+        self.assertEqual(self.result(bounded), 6)
+        stop = next(event for event in self.events(bounded) if event["kind"] == "workflow_subgraph_stop")
+        self.assertEqual((stop["reason"], stop["rounds"]), ("limit", 3))
+
+        cfg = body["nodes"][1]["data"]["config"]
+        cfg.update(expression='"wrong type"', value_type="text")
+        wrong = self.run_flow(self.save("循环状态类型校验", graph), "", initial=0)
+        self.assertEqual(wrong["metadata"]["error"]["code"], "WORKFLOW_VALUE")
+
+        body["nodes"][1]["data"]["type"] = "human"
+        validated = self.client.post("/api/workflows/validate", headers=MODE, json={
+            "workflow": {"mode": "custom", "key": "loop-validation", "graph": graph}}).json()
+        self.assertFalse(validated["runnable"])
+        self.assertTrue(any(item.get("node") == "loop" and item.get("field") == "body" for item in validated["issues"]))
+
+    def test_child_branch_uses_local_index_and_cancel_does_not_continue_to_later_items(self):
+        self.access()
+        body = {
+            "version": 2, "nodes": [
+                node("start", "input", fields=[field("item", "number"), field("index", "number")]),
+                node("branch", "branch", source="start.index", fallback=True,
+                     cases=[{"id": "first", "label": "首项", "operation": "equals", "match": 0}]),
+                node("compute", "code", source="start.item", expression="value * 2", value_type="number"),
+                node("copy", "assign", source="start.item", name="value", value_type="number"),
+                node("output", "output", source="start.item", format="json"),
+            ], "edges": [
+                edge("start", "branch"), edge("branch", "compute", "first"), edge("branch", "copy", "default"),
+                {**edge("compute", "output"), "input": "source"},
+                {**edge("copy", "output"), "input": "source"},
+            ],
+        }
+        graph = chain(node("start", "input", fields=[field("items", "list")]),
+                      node("each", "iteration", source="start.items", body=body, limit=3, on_error="skip"),
+                      node("output", "output", source="each.value", format="json"))
+        flow = self.save("按索引分支", graph)
+        task = self.run_flow(flow, "", items=[2, 3])
+        self.assertEqual(self.result(task), [4, 3])
+        rounds = [event for event in self.events(task) if event["kind"] == "workflow_subgraph_round"]
+        self.assertEqual([next(node for node in item["nodes"] if node["node"] == "branch")["selected"]
+                          for item in rounds], [["first"], ["default"]])
+        started, released = threading.Event(), threading.Event()
+        evaluate = workflow_expression.evaluate
+
+        def delayed(*args):
+            started.set()
+            released.wait(5)
+            return evaluate(*args)
+
+        with patch.object(workflow_expression, "evaluate", side_effect=delayed):
+            try:
+                tid = self.submit(flow, {"revision": flow["revision"], "key": uuid.uuid4().hex, "message": "",
+                                         "parameters": {"items": [2, 3]}})
+                self.assertTrue(started.wait(3))
+                self.assertEqual(self.client.post(f"/api/tasks/{tid}/cancel", headers=MODE, json={}).status_code, 200)
+            finally:
+                released.set()
+            for _ in range(100):
+                rounds = [event for event in self.events({"id": tid}) if event["kind"] == "workflow_subgraph_round"]
+                if rounds:
+                    break
+                time.sleep(.02)
+        self.assertEqual(self.terminal(tid)["status"]["state"], "canceled")
+        self.assertEqual([(item["index"], item["status"]) for item in rounds], [(0, "canceled")])
 
     def test_catalog_computation_branch_and_bounds(self):
         self.access()
@@ -125,6 +281,57 @@ class ExtendedWorkflowTests(unittest.TestCase):
         self.client.get("/")
         self.client.headers["X-CSRF-Token"] = self.client.get("/api/session").json()["csrf_token"]
         self.client.headers["X-Memory-Key"] = key
+
+    def test_human_actions_timeout_and_named_output_references(self):
+        self.access()
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[field("flag", "boolean")]),
+            node("review", "human", prompt="**复核** {{start.message}}", fields=[field("reason", "text")],
+                 channel="webapp", wait_seconds=60,
+                 actions=[{"id": "accept", "label": "批准", "style": "primary"},
+                          {"id": "decline", "label": "拒绝", "style": "outline"}]),
+            node("accepted", "output", format="json", fields=[
+                {**field("choice", "text"), "source": "review.__action_value"},
+                {**field("flag", "boolean"), "source": "start.flag"},
+                {**field("content", "text"), "source": "review.__rendered_content"}]),
+            node("declined", "output", format="json", fields=[{**field("reason", "text"), "source": "review.reason"}]),
+            node("late", "output", format="json", fields=[{**field("choice", "text"), "source": "review.__action_id"}]),
+        ], "edges": [edge("start", "review"), edge("review", "accepted", "accept"),
+                     edge("review", "declined", "decline"), edge("review", "late", "timeout")]}
+        flow = self.save("人工操作和输出变量", graph)
+        def start():
+            return self.submit(flow, {"revision": flow["revision"], "key": uuid.uuid4().hex,
+                                      "message": "隔离资料", "parameters": {"flag": False}})
+        active = start()
+        pending = self.waiting(active)
+        self.assertIn("隔离资料", pending["prompt"])
+        payload = {"node": "review", "request_id": pending["request_id"], "values": {"reason": "已核对"}}
+        path = f"/api/tasks/{active}/continue"
+        self.assertEqual(self.client.post(path, headers=MODE, json={**payload, "action": "timeout"}).status_code, 400)
+        self.assertEqual(self.client.post(path, headers=MODE, json={**payload, "action": "accept"}).status_code, 202)
+        task = self.terminal(active)
+        self.assertEqual(self.result(task), {"choice": "批准", "flag": False, "content": "**复核** 隔离资料\n\nreason: 已核对"})
+        self.assertEqual([item["selected"] for item in self.events(task) if item["kind"] == "branch"], [["accept"]])
+        self.assertTrue(any(item.get("step") == "declined" and item.get("status") == "skipped" for item in self.events(task)))
+        expired = start()
+        pending = self.waiting(expired)
+        deadline = datetime.fromtimestamp(pending["expires_at"], UTC)
+        with patch("stock_predict_mailer.control.orchestrator.utcnow", return_value=deadline):
+            self.server.engine.expire_workflow_inputs()
+        task = self.terminal(expired)
+        self.assertEqual(self.result(task), {"choice": "timeout"})
+        self.assertEqual([item["selected"] for item in self.events(task) if item["kind"] == "branch"], [["timeout"]])
+        graph["nodes"].pop()
+        graph["edges"].pop()
+        flow = self.save("未连接超时出口", graph)
+        disconnected = start()
+        pending = self.waiting(disconnected)
+        deadline = datetime.fromtimestamp(pending["expires_at"], UTC)
+        with patch("stock_predict_mailer.control.orchestrator.utcnow", return_value=deadline):
+            self.server.engine.expire_workflow_inputs()
+        task = self.terminal(disconnected)
+        self.assertEqual(task["status"]["state"], "completed")
+        self.assertFalse(task["artifacts"][0]["parts"][0]["data"]["workflow_outputs"])
 
     def test_restart_resumes_same_revision_and_keeps_model_usage_and_replies(self):
         key = self.access()

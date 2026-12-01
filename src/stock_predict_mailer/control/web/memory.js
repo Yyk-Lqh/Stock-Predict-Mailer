@@ -13098,6 +13098,10 @@ window.WorkflowChat = (() => {
   const el = id => root.querySelector('#workflow-chat-' + id);
   const scope = () => ({...AnalysisMode.capture(), mode});
   const canChat = item => Boolean(item && item.chat_start!==false && WorkflowNodeUI.entryKind(WorkflowNodeUI.startConfig(item.graph))==='manual');
+  function storeFlow(item) {
+    const upgrade = window.WorkflowNodeUpgrade.needsUpgrade(item.graph);
+    flows.set(item.id, upgrade ? {...item, runnable:false, reason:'在画布保存新版节点后即可从这里运行。', upgrade} : item);
+  }
   const active = () => root && !root.hidden;
   const directoryActive = () => directoryRoot && !directoryRoot.hidden;
   const flow = () => flows.get(current);
@@ -13155,7 +13159,7 @@ window.WorkflowChat = (() => {
         const data = await api(endpoint + '?' + query, 'GET', undefined, undefined, context);
         if (catalogRequest !== request || context.key !== memoryKey) return;
         fields = data.fields;
-        flows.clear(); data.items.forEach(item => flows.set(item.id, item));
+        flows.clear(); data.items.forEach(storeFlow);
         failedCatalog = '';
       } catch (error) {
         if (catalogRequest === request && context.key === memoryKey) failedCatalog = error.message;
@@ -13205,7 +13209,7 @@ window.WorkflowChat = (() => {
       const title = text(heading, 'h3', item.name); title.title = item.name;
       const meta = text(heading, 'p', item.updated_at ? '更新于 ' + fmt(item.updated_at) : '版本 ' + item.revision.slice(0,8), 'wfcat-meta');
       text(meta,'span',WorkflowNodeUI.flowName(WorkflowNodeUI.isVariable(item.graph)),'wfcat-state');
-      const state = text(meta, 'span', item.runnable ? '可运行' : '草稿', 'wfcat-state');
+      const state = text(meta, 'span', item.upgrade?'待保存新版':item.runnable ? '可运行' : '草稿', 'wfcat-state');
       state.dataset.state = item.runnable ? 'ready' : 'invalid';
       if (!item.runnable) state.title = item.reason || '配置未完成';
       head.append(heading);
@@ -13447,7 +13451,7 @@ window.WorkflowChat = (() => {
     show(image);
     form.elements.image.onchange = async () => { const file = form.elements.image.files?.[0]; if (!file) return; if (file.size > 512 * 1024 || !['image/png','image/jpeg','image/webp'].includes(file.type)) { form.querySelector('[role="alert"]').textContent = '请选择不超过 512 KiB 的 PNG、JPEG 或 WebP 图像。'; form.elements.image.value = ''; return; } const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = reject; reader.readAsDataURL(file); }); image = {mime:file.type, data}; reset = false; show(image); };
     form.querySelector('[data-image-reset]').onclick = () => { image = null; reset = true; form.elements.image.value = ''; show(null); };
-    form.onsubmit = async event => { event.preventDefault(); const submit = form.querySelector('[type="submit"]'); submit.disabled = true; const values = {name:form.elements.name.value, description:form.elements.description.value, graph:item.graph, inputs:item.inputs, draft:true, draft_edits:item.draft_edits || [], base_revision:item.revision}; if (image || reset) values.image = image; try { const saved = await api(path(item.id), 'PUT', values, undefined, scope()); flows.set(saved.id,{...saved,runnable:!saved.draft}); layer.close(); renderDirectory(); } catch (error) { form.querySelector('[role="alert"]').textContent = error.message; } finally { submit.disabled = false; } };
+    form.onsubmit = async event => { event.preventDefault(); const submit = form.querySelector('[type="submit"]'); submit.disabled = true; const values = {name:form.elements.name.value, description:form.elements.description.value, graph:item.graph, inputs:item.inputs, draft:true, draft_edits:item.draft_edits || [], base_revision:item.revision}; if (image || reset) values.image = image; try { const saved = await api(path(item.id), 'PUT', values, undefined, scope()); storeFlow({...saved,runnable:!saved.draft}); layer.close(); renderDirectory(); } catch (error) { form.querySelector('[role="alert"]').textContent = error.message; } finally { submit.disabled = false; } };
     body.append(form); form.elements.name.focus();
   }
   async function choose() {
@@ -14036,7 +14040,7 @@ window.WorkflowChat = (() => {
             ...(editing ? {base_revision:editing.revision} : {})}, undefined, context);
         if (context.key !== memoryKey) return false;
         window.DesktopWorkbench.savedDefinition(saved,snapshot);
-        flows.set(saved.id, {...saved, runnable:!saved.draft});
+        storeFlow({...saved, runnable:!saved.draft});
         await loadCatalog();
         if (AnalysisMode.current(context) && current === selectedAtSave) { write('selected', saved.id); current = saved.id; }
         showDirectory();

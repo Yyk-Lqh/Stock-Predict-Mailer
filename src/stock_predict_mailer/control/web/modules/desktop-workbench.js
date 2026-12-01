@@ -2305,7 +2305,7 @@ window.DesktopWorkbench = (() => {
       } else if(knowledgeRun) {
         agentRunData(host,'输入',input ?? {},true);
         agentRunData(host,'数据处理',search?{libraries:search.libraries,filters:search.filters,as_of:search.as_of,
-          top_k:search.limit,score_threshold:search.score_threshold,citations:search.citations}:{},true);
+          top_k:search.limit,score_threshold:search.score_threshold,citations:search.citations,failure:search.failure}:{},true);
       } else if(logicRun) {
         const evaluation=events.findLast(event=>event.kind==='branch_evaluation');
         const previous=events.findLast(event=>event.kind==='branch');

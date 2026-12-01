@@ -49,6 +49,42 @@ class WorkflowSessionTests(unittest.TestCase):
     def turn(self, flow, message="", **parameters):
         return self.terminal(self.submit(flow, self.payload(flow, message, **parameters)))
 
+    def test_assignment_rows_and_grouped_outputs_keep_types_and_persist_together(self):
+        self.access()
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[field("numbers", "list")], session_variables=[
+                {"name": "queue", "type": "list", "default": []}, {"name": "confirmed", "type": "boolean", "default": True}]),
+            node("route", "branch", source="start.message", fallback=True,
+                 cases=[{"id": "append", "label": "追加", "logic": "and", "conditions": [{"operation": "equals", "match": "append"}]}]),
+            node("write", "assign", assignments=[
+                {"name": "queue", "value_type": "list", "scope": "conversation", "operation": "append", "source": "start.numbers"},
+                {"name": "confirmed", "value_type": "boolean", "scope": "conversation", "operation": "set", "value": False}]),
+            node("read", "assign", assignments=[
+                {"name": "queue", "value_type": "list", "scope": "run", "operation": "overwrite", "source": "start.queue"},
+                {"name": "confirmed", "value_type": "boolean", "scope": "run", "operation": "overwrite", "source": "start.confirmed"}]),
+            node("merge", "aggregate", mode="groups", groups=[
+                {"name": "items", "type": "list", "sources": ["write.queue", "read.queue"]},
+                {"name": "flag", "type": "boolean", "sources": ["write.confirmed", "read.confirmed"]}]),
+            node("out", "output", format="json", fields=[
+                {**field("items", "list"), "source": "merge.items"}, {**field("flag", "boolean"), "source": "merge.flag"}]),
+        ], "edges": [edge("start", "route"), edge("route", "write", "append"), edge("route", "read", "default"),
+                      edge("write", "merge"), edge("read", "merge"), edge("merge", "out")]}
+        flow = self.save("分组聚合与多行赋值", graph)
+        self.assertEqual(self.result(self.turn(flow, "read", numbers=[])), {"items": [], "flag": True})
+        first = self.turn(flow, "append", numbers=[0])
+        self.assertEqual(self.result(first), {"items": [0], "flag": False})
+        self.assertEqual(self.result(self.turn(flow, "append", numbers=[1])), {"items": [0, 1], "flag": False})
+        self.assertEqual(self.result(self.turn(flow, "read", numbers=[])), {"items": [0, 1], "flag": False})
+        events = self.events(first)
+        self.assertEqual(next(item["selected"] for item in events if item["kind"] == "workflow_aggregate"),
+                         {"items": "write.queue", "flag": "write.confirmed"})
+        self.assertEqual({item["name"] for item in events if item["kind"] == "workflow_session" and item["status"] == "committed"},
+                         {"confirmed", "queue"})
+        graph["nodes"][4]["data"]["config"]["groups"][0]["sources"].append("start.queue")
+        invalid = self.client.post(BASE, headers=MODE, json={"name": "多重活动来源", "graph": graph})
+        self.assertEqual(invalid.status_code, 400, invalid.text)
+        self.assertIn("SINGLE_INPUT", [issue["code"] for issue in invalid.json()["error"]["issues"]])
+
     def test_session_encrypts_values_and_isolates_flows_owners_and_canvas(self):
         key = self.access()
         graph = session_graph()

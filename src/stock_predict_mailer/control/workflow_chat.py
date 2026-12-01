@@ -8,7 +8,7 @@ from datetime import datetime
 
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
-from . import workflow_entry, workflow_stock
+from . import workflow_entry, workflow_research, workflow_stock
 from .execution import PRESETS
 from .memory import LOCAL_KNOWLEDGE_OWNER
 from .modes import PROFESSIONAL, TASK_MODE_SQL
@@ -40,6 +40,7 @@ IMAGE_TYPES = {
 }
 BUILTIN_DEFINITIONS = {
     workflow_stock.FLOW_ID: workflow_stock.definition,
+    workflow_research.FLOW_ID: workflow_research.definition,
 }
 
 
@@ -330,6 +331,8 @@ class WorkflowChat:
             ref = {"id": flow_id, "name": flow["name"], "revision": revision,
                    "input": {"message": message.strip(), "parameters": params},
                    "choices": {field: raw[field] for field in ("model_id", "tools", "reasoning_effort") if field in raw}}
+            if effort is None and "reasoning_effort" in flow:
+                ref["choices"]["reasoning_effort"] = flow["reasoning_effort"]
             if canvas:
                 ref["entry"] = "canvas"
             if trigger is not None:

@@ -10165,6 +10165,10 @@ window.DesktopWorkbench = (() => {
     workSurface = 'edit'; archivedId = null;restoreEditorView();
     selectingPort = null;
     updateWorkspaceTabs(); update(); applyCanvasViewport();
+    if(value?.builtin && !hasViewport && graph.nodes.length>12){
+      libraryOpen=inspectorOpen=false;syncCanvasPanels();
+      requestAnimationFrame(()=>{if(definition===value && !hasViewport)fitCanvas();});
+    }
     loadLastRun();
     setMessage(value?.upgrade ? value.name+' · 已载入新版节点，请保存新版本' :
       value ? value.name + ' · 已打开可编辑草稿' : '已打开本机画布');
@@ -14104,7 +14108,7 @@ window.WorkflowChat = (() => {
     const allowed = settings?.agents?.main?.tools || [];
     return {...(model ? {model_id:model} : {}), ...(saved ? {tools:saved.filter(item => allowed.includes(item))} : {})};
   }
-  const effort = () => state().draft.effort || settings?.default_reasoning_effort || 'extreme';
+  const effort = () => state().draft.effort || flow()?.reasoning_effort || settings?.default_reasoning_effort || 'extreme';
   async function importLocal(context) {
     for (const item of window.DesktopWorkbench.legacyDefinitions()) {
       if (!item.label || !item.graph) continue;

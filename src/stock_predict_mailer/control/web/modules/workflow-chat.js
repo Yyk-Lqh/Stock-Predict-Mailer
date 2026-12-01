@@ -50,7 +50,7 @@ window.WorkflowChat = (() => {
     const allowed = settings?.agents?.main?.tools || [];
     return {...(model ? {model_id:model} : {}), ...(saved ? {tools:saved.filter(item => allowed.includes(item))} : {})};
   }
-  const effort = () => state().draft.effort || settings?.default_reasoning_effort || 'extreme';
+  const effort = () => state().draft.effort || flow()?.reasoning_effort || settings?.default_reasoning_effort || 'extreme';
   async function importLocal(context) {
     for (const item of window.DesktopWorkbench.legacyDefinitions()) {
       if (!item.label || !item.graph) continue;

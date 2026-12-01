@@ -725,6 +725,10 @@ window.DesktopWorkbench = (() => {
     workSurface = 'edit'; archivedId = null;restoreEditorView();
     selectingPort = null;
     updateWorkspaceTabs(); update(); applyCanvasViewport();
+    if(value?.builtin && !hasViewport && graph.nodes.length>12){
+      libraryOpen=inspectorOpen=false;syncCanvasPanels();
+      requestAnimationFrame(()=>{if(definition===value && !hasViewport)fitCanvas();});
+    }
     loadLastRun();
     setMessage(value?.upgrade ? value.name+' · 已载入新版节点，请保存新版本' :
       value ? value.name + ' · 已打开可编辑草稿' : '已打开本机画布');

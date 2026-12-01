@@ -147,6 +147,24 @@ class ExtendedWorkflowTests(unittest.TestCase):
         self.assertFalse(validated["runnable"])
         self.assertTrue(any(item.get("node") == "loop" and item.get("field") == "body" for item in validated["issues"]))
 
+    def test_named_repeat_fields_require_a_named_child_output(self):
+        self.access()
+        for kind, source_type, value, counter, config, field_name in (
+            ("iteration", "list", "item", "index", {"result_field": "value", "on_error": "stop"}, "body"),
+            ("loop", "number", "state", "round", {"break_field": "stop"}, "break_field"),
+        ):
+            with self.subTest(kind=kind):
+                graph = chain(node("start", "input", fields=[field("initial", source_type)]),
+                              node("repeat", kind, source="start.initial", limit=3,
+                                   body=calculation_body(value, counter, "value"), **config),
+                              node("out", "output", format="json", source="repeat.value"))
+                response = self.client.post("/api/workflows/validate", headers=MODE, json={
+                    "workflow": {"mode": "custom", "key": "invalid-repeat-output", "graph": graph}})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertFalse(response.json()["runnable"])
+                self.assertTrue(any(issue.get("node") == "repeat" and issue.get("field") == field_name
+                                    for issue in response.json()["issues"]), response.text)
+
     def test_parallel_iteration_selects_and_flattens_named_results(self):
         self.access()
         body = chain(node("local", "input", fields=[field("item", "number"), field("index", "number")]),
@@ -180,6 +198,53 @@ class ExtendedWorkflowTests(unittest.TestCase):
                          {0: "completed", 1: "failed", 2: "completed"})
         graph["nodes"][1]["data"]["config"].update(flatten=False, on_error="skip")
         self.assertEqual(self.result(self.run_flow(self.save("并行保留结果结构", graph), "", items=[3, 0, 4])), [[4, 3], [3, 4]])
+
+    def test_files_to_extracted_values_to_iteration_runs_debugs_and_replays(self):
+        token = self.access()
+        owner = self.server.engine.memory.owner(token)
+        knowledge = self.server.engine.knowledge
+        ignored = knowledge.upload(owner, "ignored.md", b"not JSON", None)
+        source = knowledge.upload(owner, "prices.txt", b'{"prices":[0,3],"verified":false}', None)
+        self.assertEqual([knowledge.process_one()["status"] for _ in range(2)], ["ready", "ready"])
+        graph = chain(
+            node("start", "input", fields=[field("files", "file_list")]),
+            node("select", "list", source="start.files", pipeline={
+                "item_type": "file", "filter": {"field": "extension", "operator": "eq", "value": "TXT"}}),
+            node("document", "document", source="select.first_record"),
+            node("extract", "extract", source="document.text", fields=[field("prices", "list"), field("verified", "boolean")]),
+            node("repeat", "iteration", source="extract.prices", on_error="stop", limit=3,
+                 body=calculation_body("item", "index", "value * 2")),
+            node("out", "output", format="json", fields=[
+                {**field("prices", "list"), "source": "repeat.value"},
+                {**field("verified", "boolean"), "source": "extract.verified"}]),
+        )
+        flow = self.save("文件提取与迭代", graph)
+        files = [ignored["id"], source["id"]]
+        task = self.run_flow(flow, "", files=files)
+        expected = {"prices": [0, 6], "verified": False}
+        self.assertEqual(self.result(task), expected)
+        events = self.events(task)
+        self.assertEqual(next(event["output_count"] for event in events if event["kind"] == "workflow_list"), 1)
+        self.assertEqual([event["output"] for event in events if event["kind"] == "workflow_subgraph_round"], [0, 6])
+        debug_response = self.client.post("/api/tasks", headers=MODE, json={
+            "message": "", "parameters": {"files": files},
+            "workflow": {"mode": "custom", "key": uuid.uuid4().hex, "graph": flow["graph"], "debug": "repeat"},
+        })
+        self.assertEqual(debug_response.status_code, 202, debug_response.text)
+        debug = self.terminal(debug_response.json()["id"])
+        self.assertEqual(debug["status"]["state"], "completed", debug["metadata"])
+        self.assertEqual([event["output"] for event in self.events(debug) if event["kind"] == "workflow_subgraph_round"], [0, 6])
+        self.assertFalse(any(event.get("step") == "out" for event in self.events(debug)))
+        graph["nodes"][4]["data"]["config"]["body"]["nodes"][1]["data"]["config"]["expression"] = "value * 3"
+        revised = self.client.put(f"{BASE}/{flow['id']}", headers=MODE, json={
+            "base_revision": flow["revision"], "name": flow["name"], "graph": graph})
+        self.assertEqual(revised.status_code, 200, revised.text)
+        current = self.run_flow(revised.json(), "", files=files)
+        self.assertEqual(self.result(current), {**expected, "prices": [0, 9]})
+        frozen = self.client.get(f"{BASE}/{flow['id']}/runs/{task['id']}", headers=MODE).json()["task"]
+        self.assertEqual(self.result(frozen), expected)
+        config = frozen["metadata"]["workflow"]["graph"]["nodes"][4]["data"]["config"]
+        self.assertEqual(config["body"]["nodes"][1]["data"]["config"]["expression"], "value * 2")
 
     def test_named_loop_variables_conditions_and_child_exit(self):
         self.access()

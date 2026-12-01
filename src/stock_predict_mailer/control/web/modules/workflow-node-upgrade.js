@@ -82,8 +82,17 @@ window.WorkflowNodeUpgrade = (() => {
     for(const key of ['source','context','allowed_tools'])if(reference.test(config[key] || ''))config[key]=ref(config[key]);
     for(const key of ['template','instruction','system','assistant','prompt'])if(typeof config[key]==='string')config[key]=template(config[key]);
     if(config.vision?.source)config.vision.source=ref(config.vision.source);
+    if(config.body?.source)config.body.source=ref(config.body.source);
+    if(config.pipeline?.filter?.ref)config.pipeline.filter.ref=ref(config.pipeline.filter.ref);
+    if(typeof config.body?.content==='string')config.body.content=template(config.body.content);
+    for(const key of ['headers','query'])for(const row of rows(config[key]))if(typeof row?.value==='string')row.value=template(row.value);
     if(Array.isArray(config.sources))config.sources=config.sources.map(ref);
-    for(const key of ['entries','bindings','fields'])for(const item of rows(config[key])){
+    for(const group of rows(config.groups))if(Array.isArray(group?.sources))group.sources=group.sources.map(ref);
+    for(const rule of rows(config.conditions)){
+      if(typeof rule?.source==='string' && !rule.source.startsWith('local.'))rule.source=ref(rule.source);
+      if(typeof rule?.compare_ref==='string' && !rule.compare_ref.startsWith('local.'))rule.compare_ref=ref(rule.compare_ref);
+    }
+    for(const key of ['entries','bindings','fields','assignments','variables'])for(const item of rows(config[key])){
       if(item?.source)item.source=ref(item.source);
       if(item?.template)item.template=template(item.template);
     }

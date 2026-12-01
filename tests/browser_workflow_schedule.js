@@ -17,6 +17,14 @@
     assert(control,'Missing input');control.value=value;
     control.dispatchEvent(new Event('input',{bubbles:true}));
   };
+  const selectOutput=ref=>{
+    const outputPanel=editor();
+    outputPanel.querySelector('[aria-label="添加输出变量"]').click();
+    set(outputPanel.querySelector('[aria-label="输出变量名"]'),'result');
+    outputPanel.querySelector('[aria-label="选择输出变量来源"]').click();
+    const choice=document.querySelector('.workflow-knowledge-popup:popover-open [data-ref="'+ref+'"]');
+    assert(choice,'Output variable unavailable '+ref);choice.click();
+  };
   const editor=()=>$('desktop-node-config');
   const field=(label,host=editor())=>[...host.querySelectorAll('label')]
     .find(el=>[...el.childNodes].some(child=>child.nodeType===Node.TEXT_NODE&&child.textContent.trim()===label))?.querySelector('input,select,textarea');
@@ -44,7 +52,7 @@
     card(start.id).querySelector('.out[data-port="value"]').click();
     await wait(()=>library().querySelector('[data-node-type=output]:not(:disabled):not([hidden])'),'Output option unavailable');
     library().querySelector('[data-node-type=output]').click();
-    field('使用文本模板').click();set(field('模板'),`{{${start.id}.message}}`);press(editor(),'保存节点');
+    selectOutput(start.id+'.message');press(editor(),'保存节点');
     $('desktop-workflow-save').click();
     const form=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open] form'),'Save form unavailable');
     set(form.elements.name,name);form.requestSubmit();

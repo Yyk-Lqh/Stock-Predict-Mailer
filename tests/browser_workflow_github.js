@@ -20,6 +20,14 @@
   };
   const canvas=()=>$('desktop-focus'), editor=()=>$('desktop-node-config'), library=()=>$('workflow-node-library');
   const dialog=()=>document.querySelector('dialog[data-workflow-integration][open]');
+  const selectOutput=ref=>{
+    const outputPanel=editor();
+    outputPanel.querySelector('[aria-label="添加输出变量"]').click();
+    set(outputPanel.querySelector('[aria-label="输出变量名"]'),'result');
+    outputPanel.querySelector('[aria-label="选择输出变量来源"]').click();
+    const choice=document.querySelector('.workflow-knowledge-popup:popover-open [data-ref="'+ref+'"]');
+    assert(choice,'Output variable unavailable '+ref);choice.click();
+  };
   const field=label=>[...editor().querySelectorAll('label')].find(item=>[...item.childNodes]
     .some(child=>child.nodeType===Node.TEXT_NODE&&child.textContent.trim()===label))?.querySelector('input,select,textarea');
   async function post(url,secret,type,event,content){
@@ -50,7 +58,7 @@
     document.querySelector('[data-workflow-node="'+start.id+'"] .out[data-port=event]').click();
     await wait(()=>library().querySelector('[data-node-type=output]:not([hidden]):not(:disabled)'),'Output unavailable');
     library().querySelector('[data-node-type=output]').click();
-    set(field('上游变量'),start.id+'.event');set(field('输出格式'),'json');press(editor(),'保存节点');
+    selectOutput(start.id+'.event');press(editor(),'保存节点');
     $('desktop-workflow-save').click();
     const form=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open] form'),'Save action unavailable');
     const name=isRelease?'GitHub Release 验收':'GitHub 推送验收';set(form.elements.name,name);form.requestSubmit();

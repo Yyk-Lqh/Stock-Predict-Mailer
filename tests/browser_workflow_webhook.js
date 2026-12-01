@@ -20,6 +20,14 @@
   const canvas=()=>$('desktop-focus'), editor=()=>$('desktop-node-config');
   const library=()=>$('workflow-node-library'), dialog=()=>document.querySelector('dialog[data-workflow-webhook][open]');
   const output=()=>$('desktop-node-runtime').textContent;
+  const selectOutput=ref=>{
+    const outputPanel=editor();
+    outputPanel.querySelector('[aria-label="添加输出变量"]').click();
+    set(outputPanel.querySelector('[aria-label="输出变量名"]'),'result');
+    outputPanel.querySelector('[aria-label="选择输出变量来源"]').click();
+    const choice=document.querySelector('.workflow-knowledge-popup:popover-open [data-ref="'+ref+'"]');
+    assert(choice,'Output variable unavailable '+ref);choice.click();
+  };
   const field=label=>[...editor().querySelectorAll('label')].find(item=>[...item.childNodes]
     .some(child=>child.nodeType===Node.TEXT_NODE&&child.textContent.trim()===label))?.querySelector('input,select,textarea');
   const signAndPost=async (url,secret,event,body)=>{
@@ -44,7 +52,7 @@
     document.querySelector('[data-workflow-node="'+start.id+'"] .out[data-port=value]').click();
     await wait(()=>library().querySelector('[data-node-type=output]:not([hidden]):not(:disabled)'),'Output unavailable');
     library().querySelector('[data-node-type=output]').click();
-    field('使用文本模板').click();set(field('模板'),`收到 {{${start.id}.message}}`);press(editor(),'保存节点');
+    selectOutput(start.id+'.message');press(editor(),'保存节点');
     $('desktop-workflow-save').click();
     const form=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open] form'),'Save form unavailable');
     const name='Webhook 签名验收';set(form.elements.name,name);form.requestSubmit();
@@ -57,7 +65,7 @@
     const url=dialog().textContent.match(/http:\/\/127\.0\.0\.1:18809\/api\/workflow-hooks\/[a-f0-9]{32}/)?.[0];
     assert(url,'Endpoint URL missing');
     set(dialog().querySelector('textarea'),'{"message":"手动测试","parameters":{}}');press(dialog(),'测试触发');
-    await wait(()=>output().includes('Webhook 测试')&&output().includes('收到 手动测试'),'Console test result missing');
+    await wait(()=>output().includes('Webhook 测试')&&output().includes('手动测试'),'Console test result missing');
     const body='{"message":"签名事件","parameters":{}}', event='browser-event';
     const accepted=await signAndPost(url,secret,event,body);
     assert(accepted.status===202,'Signed request returned '+accepted.status);
@@ -68,7 +76,7 @@
     canvas().querySelector('[data-workflow-surface=edit]').click();press(canvas(),'运行记录');
     const record=await wait(()=>[...document.querySelectorAll('dialog[open] .workflow-run-list button')]
       .find(item=>item.textContent.startsWith('Webhook 触发')),'Signed event was not added to history');
-    record.click();await wait(()=>output().includes(event)&&output().includes('收到 签名事件'),'Signed event output missing');
+    record.click();await wait(()=>output().includes(event)&&output().includes('签名事件'),'Signed event output missing');
     qa.stage='timeline';
     await wait(()=>window.workflowWebhookContinue==='timeline','Screenshot gate expired');
     canvas().querySelector('[data-workflow-surface=edit]').click();press(canvas(),'运行流程');

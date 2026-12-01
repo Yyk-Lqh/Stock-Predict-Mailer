@@ -11,7 +11,7 @@ ARITHMETIC = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.m
               ast.Div: operator.truediv, ast.Mod: operator.mod}
 COMPARISONS = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le,
                ast.Gt: operator.gt, ast.GtE: operator.ge}
-ALLOWED = (ast.Expression, ast.Constant, ast.Name, ast.Load, ast.List, ast.Dict, ast.Subscript, ast.IfExp,
+ALLOWED = (ast.Expression, ast.Constant, ast.Name, ast.Load, ast.List, ast.Dict, ast.Subscript, ast.Slice, ast.IfExp,
            ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.USub, ast.Not, ast.And, ast.Or,
            *ARITHMETIC, *COMPARISONS)
 
@@ -61,6 +61,13 @@ def evaluate(tree, variables, node):
                 result[name] = visit(item)
             return ensure_size(result)
         if isinstance(part, ast.Subscript):
+            if isinstance(part.slice, ast.Slice):
+                value = visit(part.value)
+                if type(value) not in (str, list):
+                    raise ValueError("切片需要文本或列表")
+                start, stop, step = (None if item is None else visit(item)
+                                     for item in (part.slice.lower, part.slice.upper, part.slice.step))
+                return ensure_size(value[start:stop:step])
             return visit(part.value)[visit(part.slice)]
         if isinstance(part, ast.IfExp):
             return visit(part.body if visit(part.test) else part.orelse)

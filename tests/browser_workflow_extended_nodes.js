@@ -56,13 +56,13 @@
     }
     const start=pick('input');
     press(config(),'添加字段');set(field('变量名'),'items');set(field('值类型'),'list');set(field('默认值（JSON，可留空）'),'[2,3]');save();
-    const iter=add(start,'iteration');set(field('上游变量'),start.id+'.items');set(field('逐项计算'),'item * 2');save();
+    const iter=add(start,'iteration');set(field('处理方式'),'expression');set(field('上游变量'),start.id+'.items');set(field('逐项计算'),'item * 2');save();
     const code=add(iter,'code');
     config().querySelectorAll('[aria-label="删除输入变量"]')[1].click();
     choose('选择输入变量来源',iter.id+'.value');
     set(config().querySelector('[data-config-key=program]'),'def main(arg1):\n    return {"result": arg1[0] + arg1[1]}');
     set(config().querySelector('[aria-label="代码输出变量类型"]'),'number');save();
-    const loop=add(code,'loop');set(field('上游变量'),code.id+'.result');set(field('更新状态'),'state + 1');
+    const loop=add(code,'loop');set(field('处理方式'),'expression');set(field('上游变量'),code.id+'.result');set(field('更新状态'),'state + 1');
     set(field('停止条件（布尔值）'),'state >= 12');save();
     const human=add(loop,'human');set(config().querySelector('[data-config-key=prompt]'),'请填写复核人后继续。');
     config().querySelector('[aria-label="添加提交方式"]').click();

@@ -52,6 +52,25 @@ class VariableWorkflowTests(unittest.TestCase):
         self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
         return task["artifacts"][0]["parts"][0]["data"]["workflow_outputs"][0]["value"]
 
+    def test_extraction_can_report_data_errors_without_fabricating_fields(self):
+        self.access()
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[]),
+            node("extract", "extract", source="start.message", fields=[
+                {"name": "amount", "type": "number", "required": True}
+            ], diagnostics=True, on_invalid="report"),
+            node("out", "output", format="json", fields=[
+                {"name": "success", "type": "number", "source": "extract.__is_success", "required": True},
+                {"name": "reason", "type": "text", "source": "extract.__reason", "required": False},
+                {"name": "amount", "type": "number", "source": "extract.amount", "required": False},
+            ]),
+        ], "edges": [edge("start", "extract"), edge("extract", "out")]}
+        flow = self.save("提取失败状态", graph)
+        bad = self.run_flow(flow, '{"amount":"unknown"}')
+        self.assertEqual(self.result(bad), {"success": 0, "reason": "参数未通过校验 · WORKFLOW_VALUE"})
+        self.assertTrue(any(item["kind"] == "extraction_invalid" for item in self.events(bad)))
+        self.assertEqual(self.result(self.run_flow(flow, '{"amount":0}')), {"success": 1, "reason": "", "amount": 0})
+
     def test_jinja_template_bindings_and_list_records_survive_save_and_run(self):
         self.access()
         graph = {"version": 2, "nodes": [

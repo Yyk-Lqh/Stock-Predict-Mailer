@@ -367,7 +367,20 @@ class Orchestrator:
 
     def expire_workflow_inputs(self):
         with self.lock:
-            for pending in self.pauses.expired(utcnow().timestamp()):
+            now = utcnow().timestamp()
+            for pending in self.pauses.expired(now):
+                if not self.accepting:
+                    break
+                try:
+                    checkpoint = self.pauses.checkpoint(pending)
+                except ServiceError as exc:
+                    self.pauses.finish(pending, self.store.task(pending.task), "failed", exc)
+                    continue
+                if "actions" in checkpoint:
+                    timed_out = self.pauses.timeout(pending, now)
+                    if timed_out and pending.task not in self.active:
+                        self._resume_paused(timed_out, checkpoint)
+                    continue
                 error = ServiceError("WORKFLOW_INPUT_TIMEOUT", f"{pending.node} · 等待用户处理超时", True)
                 self.pauses.finish(pending, self.store.task(pending.task), "failed", error)
 
@@ -400,7 +413,7 @@ class Orchestrator:
         if (not owner or self.memory.task_owner(tid) != owner):
             raise ServiceError("FORBIDDEN", "仅运行所有者可以提交人工输入")
         require_mode(task_mode(self.store.task(tid)), PROFESSIONAL)
-        if (set(body) != {"request_id", "node", "values"} or not isinstance(body["request_id"], str)
+        if (set(body) - {"action"} != {"request_id", "node", "values"} or not isinstance(body["request_id"], str)
                 or not isinstance(body["node"], str) or not isinstance(body["values"], dict)):
             raise ServiceError("INVALID_INPUT", "人工输入需要请求标识、节点和字段值")
         with self.lock:
@@ -419,6 +432,13 @@ class Orchestrator:
             values = bind_fields(checkpoint["fields"], body["values"], pending.node)
             if len(json.dumps(values, ensure_ascii=False, allow_nan=False).encode()) > 4000:
                 raise ServiceError("INVALID_INPUT", "人工输入超过 4 KB")
+            action = body.get("action")
+            if "actions" in checkpoint:
+                if not any(item["id"] == action for item in checkpoint["actions"]):
+                    raise ServiceError("INVALID_INPUT", "请选择有效的用户操作")
+                values["@action"] = action
+            elif "action" in body:
+                raise ServiceError("INVALID_INPUT", "旧版人工处理仅接受字段值")
             accepted = self.pauses.accept(pending, values, utcnow().timestamp())
             self._resume_paused(accepted, checkpoint)
         return {"status": "accepted"}
@@ -445,14 +465,17 @@ class Orchestrator:
         def persist(state, **details):
             self.store.task(tid, a2a_task(tid, state, brief=brief, workflow=workflow, mode=mode, **details))
 
+        session = None
         try:
             budget.check()
             persist("working")
             async with asyncio.timeout(resume["remaining"] if resume else limits["timeout_seconds"]):
                 if workflow and workflow.get("variables"):
+                    from .workflow_session import open_turn
                     from .workflow_values import run
 
-                    output = await run(self, workflow, request, settings, budget, progress, resume=resume)
+                    session = open_turn(self.memory, workflow, request, resume)
+                    output = await run(self, workflow, request, settings, budget, progress, resume=resume, session=session)
                     if output is None:
                         return self.store.task(tid)
                 elif workflow and workflow["mode"] == "custom":
@@ -462,9 +485,20 @@ class Orchestrator:
                 else:
                     output = await self.analyze(tid, request, settings, budget, progress)
                 budget.check()
-                persist("completed", result=output)
+                if session and session.revision is not None and session.changes:
+                    with self.lock:
+                        budget.check()
+                        completed = a2a_task(tid, "completed", result=output, brief=brief, workflow=workflow, mode=mode)
+                        self.memory.complete_workflow_variables(request["_owner"], cid, workflow["flow"]["id"],
+                                                                session.revision, session.changes, completed)
+                else:
+                    persist("completed", result=output)
         except (ServiceError, TimeoutError) as exc:
             error = exc.as_dict()["error"] if isinstance(exc, ServiceError) else {"code": "TASK_TIMEOUT", "message": "任务超时", "retryable": True}
+            if session and error["code"] in ("WORKFLOW_SESSION_CONFLICT", "WORKFLOW_SESSION_LIMIT"):
+                for name, change in session.changes.items():
+                    progress.emit("workflow_session", step=change["node"], name=name, operation=change["operation"],
+                                  status="rejected", code=error["code"])
             persist("canceled" if error["code"] == "CANCELLED" else "failed", **({} if error["code"] == "CANCELLED" else {"error": error}))
         except asyncio.CancelledError:
             persist("canceled")

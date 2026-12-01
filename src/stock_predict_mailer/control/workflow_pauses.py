@@ -68,11 +68,13 @@ class WorkflowPauses:
 
     def park(self, tid, request_id, node, label, config, checkpoint, now):
         deadline = now.timestamp() + config["wait_seconds"]
-        sealed = self._seal({"version": 1, **checkpoint, "paused_at": now.timestamp(), "fields": config["fields"]})
+        form = {"actions": config["actions"], "prompt": config["prompt"]} if "actions" in config else {}
+        sealed = self._seal({"version": 1, **checkpoint, "paused_at": now.timestamp(), "fields": config["fields"], **form})
         with self.store.db() as con:
             con.execute("INSERT INTO workflow_pauses VALUES (?,?,?,?,?,NULL)", (tid, request_id, node, deadline, sealed))
             self._event(con, tid, now.isoformat(), step=node, label=label, status="needs_input", request_id=request_id,
                         prompt=config["prompt"], fields=config["fields"], wait_seconds=config["wait_seconds"],
+                        **({"actions": form["actions"]} if form else {}),
                         expires_at=deadline)
 
     def checkpoint(self, pending):
@@ -93,6 +95,14 @@ class WorkflowPauses:
         if not changed:
             raise ServiceError("WORKFLOW_CONFLICT", "此节点已处理或本次运行已停止", True)
         return replace(pending, response=response)
+
+    def timeout(self, pending, now):
+        response = self._seal({"@action": "timeout"})
+        with self.store.db() as con:
+            changed = con.execute("""UPDATE workflow_pauses SET response=?
+                WHERE task=? AND request_id=? AND response IS NULL AND expires<=?""",
+                                  (response, pending.task, pending.request_id, now)).rowcount
+        return replace(pending, response=response) if changed else None
 
     def claim(self, pending):
         with self.store.db() as con:

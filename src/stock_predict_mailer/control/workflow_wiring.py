@@ -6,6 +6,7 @@ from functools import lru_cache
 from graphlib import CycleError, TopologicalSorter
 
 from ..agent_service.contracts import ServiceError
+from . import workflow_branch
 from . import workflow_values as values
 
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -126,8 +127,9 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
             if out not in source_ports or nodes[target].get("type") == "input" or port != "value" and port not in target_ports:
                 issues.append(issue("PORT", f"端口不匹配或已删除（{source}.{out} → {target}.{port}）", **where))
             elif "field" in edge and (edge["field"] not in source_fields or
-                  nodes[source].get("type") not in BRANCHES and out != "value" and edge["field"] != out or
-                  values.model_branches(nodes[source]) and
+                  nodes[source].get("type") not in BRANCHES and not values.human_routes(nodes[source])
+                  and out != "value" and edge["field"] != out or
+                  values.error_branches(nodes[source]) and
                   values.route_port(nodes[source], out) != values.route_port(nodes[source], edge["field"])):
                 issues.append(issue("PORT", f"字段 {edge['field']} 与源端口 {out} 不匹配", **where))
             elif port != "value":
@@ -138,10 +140,11 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
                     expected = target_ports[port].get("item_type", "any")
                 if actual is None or not values.compatible_type(actual, expected, nodes[target].get("type")):
                     issues.append(issue("TYPE", f"端口 {port} 需要 {expected}，当前连接提供 {actual or '未定义字段'}", **where))
-                if (strict and actual in values.TYPES and nodes[target]["type"] == "branch" and port == "source"
-                        and any(case["operation"] == "equals" and not values.matches_type(case["match"], actual)
-                                for case in nodes[target]["config"]["cases"])):
-                    issues.append(issue("TYPE", f"条件比较值应与端口 source 的 {actual} 类型一致", **where))
+                if strict and actual in values.TYPES and nodes[target]["type"] == "branch" and port == "source":
+                    try:
+                        workflow_branch.validate_types(nodes[target]["config"], {}, target, wired_kind=actual)
+                    except values.FieldError as exc:
+                        issues.append(issue("TYPE", exc.message, field=exc.field, **where))
                 bound[target].add(port)
             item["output"] = out
             if port != "value":
@@ -198,9 +201,21 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
 def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
     """Propagate mutually exclusive branch choices and available values in dependency order."""
     domains = {key: {values.route_port(node, port) for port in ports[key][0]}
-               for key, node in nodes.items() if node["type"] in BRANCHES or values.model_branches(node)}
+               for key, node in nodes.items() if node["type"] in BRANCHES or values.error_branches(node)}
+    for key, node in nodes.items():
+        if values.human_routes(node):
+            domains[key] = {*values.human_choices(node, "value"), "timeout"}
     on, scope, signal, issues = {}, {}, {}, []
     universal = frozenset()
+
+    def choices(key, port):
+        node = nodes[key]
+        if values.human_routes(node):
+            return values.human_choices(node, port)
+        return (values.route_port(node, port),)
+
+    def options(key, port):
+        return [frozenset({(key, choice)}) for choice in choices(key, port)] if key in domains else [universal]
 
     def combine(a, b):
         merged = dict(a)
@@ -236,11 +251,11 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
         groups = defaultdict(list)
         for index, edge in links:
             source = edge["source"]
-            option = frozenset({(source, values.route_port(nodes[source], edge.get("output", "value")))}) if source in domains else universal
             for ref, cubes in scope[source].items():
-                seen[ref].update(test for cube in cubes if (test := combine(cube, option)) is not None)
+                seen[ref].update(test for cube in cubes for option in options(source, edge.get("output", "value"))
+                                 if (test := combine(cube, option)) is not None)
             port = edge.get("input", "value")
-            if port != "value":
+            if port != "value" and not (port == "source" and values.explicit_variable_source(node)):
                 groups[port].append((index, edge))
         for port, spec in ports[key][1].items():
             links_at_port = groups.get(port, ())
@@ -276,15 +291,24 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
                    for _, other, _ in sources[:offset] for a in cubes for b in other):
                 issues.append(issue("SINGLE_INPUT", "互斥汇合可能同时收到多个来源", node=key, field="sources"))
         if node["type"] != "aggregate" or (node["config"].get("mode") != "exclusive" and node["config"]["empty"] == "error"):
-            for ref, _ in values.reference_requirements(node, groups.keys()):
+            optional_refs = {item["source"] for item in node["config"].get("fields", [])
+                             if "source" in item and (not item["required"] or "default" in item)} if node["type"] == "output" else set()
+            required_refs = {item["source"] for item in node["config"].get("fields", [])
+                             if "source" in item and item["required"] and "default" not in item} if node["type"] == "output" else set()
+            for ref, _ in values.reference_requirements(node, groups.keys(), key):
+                if ref in optional_refs - required_refs:
+                    continue
                 if isinstance(ref, str) and ref in seen and not available(seen[ref], on[key]):
                     issues.append(issue("VARIABLE_PATH", f"变量 {ref} 在此节点的部分执行路径上不会产生", node=key, field=ref))
         for field in ports[key][2]:
-            option = frozenset({(key, values.route_port(node, field))}) if values.model_branches(node) else universal
-            seen[key + "." + field].update(test for cube in on[key] if (test := combine(cube, option)) is not None)
+            field_options = options(key, field) if values.error_branches(node) else [universal]
+            if values.human_routes(node) and field in {item["name"] for item in node["config"]["fields"]}:
+                field_options = options(key, "value")
+            seen[key + "." + field].update(test for cube in on[key] for option in field_options
+                                           if (test := combine(cube, option)) is not None)
         for index, edge in outgoing[key]:
-            option = frozenset({(key, values.route_port(node, edge.get("output", "value")))}) if key in domains else universal
-            signal[index] = {test for cube in on[key] if (test := combine(cube, option)) is not None}
+            signal[index] = {test for cube in on[key] for option in options(key, edge.get("output", "value"))
+                             if (test := combine(cube, option)) is not None}
         if sum(len(cubes) for cubes in seen.values()) > 8192 or len(on[key]) > 2048:
             issues.append(issue("PATH_LIMIT", "分支路径组合超出校验范围，请分解此汇合节点", node=key))
             return issues
@@ -292,7 +316,7 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
     if not debug:
         finished = {cube for key in outputs for cube in on[key]}
         for key in domains:
-            connected = {values.route_port(nodes[key], edge.get("output", "value")) for _, edge in outgoing[key]}
+            connected = {choice for _, edge in outgoing[key] for choice in choices(key, edge.get("output", "value"))}
             for port in domains[key] - connected:
                 issues.append(issue("OPEN_BRANCH", f"出口 {port} 尚未连接下游", severity="warning", node=key, output=port))
             for index, edge in outgoing[key]:

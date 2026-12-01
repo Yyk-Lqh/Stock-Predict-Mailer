@@ -206,7 +206,7 @@ async def request(config, parameters, frozen, budget, node, *, values):
     elif mode == "form":
         arguments["data"] = content
     elif mode == "multipart":
-        arguments["files"] = [(key, (None, str(value))) for key, value in content.items()]
+        arguments["files"] = [(key, (None, value)) for key, value in httpx.QueryParams(content).multi_items()]
     token = os.environ.get(target["token_env"], "") if target["token_env"] else ""
     if token:
         headers["Authorization"] = f"Bearer {token}"

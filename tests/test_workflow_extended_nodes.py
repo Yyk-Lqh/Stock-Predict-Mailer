@@ -652,3 +652,29 @@ class ExtendedWorkflowTests(unittest.TestCase):
             rejected = self.client.post(BASE, headers=MODE, json={"name": "禁用鉴权头覆盖", "graph": graph})
             self.assertEqual(rejected.status_code, 400)
             self.assertIn("headers", rejected.text)
+
+    def test_http_multipart_uses_wire_format_for_boolean_and_numeric_fields(self):
+        self.access()
+        targets = {"orders": {"url": "https://quotes.fixture.invalid/order", "method": "POST", "body_modes": ["multipart"]}}
+        graph = chain(node("start", "input", fields=[field("payload", "object")]),
+                      node("request", "http", target="orders", timeout=3,
+                           body={"mode": "multipart", "source": "start.payload"}),
+                      node("output", "output", source="request.body", format="json"))
+        observed = []
+
+        async def handler(request):
+            observed.append((request.headers["content-type"], await request.aread()))
+            return httpx.Response(200, json={"saved": True})
+
+        http_client = httpx.AsyncClient
+        with patch.dict(os.environ, {workflow_http.TARGETS_ENV: json.dumps(targets)}), \
+                patch.object(httpx, "AsyncClient", side_effect=lambda **kwargs: http_client(
+                    **kwargs, transport=httpx.MockTransport(handler))):
+            flow = self.save("HTTP Multipart 文本参数", graph)
+            task = self.run_flow(flow, "", payload={"active": True, "notify": False, "units": 0, "note": ""})
+            self.assertEqual(self.result(task), {"saved": True})
+
+        (content_type, data), = observed
+        self.assertTrue(content_type.startswith("multipart/form-data; boundary="))
+        for name, value in (("active", "true"), ("notify", "false"), ("units", "0"), ("note", "")):
+            self.assertIn(f'name="{name}"\r\n\r\n{value}\r\n'.encode(), data)

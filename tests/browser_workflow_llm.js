@@ -38,6 +38,14 @@
   const flowCard=()=>[...document.querySelectorAll('.wfcat-card')].find(item=>item.textContent.includes(flowName));
   const settingsTab=()=>document.querySelector('[data-node-view="config"]').click();
   const runTab=()=>document.querySelector('[data-node-view="runtime"]').click();
+  const selectOutput=ref=>{
+    const outputPanel=panel();
+    outputPanel.querySelector('[aria-label="添加输出变量"]').click();
+    set(outputPanel.querySelector('[aria-label="输出变量名"]'),'result');
+    outputPanel.querySelector('[aria-label="选择输出变量来源"]').click();
+    const choice=document.querySelector('.workflow-knowledge-popup:popover-open [data-ref="'+ref+'"]');
+    assert(choice,'Output variable unavailable '+ref);choice.click();
+  };
   const save=()=>click(panel(),'保存节点');
   window.workflowLlmQA={stage:'starting'};
   (async()=>{
@@ -72,15 +80,14 @@
         click(panel(),'由模型生成草稿');
         await wait(()=>field('schema').value.includes('market_state'),'Provider schema draft was not returned to the editor');
         assert(JSON.parse(field('schema').value).properties.market_state.enum.join(',')==='open,closed','Schema draft was incomplete');
-        field('template').closest('.workflow-llm-message-field').querySelector('[aria-label="优化提示词"]').click();
+        field('messages').closest('.workflow-llm-message-field').querySelector('[aria-label="优化提示词"]').click();
         const prompt=await wait(()=>document.querySelector('.workflow-llm-prompt-preview[open]'),'Prompt preview did not open');
         click(prompt,'生成');
         await wait(()=>[...prompt.querySelectorAll('textarea')].at(-1).value.includes('可验证的步骤'),'Prompt draft was not returned to the editor');
         click(prompt,'取消');
         set(field('model'),bound.id);
       }
-      panel().querySelector('[data-llm-convert]').click();
-      assert(panel().querySelector('[data-config-key=messages]').value.includes('已分析'),'Legacy prompt did not migrate to USER');
+      assert(field('messages').value.includes('已分析'),'Saved USER message was lost');
       assert(panel().querySelector('[data-config-key=messages]').closest('details').open,'Ordered message is not ready to edit');
       set([...panel().querySelectorAll('[data-config-key=messages]')].at(-1),'继续测试失败分支');
       set(field('format'),'json');
@@ -94,7 +101,7 @@
       const refs=id=>WorkflowNodeUI.upstream(graph(),id).map(item=>item.ref);
       assert(refs(exceptional).includes(llm.id+'.error')&&!refs(exceptional).includes(llm.id+'.text'),'Failure picker exposed normal outputs');
       assert(refs(normal).includes(llm.id+'.text')&&!refs(normal).includes(llm.id+'.error'),'Success picker exposed failure output');
-      set(field('source'),llm.id+'.error');set(field('format'),'json');save();
+      selectOutput(llm.id+'.error');save();
       click($('desktop-focus'),'运行流程');
       const form=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Failure run form was missing');
       set(form.elements.message,'失败分支验证');form.requestSubmit();
@@ -130,13 +137,13 @@
     await wait(()=>[...field('model').options].some(item=>item.value===b.id),'Retry did not populate models');
 
     set(field('model'),b.id);set(field('parameters.temperature'),'0');set(field('parameters.top_p'),'0.4');
-    set(field('parameters.max_tokens'),'64');set(field('template'),'已分析 {{'+start.id+'.message}}');
+    set(field('parameters.max_tokens'),'64');set(field('messages'),'已分析 {{'+start.id+'.message}}');
     set(field('model'),a.id);
     assert(field('parameters.temperature').getAttribute('aria-invalid')==='true'&&field('parameters.temperature').value==='0',
       'Switching models did not retain and identify obsolete overrides');
     set(field('model'),b.id);save();
     const output=add(llm,'output');
-    set(field('source'),llm.id+'.value');save();
+    selectOutput(llm.id+'.text');save();
     const reply=add(llm,'answer');
     set(field('template'),'回复 {{'+llm.id+'.value}}');save();
     card(llm.id).click();

@@ -159,7 +159,7 @@
     set(dialog.querySelector('[name=name]'),flowName);dialog.querySelector('form').requestSubmit();
     const saved=await wait(()=>[...window.document.querySelectorAll('.wfcat-card')].find(el=>el.textContent.includes(flowName)),'Saved card missing');
     press(saved,'在对话中使用');
-    await wait(()=>ui('title').textContent===flowName&&!ui('send').disabled,'Saved dialog flow unavailable');
+    await wait(()=>ui('choose').textContent===flowName&&!ui('send').disabled,'Saved dialog flow unavailable');
     await wait(()=>!ui('send').disabled&&[...ui('input-document').options].some(option=>option.value===file.id&&!option.disabled),
       'Chat file unavailable');
     assert(!ui('input-market'),'Prefill was exposed in chat');

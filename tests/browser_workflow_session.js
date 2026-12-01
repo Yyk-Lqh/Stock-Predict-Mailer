@@ -36,10 +36,10 @@
   const ui=part=>$('workflow-chat-'+part);
   const latest=()=>ui('messages').querySelector('.wfchat-run:last-child');
   async function openChat(){
-    if(ui('title').textContent===name && !ui('form').closest('.workflow-chat').hidden)return;
+    if(ui('choose').textContent===name && !ui('form').closest('.workflow-chat').hidden)return;
     $('workflow-canvas-nav').click();
     click(await wait(flow,'Saved workflow missing'),'在对话中使用');
-    await wait(()=>ui('title').textContent===name && !ui('send').disabled,'Workflow chat did not open');
+    await wait(()=>ui('choose').textContent===name && !ui('send').disabled,'Workflow chat did not open');
   }
   async function send(message,value,amount){
     const prior=latest();

@@ -1942,17 +1942,11 @@ body.workflow-chat-view .topbar { position: fixed; inset: 0 0 auto; }
 #workflow-chat[hidden], #workflow-chat [hidden], #workflow-chat-nav[hidden] { display: none !important; }
 .workflow-chat {
   position: fixed; inset: var(--navigation-height) 0 0; display: grid;
-  grid-template: auto minmax(0,1fr) / minmax(0,1fr) clamp(260px, 25vw, 340px);
+  grid-template: minmax(0,1fr) / minmax(0,1fr) clamp(260px, 25vw, 340px);
   background: var(--void); color: var(--ink); z-index: 3;
 }
-.wfchat-header {
-  grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between;
-  gap: 12px 20px; min-width: 0; padding: 14px clamp(16px,3vw,38px);
-  border-bottom: 1px solid var(--rule); background: var(--surface);
-}
-.wfchat-header h1 { margin: 0; font-size: clamp(18px, 2.4vw, 24px); line-height: 1.35; overflow-wrap: anywhere; }
-.wfchat-header .actions { flex: none; margin-inline-start: auto; }
 .wfchat-main { display: grid; grid-template-rows: minmax(0,1fr) auto; min-width: 0; min-height: 0; }
+#workflow-chat-live { justify-self: center; margin-bottom: 20px; }
 .wfchat-thread { min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 22px clamp(14px,4vw,48px); }
 #workflow-chat-messages { max-width: 740px; min-height: 100%; margin: auto; display: flex; flex-direction: column; gap: 28px; }
 .wfchat-empty { margin: auto; padding: 18px 0 24px; text-align: center; }
@@ -2128,10 +2122,9 @@ body.workflow-chat-view .topbar { position: fixed; inset: 0 0 auto; }
 .wfcat-context-menu button.danger,.wfcat-delete { color: var(--danger); }
 .wfchat-nav { flex: none; }
 @media (max-width: 780px) {
-  .workflow-chat { grid-template: auto minmax(0,1fr) / minmax(0,1fr); }
-  .wfchat-header { padding: 10px 14px; min-height: 60px; }
+  .workflow-chat { grid-template-columns: minmax(0,1fr); }
   .wfchat-thread { padding-top: 46px; }
-  .wfchat-aside { position: absolute; top: 63px; right: 10px; z-index: 7; border-radius: 8px; border: 1px solid var(--rule); max-width: calc(100% - 20px); }
+  .wfchat-aside { position: absolute; top: 10px; right: 10px; z-index: 7; border-radius: 8px; border: 1px solid var(--rule); max-width: calc(100% - 20px); }
   .wfchat-aside > details > summary { display: list-item; padding: 6px 10px; cursor: pointer; font-size: 12px; }
   .wfchat-aside-content { width: min(310px,calc(100vw - 24px)); max-height: 42dvh; overflow: auto; }
   .wfchat-form { margin-bottom: 8px; width: calc(100% - 18px); }

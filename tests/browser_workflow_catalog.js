@@ -43,7 +43,7 @@
     await wait(() => !document.querySelector('.workflow-catalog').hidden && document.querySelectorAll('.wfcat-card:not(.wfcat-create)').length === count, 'Editing duplicated the card');
     const updated = [...document.querySelectorAll('.wfcat-card')].find(node => node.textContent.includes('图像流程'));
     button(updated, '在对话中使用').click();
-    await wait(() => !document.querySelector('#workflow-chat').hidden && document.querySelector('#workflow-chat-title').textContent === '图像流程', 'Card did not select flow in chat');
+    await wait(() => !document.querySelector('#workflow-chat').hidden && document.querySelector('#workflow-chat-choose').textContent === '图像流程', 'Card did not select flow in chat');
     window.WorkflowChat.showDirectory();
     await wait(() => !document.querySelector('.workflow-catalog').hidden, 'Directory did not reopen after chat selection');
     sessionStorage.setItem('workflow-catalog-refresh', '1');

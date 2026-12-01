@@ -227,7 +227,7 @@
     set(dialog.querySelector('[name=name]'),'行情与财报分流');dialog.querySelector('form').requestSubmit();
     const saved=await wait(()=>[...document.querySelectorAll('.wfcat-card')].find(el=>el.textContent.includes('行情与财报分流')),'Saved flow not listed');
     press(saved,'在对话中使用').click();
-    await wait(()=>ui('title').textContent==='行情与财报分流'&&!ui('send').disabled,'Workflow not selected in chat');
+    await wait(()=>ui('choose').textContent==='行情与财报分流'&&!ui('send').disabled,'Workflow not selected in chat');
     for(const [message,answer,skipped] of [['行情','行情输出 3',b.id],['财报','财报输出 财报',a.id]]) {
       set(ui('message'),message);ui('form').requestSubmit();
       await wait(()=>ui('messages').querySelector('.wfchat-run:last-child .wfchat-output')?.textContent.includes(answer),'Chat output missing: '+answer);

@@ -17,7 +17,7 @@
     ui('choose').click();
     const option = await wait(() => find(document, '.wfchat-choice strong', name), 'Missing flow ' + name);
     option.closest('button').click();
-    await wait(() => ui('title').textContent === name && !ui('send').disabled, 'Flow did not become runnable');
+    await wait(() => ui('choose').textContent === name && !ui('send').disabled, 'Flow did not become runnable');
   };
   const compactToolbar = () => {
     const buttons = [...ui('form').querySelectorAll('.composer-tools-right button')];
@@ -30,7 +30,7 @@
   (async () => {
     await wait(() => ui('nav') && memoryKey, 'Composer did not mount');
     if (sessionStorage.getItem(saved)) {
-      await wait(() => !$('workflow-chat').hidden && ui('title').textContent === '系统分析流程', 'Flow did not restore');
+      await wait(() => !$('workflow-chat').hidden && ui('choose').textContent === '系统分析流程', 'Flow did not restore');
       await wait(() => ui('message').value === '刷新后继续核对', 'Draft did not restore');
       compactToolbar();
       const narrow = () => {

@@ -14140,7 +14140,7 @@ window.WorkflowChat = (() => {
       } finally {
         if (catalogRequest === request) {
           catalogRequest = null;
-          if (active()) { renderHeader(); renderFormIfChanged(); }
+          if (active()) { renderCurrentFlow(); renderFormIfChanged(); }
           if (directoryActive()) renderDirectory();
         }
       }
@@ -14524,10 +14524,8 @@ window.WorkflowChat = (() => {
     render();
     resume(id);
   }
-  function renderHeader() {
+  function renderCurrentFlow() {
     const item = flow();
-    el('title').textContent = item?.name || '';
-    el('title').hidden = !item;
     const choose = el('choose');
     choose.textContent = item?.name || '选择流程';
     choose.title = item ? '选择流程 · ' + item.name : '选择流程';
@@ -15059,7 +15057,7 @@ window.WorkflowChat = (() => {
     if (ids.length && data.historyError) text(host,'p',data.historyError,'warn');
     el('more').hidden = !data.cursor;
   }
-  function render() { renderHeader(); renderForm(); renderThread({restore:true}); renderHistory(); }
+  function render() { renderCurrentFlow(); renderForm(); renderThread({restore:true}); renderHistory(); }
 
   async function openTask(task) {
     const id = task.metadata.workflow.flow.id;
@@ -15178,9 +15176,6 @@ window.WorkflowChat = (() => {
     root.id = 'workflow-chat'; root.hidden = true;
     root.setAttribute('aria-label','流程对话');
     root.innerHTML = `
-      <header class="wfchat-header"><h1 id="workflow-chat-title" hidden></h1>
-        <div class="actions"><button type="button" class="btn tiny" id="workflow-chat-live" hidden>返回当前会话</button>
-        <button type="button" class="btn tiny" id="workflow-chat-canvas">流程画布</button></div></header>
       <div class="wfchat-main"><section id="workflow-chat-thread" class="wfchat-thread" aria-label="流程对话记录" tabindex="0"><div id="workflow-chat-messages"></div></section>
         <form id="workflow-chat-form" class="wfchat-form">
           <textarea id="workflow-chat-message" rows="2" maxlength="4000" aria-label="本轮需求" placeholder="输入本轮分析需求…" required></textarea>
@@ -15194,7 +15189,9 @@ window.WorkflowChat = (() => {
             <div class="composer-tools-right"></div></div>
           <div class="wfchat-send-row"><p id="workflow-chat-feedback" role="status" class="hint"></p><button type="button" class="btn tiny" id="workflow-chat-edit" hidden>打开流程</button>
             <button type="button" class="btn tiny" id="workflow-chat-resume" hidden>恢复提交</button></div>
-        </form></div>
+        </form>
+        <button type="button" class="btn tiny" id="workflow-chat-live" hidden>返回当前会话</button>
+      </div>
       <aside class="wfchat-aside">
         <details id="workflow-chat-aside" open><summary>流程与运行历史</summary><div class="wfchat-aside-content">
           <section><h2>当前流程</h2><div id="workflow-chat-definition"></div></section>
@@ -15228,7 +15225,6 @@ window.WorkflowChat = (() => {
     canvasShortcut.id = 'workflow-canvas-nav';
     document.querySelector('.nav')?.append(shortcut, canvasShortcut);
     el('choose').onclick = choose;
-    el('canvas').onclick = () => enterCanvas(flow(), {empty:!flow()});
     el('edit').onclick = () => enterCanvas(flow());
     el('resume').onclick = () => send();
     el('more').onclick = () => loadHistory(current, true);

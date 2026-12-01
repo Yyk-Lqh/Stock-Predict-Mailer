@@ -206,7 +206,7 @@
     set(dialog.querySelector('[name=name]'),flowName);dialog.querySelector('form').requestSubmit();
     const saved=await wait(()=>flowCard()&&button(flowCard(),'在对话中使用')&&flowCard(),'Saved flow unavailable in chat');
     click(saved,'在对话中使用');
-    await wait(()=>$('workflow-chat-title').textContent===flowName&&!$('workflow-chat-send').disabled,'Workflow chat unavailable');
+    await wait(()=>$('workflow-chat-choose').textContent===flowName&&!$('workflow-chat-send').disabled,'Workflow chat unavailable');
     set($('workflow-chat-message'),'对话校验');$('workflow-chat-send').click();
     await wait(()=>$('workflow-chat-messages').textContent.includes('回复 已分析 对话校验'),'Chat reply missing');
     await wait(()=>!$('workflow-chat-send').disabled,'Chat run did not settle');

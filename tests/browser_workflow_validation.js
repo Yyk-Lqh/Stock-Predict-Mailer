@@ -143,7 +143,7 @@
     await stage('run');
     WorkflowChat.showDirectory();
     click(await wait(savedCard,'Flow card disappeared'),'在对话中使用');
-    await wait(()=>$('workflow-chat-title').textContent===fixture&&!$('workflow-chat-send').disabled,'Repaired flow cannot run from chat');
+    await wait(()=>$('workflow-chat-choose').textContent===fixture&&!$('workflow-chat-send').disabled,'Repaired flow cannot run from chat');
     set($('workflow-chat-message'),'对话验收');$('workflow-chat-form').requestSubmit();
     await wait(()=>$('workflow-chat-messages').textContent.includes('摘要 对话验收'),'Chat run did not return the named fields');
     const history=await api('workflows/definitions/'+definition.id+'/runs','GET',undefined,undefined,AnalysisMode.capture());

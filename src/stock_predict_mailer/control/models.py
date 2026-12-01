@@ -274,7 +274,7 @@ class ModelAdapter:
     async def workflow_generate(self, pid, prompt, output_format, settings, budget, step, *,
                                 overrides=None, system="", assistant="", context=None, model_source=None, mock_json=None,
                                 messages=None, schema=None, rich=False, separate=False, stream=False, retry=None,
-                                attachments=(), tool_definitions=None):
+                                attachments=(), tool_definitions=None, tool_choice=None):
         profile = self.store.get("models", pid)
         if not profile["enabled"]:
             raise ServiceError("SERVICE_DISABLED", "模型配置已停用")
@@ -285,7 +285,10 @@ class ModelAdapter:
         if "enable_search" not in (overrides or {}):
             params.pop("enable_search", None)
         temp = params.get("temperature")
-        instruction = "Return one JSON object." if output_format == "json" else "Return plain text."
+        if tool_choice is not None:
+            instruction = "Use the available tools as directed."
+        else:
+            instruction = "Return one JSON object." if output_format == "json" else "Return plain text."
         native_json = profile["provider"] != "mock" and "response_format" in profile["supported_parameters"]
         caps = profile.get("workflow_capabilities", ())
         native_schema = schema is not None and "json_schema" in caps
@@ -336,11 +339,12 @@ class ModelAdapter:
             return (mock_json if mock_json is not None else {"text": prompt}) if output_format == "json" else prompt
         return await self._completion(profile, messages, temp, settings, budget, "main", output_format,
                                       step=step, params=params, details=details, rich=rich, separate=separate, stream=stream,
-                                      retry=retry, has_attachments=bool(attachments), tool_definitions=tool_definitions)
+                                      retry=retry, has_attachments=bool(attachments), tool_definitions=tool_definitions,
+                                      tool_choice=tool_choice)
 
     async def _completion(self, profile, messages, temp, settings, budget, role, output_format, *,
                           step=None, params=None, details=None, rich=False, separate=False, stream=False, retry=None,
-                          has_attachments=False, tool_definitions=None):
+                          has_attachments=False, tool_definitions=None, tool_choice=None):
         secret = self.store.secret("models", profile["id"]).get("api_key", "")
         if not secret:
             raise ServiceError("AUTH_FAILED", "未配置模型 API Key")
@@ -360,6 +364,8 @@ class ModelAdapter:
         payload = {"model": profile["model"], "messages": messages, **params}
         if tool_definitions:
             payload["tools"] = tool_definitions
+            if tool_choice is not None:
+                payload["tool_choice"] = {"type": "function", "function": {"name": tool_choice}}
         caps = profile.get("workflow_capabilities", ())
         if stream:
             payload["stream"] = True

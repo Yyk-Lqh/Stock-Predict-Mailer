@@ -52,6 +52,53 @@ class VariableWorkflowTests(unittest.TestCase):
         self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
         return task["artifacts"][0]["parts"][0]["data"]["workflow_outputs"][0]["value"]
 
+    def test_jinja_template_bindings_and_list_records_survive_save_and_run(self):
+        self.access()
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[{"name": "items", "type": "list", "required": True},
+                                             {"name": "ticket", "type": "object", "required": True}]),
+            node("sorted", "list", source="start.items", operation="sort", order="desc"),
+            node("render", "template", mode="jinja2", bindings=[
+                {"name": "ticket", "source": "start.ticket"}, {"name": "numbers", "source": "sorted.result"}],
+                template='{% if ticket.enabled == false %}{{ ticket.name }}:{% endif %}'
+                         '{% for item in numbers %} {{ item }}{% else %} empty{% endfor %}'),
+            node("output", "output", format="json", fields=[
+                {"name": "summary", "type": "text", "required": True},
+                {"name": "last", "type": "number", "required": False}]),
+        ], "edges": [
+            edge("start", "sorted"), edge("sorted", "render"),
+            {**edge("render", "output"), "input": "summary"},
+            {**edge("sorted", "output", "last_record"), "input": "last"},
+        ]}
+        flow = self.save("命名模板输入", graph)
+        task = self.run_flow(flow, "", items=[0, 5, 2], ticket={"enabled": False, "name": "DEMO"})
+        self.assertEqual(self.result(task), {"summary": "DEMO: 5 2 0", "last": 0})
+        self.assertEqual(task["metadata"]["workflow"]["graph"]["nodes"][2]["data"]["config"]["bindings"],
+                         graph["nodes"][2]["data"]["config"]["bindings"])
+        empty_graph = deepcopy(graph)
+        empty_graph["nodes"][-1]["data"]["config"]["fields"].pop()
+        empty_graph["edges"].pop()
+        empty_flow = self.save("空列表模板", empty_graph)
+        empty = self.run_flow(empty_flow, "", items=[], ticket={"enabled": False, "name": "DEMO"})
+        self.assertEqual(self.result(empty), {"summary": "DEMO: empty"})
+
+        config = graph["nodes"][2]["data"]["config"]
+        payload = {"workflow": {"mode": "custom", "graph": graph, "key": "template-validation"}}
+        config["bindings"][0]["source"] = "unreachable.ticket"
+        response = self.client.post("/api/workflows/validate", json=payload, headers=MODE)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertFalse(result["runnable"])
+        self.assertTrue(any(issue.get("node") == "render" and issue.get("field") == "bindings" for issue in result["issues"]))
+        config["bindings"][0]["source"] = "start.ticket"
+        config["template"] = "{{ missing.field }}"
+        response = self.client.post("/api/workflows/validate", json=payload, headers=MODE)
+        self.assertFalse(response.json()["runnable"])
+        self.assertTrue(any(issue.get("field") == "template" for issue in response.json()["issues"]))
+        config["bindings"][0]["name"] = "false"
+        response = self.client.post("/api/workflows/validate", json=payload, headers=MODE)
+        self.assertTrue(any(issue.get("field") == "bindings" and "保留名称" in issue["message"] for issue in response.json()["issues"]))
+
     def test_presence_branch_accepts_missing_optional_wired_input_and_preserves_falsy_values(self):
         self.access()
         graph = {"version": 2, "nodes": [
@@ -835,6 +882,32 @@ class VariableWorkflowTests(unittest.TestCase):
         hits = merge_hits([a, b], 8)
         self.assertLess(len(hits), 8)
         self.assertLessEqual(len(json.dumps(hits, ensure_ascii=False).encode()), MAX_CONTEXT_BYTES)
+
+    def test_knowledge_retrieval_picker_config_keeps_legacy_outputs(self):
+        token = self.access()
+        kb = self.server.engine.knowledge
+        owner = self.server.engine.memory.owner(token)
+        libraries = [kb.create_library(owner, {"name": label})["id"] for label in ("收录", "研究")]
+        for library, code in zip(libraries, ("000001.SZ", "600000.SH"), strict=True):
+            namespace = kb.library_owner(owner, library)
+            kb.upload(namespace, code + ".txt", f"Steel inventory report for {code}.".encode(),
+                      {"document_date": "2026-01-01", "stock_codes": [code]})
+            self.assertEqual(kb.process_one()["status"], "ready")
+        graph = {"version": 2, "nodes": [node("start", "input", fields=[]),
+                 node("query", "template", template="Steel inventory 000001.SZ"),
+                 node("search", "knowledge", libraries=libraries, limit=8, source="query.value", source_mode="variable",
+                      metadata_mode="automatic", retrieval="lexical", score_threshold=0),
+                 node("out", "output", source="search.result", format="json")],
+                 "edges": [edge("start", "query"), {**edge("start", "search", "message"), "input": "source"},
+                           edge("query", "search"), edge("search", "out", "result")]}
+        task = self.run_flow(self.save("知识检索配置", graph), "This wired value must not be used")
+        self.assertEqual([item["library_id"] for item in self.result(task)], libraries[:1])
+        event = next(item for item in self.events(task) if item["kind"] == "knowledge_search")
+        self.assertEqual(event["filters"], {"stock_code": "000001.SZ"})
+        self.assertEqual(event["score_threshold"], 0)
+        config = graph["nodes"][2]["data"]["config"]
+        config.update(metadata_mode="disabled", stock_code="600000.SH", score_threshold=1)
+        self.assertEqual(self.result(self.run_flow(self.save("知识检索阈值", graph), "unused")), [])
 
     def test_analysis_agent_instruction_and_read_tool_authorization(self):
         self.access()

@@ -20,7 +20,7 @@ class Provider(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append(request)
         actions = self.server.actions
-        action = actions.pop(0) if actions else "answer"
+        action = actions.pop(0) if actions else self.server.reply(request) if hasattr(self.server, "reply") else "answer"
         if isinstance(action, int):
             self.send_response(action)
             self.end_headers()

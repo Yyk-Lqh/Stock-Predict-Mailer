@@ -6,7 +6,7 @@ import base64
 import json
 import time
 
-from jinja2 import StrictUndefined, TemplateError, meta, nodes
+from jinja2 import StrictUndefined, TemplateError, Undefined, meta, nodes
 from jinja2.runtime import LoopContext
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 from jsonschema import Draft202012Validator
@@ -34,8 +34,19 @@ class WorkflowTemplateEnvironment(ImmutableSandboxedEnvironment):
 
 ENV = WorkflowTemplateEnvironment(undefined=StrictUndefined, autoescape=False)
 ENV.globals.clear()
+
+
+def workflow_json(value):
+    from .workflow_values import json_text
+
+    if isinstance(value, Undefined):
+        return str(value)
+    return json_text(value)
+
+
+ENV.filters["workflow_json"] = workflow_json
 JINJA_NODES = (nodes.Output, nodes.TemplateData, nodes.Name, nodes.Getattr, nodes.Getitem, nodes.Const,
-               nodes.If, nodes.For, nodes.Compare, nodes.Operand, nodes.And, nodes.Or, nodes.Not)
+               nodes.If, nodes.For, nodes.Compare, nodes.Operand, nodes.And, nodes.Or, nodes.Not, nodes.Filter)
 
 
 def typed_outputs(config):
@@ -57,20 +68,24 @@ def template_source(text):
     return VARIABLE.sub(lambda match: '{{ vars[' + json.dumps(match[1]) + '] }}', text)
 
 
-def jinja_template(text):
+def jinja_template(text, aliases=None):
     """Permit bounded control flow over JSON, with statically known workflow references."""
     from .workflow_values import REFERENCES
 
-    source = template_source(text)
+    source = template_source(text) if aliases is None else text
     tree = ENV.parse(source)
     parts = list(tree.find_all(nodes.Node))
     if len(parts) > 180 or any(not isinstance(item, JINJA_NODES) for item in parts):
         raise ValueError("Jinja2 仅支持变量、条件、比较、循环和字面量")
+    if any(item.name != "workflow_json" or item.args or item.kwargs or item.dyn_args or item.dyn_kwargs
+           for item in tree.find_all(nodes.Filter)):
+        raise ValueError("Jinja2 只能使用受限的 JSON 文本转换")
     if any(loop.recursive or not isinstance(loop.target, nodes.Name) or loop.target.name == "vars"
            or any(loop.find_all(nodes.For)) for loop in tree.find_all(nodes.For)):
         raise ValueError("Jinja2 循环须为单层且使用普通局部变量")
-    if meta.find_undeclared_variables(tree) - {"vars"}:
-        raise ValueError('Jinja2 上游变量请使用 vars["节点ID.字段名"]')
+    unknown = meta.find_undeclared_variables(tree) - {"vars", *(aliases or ())}
+    if unknown:
+        raise ValueError("Jinja2 使用了未绑定变量 · " + "、".join(sorted(unknown)))
     refs = []
     entries = [part for part in parts if isinstance(part, nodes.Getitem) and isinstance(part.node, nodes.Name) and part.node.name == "vars"]
     allowed = {id(part.node) for part in entries}
@@ -213,7 +228,7 @@ def message_refs(cfg):
             for ref in (jinja_template(message["content"])[1] if message["mode"] == "jinja2" else VARIABLE.findall(message["content"]))]
 
 
-def render_message(text, mode, values, key, field, budget):
+def render_message(text, mode, values, key, field, budget, *, bindings=None):
     from .workflow_values import VARIABLE, error, json_text
 
     def read(ref):
@@ -228,12 +243,14 @@ def render_message(text, mode, values, key, field, budget):
     else:
         deadline = time.monotonic() + 0.2
         try:
-            template, refs = jinja_template(text)
-            scope = {ref: read(ref) for ref in refs}
-            if len(json.dumps(scope, ensure_ascii=False, allow_nan=False).encode()) > 12000:
+            template, refs = jinja_template(text, bindings)
+            scope = {name: read(ref) for name, ref in (bindings or {}).items()}
+            scope["vars"] = {ref: read(ref) for ref in refs}
+            inputs = scope["vars"] if bindings is None else scope
+            if len(json.dumps(inputs, ensure_ascii=False, allow_nan=False).encode()) > 12000:
                 raise ValueError("模板输入超过 12 KB")
             chunks, size = [], 0
-            for chunk in template.generate(vars=scope):
+            for chunk in template.generate(**scope):
                 budget.check()
                 size += len(chunk.encode())
                 if time.monotonic() > deadline or size > 12000:

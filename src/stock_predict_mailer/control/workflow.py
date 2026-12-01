@@ -62,7 +62,7 @@ def catalog():
     graph = {"version": 2, "nodes": [], "edges": []}
     nodes["database"]["options"] = workflow_database.options()
     nodes["tool"]["options"] = workflow_tools.catalog()
-    nodes["http"]["options"] = workflow_http.options()
+    nodes["http"]["options"] = workflow_http.options(details=True)
     for kind in ("chart", "report"):
         nodes[kind]["options"] = renderer_options(kind)
     for index, (key, kind) in enumerate(zip(SYSTEM_STEPS, SYSTEM_TYPES, strict=True)):
@@ -181,8 +181,10 @@ def validate_node(item, engine, settings, dataflow):
         profile = workflow_profile(engine, model, key, "model")
         if kind == "analysis" and workflow_agent.active(config):
             workflow_agent.validate_profile(config, profile, settings, key)
-        if kind == "classifier":
+        if kind in ("classifier", "extract"):
             workflow_llm.validate_profile(config, profile, settings, key, None)
+        if kind == "extract" and config.get("inference") == "tools" and "tool_calls" not in profile.get("workflow_capabilities", ()):
+            workflow_values.error(key, "工具调用需要模型声明 tool_calls 能力", "PARAMETER_UNSUPPORTED", field="inference")
         if kind == "llm":
             workflow_llm.validate_profile(config, profile, settings, key, None)
             rule = config.get("on_error", {})

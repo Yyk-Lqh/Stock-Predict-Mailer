@@ -132,7 +132,7 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
                   values.error_branches(nodes[source]) and
                   values.route_port(nodes[source], out) != values.route_port(nodes[source], edge["field"])):
                 issues.append(issue("PORT", f"字段 {edge['field']} 与源端口 {out} 不匹配", **where))
-            elif port != "value":
+            elif port != "value" and not (port == "source" and values.explicit_variable_source(nodes[target])):
                 actual = source_fields.get(values.edge_reference(nodes[source], edge).split(".", 1)[1])
                 expected = target_ports[port]["type"]
                 collecting = expected == "list" and not target_ports[port].get("single")
@@ -278,19 +278,24 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
                              if not optional(nodes[edge["source"]], values.edge_reference(nodes[edge["source"]], edge).split(".", 1)[1])}
                 if not available(delivered, on[key]):
                     issues.append(issue("MISSING_INPUT", f"必填端口 {port} 在某些路径没有可用来源", node=key, input=port))
-        if node["type"] == "aggregate" and node["config"].get("mode") == "exclusive" and not groups.get("sources"):
-            refs = node["config"]["sources"]
+        config = node["config"]
+        checks = []
+        if node["type"] == "aggregate" and config.get("mode") == "groups":
+            checks = [(f"groups.{index}", group["sources"]) for index, group in enumerate(config["groups"])]
+        elif node["type"] == "aggregate" and config.get("mode") == "exclusive" and not groups.get("sources"):
+            checks = [("sources", config["sources"])]
+        for field_path, refs in checks:
             sources = []
             for ref in refs:
                 if isinstance(ref, str) and ref in seen:
                     source, field = ref.split(".", 1)
                     sources.append((ref, seen[ref], optional(nodes[source], field)))
             if not available({cube for _, cubes, maybe in sources if not maybe for cube in cubes}, on[key]):
-                issues.append(issue("MISSING_INPUT", "互斥汇合在部分路径没有必定产生的值", node=key, field="sources"))
+                issues.append(issue("MISSING_INPUT", "互斥汇合在部分路径没有必定产生的值", node=key, field=field_path))
             if any(combine(a, b) is not None for offset, (_, cubes, _) in enumerate(sources)
                    for _, other, _ in sources[:offset] for a in cubes for b in other):
-                issues.append(issue("SINGLE_INPUT", "互斥汇合可能同时收到多个来源", node=key, field="sources"))
-        if node["type"] != "aggregate" or (node["config"].get("mode") != "exclusive" and node["config"]["empty"] == "error"):
+                issues.append(issue("SINGLE_INPUT", "互斥汇合可能同时收到多个来源", node=key, field=field_path))
+        if node["type"] != "aggregate" or (config.get("mode") not in ("exclusive", "groups") and config["empty"] == "error"):
             optional_refs = {item["source"] for item in node["config"].get("fields", [])
                              if "source" in item and (not item["required"] or "default" in item)} if node["type"] == "output" else set()
             required_refs = {item["source"] for item in node["config"].get("fields", [])

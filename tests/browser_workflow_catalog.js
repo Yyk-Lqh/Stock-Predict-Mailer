@@ -9,7 +9,7 @@
     if (sessionStorage.getItem('workflow-catalog-refresh')) {
       await wait(() => !document.querySelector('.workflow-catalog').hidden, 'Catalog did not restore after reload');
       const card = await wait(() => [...document.querySelectorAll('.wfcat-card')].find(node => node.textContent.includes('图像流程')), 'Saved card missing after reload');
-      button(card, '打开画布').click();
+      card.click();
       await wait(() => !document.querySelector('#desktop-focus').hidden && document.querySelector('[data-workflow-node="report"]'), 'Saved graph did not restore after reload');
       sessionStorage.removeItem('workflow-catalog-refresh');
       window.workflowCatalogQA = {state:'passed-refresh', restored:true};
@@ -31,7 +31,7 @@
     const card = await wait(() => [...document.querySelectorAll('.wfcat-card')].find(node => node.textContent.includes('图像流程')), 'Saved card missing');
     assert(card.querySelector('.wfcat-default-image'), 'Default card image missing');
     const count = document.querySelectorAll('.wfcat-card:not(.wfcat-create)').length;
-    button(card, '打开画布').click();
+    card.click();
     await wait(() => !document.querySelector('#desktop-focus').hidden, 'Saved card did not reopen canvas');
     const label = document.querySelector('#desktop-workflow-inspector [name="label"]');
     document.querySelector('[data-workflow-node="main"]')?.click();

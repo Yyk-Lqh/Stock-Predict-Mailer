@@ -47,7 +47,7 @@
     applyTheme('light',false);
     DesktopWorkbench.setMode('focus');$('workflow-canvas-nav').click();
     if(sessionStorage.getItem(marker)){
-      click(await wait(directory,'Saved workflow missing'),'打开画布');
+      (await wait(directory,'Saved workflow missing')).click();
       const template=await wait(()=>node('template'),'Template not restored');
       select(template);
       assert(node('code').data.config.fields[0].name==='result' && template.data.config.bindings[0].name==='arg1','Saved inputs or outputs lost');
@@ -100,7 +100,7 @@
     $('desktop-workflow-save').click();
     const dialog=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open]'),'Save dialog missing');
     set(dialog.querySelector('[name=name]'),name);dialog.querySelector('form').requestSubmit();
-    click(await wait(directory,'Workflow not saved'),'打开画布');
+    (await wait(directory,'Workflow not saved')).click();
     await wait(()=>card(template)?.offsetWidth,'Saved canvas missing');
     click($('desktop-focus'),'运行流程');
     const run=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Run dialog missing');

@@ -2124,6 +2124,8 @@ body.workflow-chat-view .topbar { position: fixed; inset: 0 0 auto; }
 .wfcat-state[data-state="invalid"] { color: var(--danger); }
 .wfcat-actions { margin-top: auto; gap: 5px; }
 .wfcat-actions .btn { padding-inline: 7px; }
+.wfcat-context-menu { position: fixed; inset: auto; margin: 0; }
+.wfcat-context-menu button.danger,.wfcat-delete { color: var(--danger); }
 .wfchat-nav { flex: none; }
 @media (max-width: 780px) {
   .workflow-chat { grid-template: auto minmax(0,1fr) / minmax(0,1fr); }

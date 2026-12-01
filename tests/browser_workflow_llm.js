@@ -52,7 +52,7 @@
     await wait(()=>memoryKey&&window.WorkflowChat&&$('workflow-canvas-nav'),'Console did not initialize');
     if(sessionStorage.getItem('workflow-llm-saved')) {
       await wait(()=>flowCard()&&!flowCard().closest('.workflow-catalog').hidden,'Workflow directory did not restore');
-      click(flowCard(),'打开画布');
+      flowCard().click();
       const llm=await wait(()=>kind('llm'),'LLM was not restored');
       card(llm.id).click();settingsTab();
       assert(field('model').selectedOptions[0].textContent.includes('浏览器模型 B'),'Model binding lost after reload');

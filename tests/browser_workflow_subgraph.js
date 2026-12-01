@@ -63,7 +63,7 @@
     applyTheme('light',false);
     DesktopWorkbench.setMode('focus');$('workflow-canvas-nav').click();
     if(sessionStorage.getItem(marker)){
-      action(await wait(saved,'Saved workflow did not reload'),'打开画布');
+      (await wait(saved,'Saved workflow did not reload')).click();
       await wait(()=>card('loop'),'Loop card did not reload');
       select('loop');
       assert(graph().nodes.find(item=>item.id==='loop').data.config.body.nodes.length===3,'Child graph missing from saved revision');
@@ -109,7 +109,7 @@
     $('desktop-workflow-save').click();
     const naming=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open] form'),'Save form missing');
     set(naming.elements.name,name);naming.requestSubmit();
-    action(await wait(saved,'Saved version did not appear'),'打开画布');
+    (await wait(saved,'Saved version did not appear')).click();
     await wait(()=>card('loop'),'Saved canvas missing');
     action(canvas(),'运行流程');
     const run=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Run form missing');

@@ -54,7 +54,7 @@
     await wait(()=>memoryKey && window.WorkflowChat && $('workflow-canvas-nav'),'Console did not initialize');
     DesktopWorkbench.setMode('focus');
     if(sessionStorage.getItem(savedID)){
-      $('workflow-canvas-nav').click();click(await wait(directory,'Saved workflow missing'),'打开画布');
+      $('workflow-canvas-nav').click();(await wait(directory,'Saved workflow missing')).click();
       const human=await wait(()=>node('human'),'Human node did not reopen'), output=node('output');
       assert(human.data.config.actions.length===2 && output.data.config.fields.map(item=>item.name).join(',')==='message,decision',
         'Saved node configuration did not persist');
@@ -122,7 +122,7 @@
     $('desktop-workflow-save').click();
     const saveDialog=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open]'),'Workflow save missing');
     set(saveDialog.querySelector('[name=name]'),name);saveDialog.querySelector('form').requestSubmit();
-    click(await wait(directory,'Saved workflow missing'),'打开画布');
+    (await wait(directory,'Saved workflow missing')).click();
     await wait(()=>card(human)?.getBoundingClientRect().width,'Saved canvas missing');
     click($('desktop-focus'),'运行流程');
     const run=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Run dialog missing');

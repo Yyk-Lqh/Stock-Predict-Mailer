@@ -120,7 +120,7 @@
     }
     DesktopWorkbench.setMode('focus');WorkflowChat.showDirectory();
     const stored=await wait(savedCard,'Saved draft did not load after refresh');
-    click(stored,'打开画布');
+    stored.click();
     await wait(()=>card('reply'),'Draft canvas did not open');
     assert(JSON.stringify(edgeIds())===JSON.stringify(restored.edges),'Port bindings did not survive refresh');
     card('reply').click();
@@ -132,7 +132,7 @@
     $('desktop-workflow-redo').click();assert(graph().edges.length===6,'Redo did not remove the wire');
     await save(false);
     assert(savedCard().textContent.includes('可运行'),'Repaired version did not become runnable');
-    click(savedCard(),'打开画布');
+    savedCard().click();
     await wait(()=>card('reply'),'Repaired canvas did not open');
     const definition=DesktopWorkbench.canvasSnapshot().definition;
     click(board(),'运行流程');

@@ -39,7 +39,7 @@
     applyTheme('light',false);
     DesktopWorkbench.setMode('focus');$('workflow-canvas-nav').click();
     if(sessionStorage.getItem(marker)){
-      click(await wait(definition,'Saved flow did not reload'),'打开画布');
+      (await wait(definition,'Saved flow did not reload')).click();
       await wait(()=>card('render') && !canvas().hidden,'Saved graph did not reload');
       select('render');
       assert(graph().nodes.find(item=>item.id==='render').data.config.mode==='jinja2' && field('bindings').value==='excerpt','Named bindings did not reload');
@@ -101,7 +101,7 @@
     $('desktop-workflow-save').click();
     const naming=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open] form'),'Save form missing');
     set(naming.elements.name,name);naming.requestSubmit();
-    click(await wait(definition,'Saved workflow missing'),'打开画布');
+    (await wait(definition,'Saved workflow missing')).click();
     await wait(()=>card('document') && !canvas().hidden,'Saved canvas missing');
     click(canvas(),'运行流程');
     const run=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Run form missing');

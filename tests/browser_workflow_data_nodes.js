@@ -44,7 +44,7 @@
     await wait(()=>memoryKey && window.WorkflowChat,'Console did not start');
     applyTheme('light',false);DesktopWorkbench.setMode('focus');$('workflow-canvas-nav').click();
     if(sessionStorage.getItem(marker)){
-      click(await wait(directory,'Saved workflow missing'),'打开画布');
+      (await wait(directory,'Saved workflow missing')).click();
       await wait(()=>card('merge'),'Saved graph missing');
       assert(config('merge').groups.length===2 && config('assign').assignments[1].value===false,'Saved rules not restored');
       select('merge');$('workflow-node-runtime-tab').click();
@@ -66,7 +66,7 @@
         {name:'flag',type:'boolean',required:true,source:'merge.flag'}]}),
     ],edges:[{...edge('start','extract'),output:'one',input:'source'},edge('extract','assign'),edge('assign','merge'),edge('merge','out')]};
     await api('workflows/definitions','POST',{name,graph,draft:true},undefined,scope);
-    $('workflow-canvas-nav').click();click(await wait(directory,'Draft not found'),'打开画布');
+    $('workflow-canvas-nav').click();(await wait(directory,'Draft not found')).click();
     await wait(()=>card('extract'),'Draft canvas missing');
     $('desktop-focus').querySelector('[data-viewport-action=fit]').click();
     select('extract');pick(panel(),'上游文件引用','start.files');
@@ -90,7 +90,7 @@
     await stage('aggregate');
     $('desktop-workflow-save').click();
     await wait(()=>$('desktop-workflow-message').textContent.includes('已保存可运行版本'),'Flow did not save as runnable');
-    click(await wait(directory,'Saved workflow missing'),'打开画布');
+    (await wait(directory,'Saved workflow missing')).click();
     await wait(()=>card('extract')?.offsetWidth,'Saved canvas missing');
     for(const [id,evidence] of [['extract','提取记录'],['assign','false'],['merge','各组命中来源']]){
       select(id);$('desktop-node-test').click();

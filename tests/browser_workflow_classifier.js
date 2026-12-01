@@ -102,7 +102,7 @@
     DesktopWorkbench.setMode('focus');
     if(sessionStorage.getItem('classifier-saved')){
       $('workflow-canvas-nav').click();
-      click(await wait(inDirectory,'Saved flow missing from directory'),'打开画布');
+      (await wait(inDirectory,'Saved flow missing from directory')).click();
       const classifier=await wait(()=>node('classifier'),'Classifier did not reopen');
       select(classifier);
       assert(rows().length===2 && field('parameters.temperature').value==='0','Saved class cards or model parameters were lost');
@@ -181,7 +181,7 @@
     $('desktop-workflow-save').click();
     const dialog=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open]'),'Workflow save dialog missing');
     set(dialog.querySelector('[name=name]'),flowName);dialog.querySelector('form').requestSubmit();
-    click(await wait(inDirectory,'Saved classifier missing'),'打开画布');
+    (await wait(inDirectory,'Saved classifier missing')).click();
     await wait(()=>card(classifier)?.getBoundingClientRect().width,'Saved classifier canvas missing');
     click($('desktop-focus'),'运行流程');
     const form=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Run dialog missing');

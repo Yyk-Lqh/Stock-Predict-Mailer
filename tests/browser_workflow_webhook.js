@@ -58,7 +58,7 @@
     const name='Webhook 签名验收';set(form.elements.name,name);form.requestSubmit();
     const card=await wait(()=>[...document.querySelectorAll('.wfcat-card')].find(item=>item.textContent.includes(name)),'Saved flow missing');
     assert(!button(card,'在对话中使用'),'Webhook flow appeared as a conversation entry');
-    press(card,'打开画布');press(canvas(),'运行流程');
+    card.click();press(canvas(),'运行流程');
     await wait(()=>dialog()&&button(dialog(),'启用当前版本'),'Webhook settings did not open');
     press(dialog(),'启用当前版本');
     const secret=await wait(()=>dialog()?.querySelector('[data-webhook-secret]')?.value,'New credential missing');

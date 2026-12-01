@@ -37,7 +37,7 @@
     if(sessionStorage.getItem('forecast-agent-saved')) {
       $('workflow-canvas-nav').click();
       await wait(()=>flowCard()&&!flowCard().closest('.workflow-catalog').hidden,'Saved forecast flow not in directory');
-      click(flowCard(),'打开画布');
+      flowCard().click();
       await wait(card,'Forecast Agent not restored');
       select();
       assert(field('strategy').value==='function_calling' && field('max_iterations').value==='3','Forecast strategy was not saved');
@@ -99,7 +99,7 @@
     $('desktop-workflow-save').click();
     await wait(()=>flowCard() && !flowCard().closest('.workflow-catalog').hidden &&
       DesktopWorkbench.canvasSnapshot().definition?.revision!==flow.revision,'Forecast revision was not saved');
-    click(flowCard(),'打开画布');
+    flowCard().click();
     await wait(()=>card()?.getBoundingClientRect().width,'Saved forecast canvas was not reopened');
     select();
     $('desktop-node-test').click();

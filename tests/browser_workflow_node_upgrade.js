@@ -33,7 +33,7 @@
       $('workflow-canvas-nav').click();
       const flow=await wait(directory,'Workflow missing after refresh');
       assert(button(flow,'在对话中使用'),'Upgraded revision cannot be used in chat');
-      click(flow,'打开画布');
+      flow.click();
       await wait(()=>card('render'),'Upgraded graph missing');
       select('render');assert(item('render').mode==='jinja2','Upgraded configuration did not persist');
       $('workflow-node-runtime-tab').click();
@@ -76,7 +76,7 @@
     const flow=await wait(directory,'Old revision failed to load');
     assert(flow.textContent.includes('待保存新版') && !button(flow,'在对话中使用'),'Old published version still offered a new chat run');
     await stage('directory');
-    click(flow,'打开画布');
+    flow.click();
     await wait(()=>card('calc'),'Converted canvas missing');
     assert(item('calc').program.includes('def main(value)') && item('calc').bindings[0].source==='start.flag','Old code was not converted');
     assert(item('cycle').result_field==='result' && item('cycle').body.nodes[2].data.config.fields[0].source==='invert.result',
@@ -89,7 +89,7 @@
     await stage('editor');
     $('desktop-workflow-save').click();
     await wait(()=>!$('desktop-workflow-save').textContent.includes('*') && $('desktop-workflow-message').textContent.includes('已保存可运行版本'),'Upgraded revision did not save');
-    click(await wait(directory,'Saved workflow missing'),'打开画布');
+    (await wait(directory,'Saved workflow missing')).click();
     await wait(()=>card('calc')?.offsetWidth,'Saved canvas missing');
     click($('desktop-focus'),'运行流程');
     const run=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Run form missing');

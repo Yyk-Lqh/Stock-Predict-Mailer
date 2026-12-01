@@ -49,7 +49,7 @@
     await wait(()=>memoryKey && window.WorkflowChat,'Console did not start');
     applyTheme('light',false);DesktopWorkbench.setMode('focus');$('workflow-canvas-nav').click();
     if(sessionStorage.getItem(marker)){
-      click(await wait(directory,'Saved workflow missing'),'打开画布');
+      (await wait(directory,'Saved workflow missing')).click();
       await wait(()=>card('request'),'Saved graph missing');
       assert(config('extract').fields.length===2 && config('request').retry.count===1,'Saved node settings missing after reload');
       assert(config('request').headers[0].value==='QA','Authorized header did not survive reload');
@@ -102,7 +102,7 @@
     control(panel(),'失败行为').scrollIntoView({block:'center'});await stage('http-options');
     $('desktop-workflow-save').click();
     await wait(()=>$('desktop-workflow-message').textContent.includes('已保存可运行版本'),'Workflow was not runnable');
-    click(await wait(directory,'Saved workflow missing'),'打开画布');await wait(()=>card('extract')?.offsetWidth,'Saved canvas missing');
+    (await wait(directory,'Saved workflow missing')).click();await wait(()=>card('extract')?.offsetWidth,'Saved canvas missing');
     for(const [id,trace] of [['extract','symbol'],['request','TEST']]){
       select(id);$('desktop-node-test').click();
       const dialog=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open] form'),'Debug did not open for '+id);

@@ -11,7 +11,7 @@ English · [简体中文](README.zh-CN.md)
 
 Run the sample from the CLI or open the console to ask stock questions, configure a workflow, and review its evidence and execution history. The project runs as a single-user service on the local loopback interface.
 
-[Quick start](#quick-start) · [Runtime flow](#runtime-flow) · [Capabilities](#capabilities) · [Project status](#project-status) · [Development](#development) · [Documentation](#documentation)
+[Quick start](#quick-start) · [Professional workflows](#professional-workflows) · [Runtime flow](#runtime-flow) · [Capabilities](#capabilities) · [Project status](#project-status) · [Development](#development) · [Documentation](#documentation)
 
 ## Quick start
 
@@ -41,17 +41,34 @@ uv run stock-predict-mailer --config config/agent-example.toml run --send
 
 The sample uses synthetic forecasts, deterministic analysis, and file delivery. It can run offline after installation. The command prints the analysis status, report path, and mail ID. A `simulated` receipt corresponds to a local `.eml` under `data/agent-local/sent/`. Omit `--send` to generate the report and enqueue delivery.
 
+## Professional workflows
+
+In the console, switch to **专业**, open **画布**, and select **在对话中使用** on a template. You can also open the graph and save a copy for editing.
+
+| Built-in template | Use it to |
+| --- | --- |
+| **系统分析流程** · System analysis | Validate an upstream forecast, gather evidence, produce a report, and optionally archive or deliver it. |
+| **股票问答 Agent** · Stock Q&A | Ask about a Shanghai or Shenzhen ticker and request a chart of its recent daily closes. |
+| **股票综合研究** · Stock research | Route a question to market analysis, document review, combined research, or a concept explanation. The workflow can use processed documents and knowledge sources, ask for human confirmation, and offer email delivery. |
+
+Try asking the Stock Q&A template in Chinese, for example `600519.SH 近期收盘价走势如何？请画走势图。` The chart shows observed daily closes from the configured market source. Any discussion of a future session is a conditional interpretation of the evidence.
+
+The canvas offers 29 node types, including typed inputs and outputs, models and Agents, branches, retrieval, bounded iteration and loops, and human input. Inspect saved revisions and recorded runs in the canvas. Three automatic entry types are available: schedules, webhooks, and configured GitHub integration events.
+
+Workflow chat lists nodes as they execute. The process section can be expanded while the model is thinking and reviewed after the reply. Eligible direct text replies arrive incrementally when the provider supports streaming and the model profile declares `stream`. Other text replies can render character by character once the complete result arrives. ReAct calls can make one budget-checked retry with a higher output limit when the JSON response is truncated.
+
+[Workflow guide](docs/professional-workflow.md) · [API contract](docs/control-api.md#专业模式的流程对话) · [Node acceptance record](docs/professional-workflow-acceptance.md)
+
 ## Runtime flow
 
-[![Animated runtime flow: validated forecasts, bounded analysis, delivery, and point-in-time evaluation](docs/assets/runtime-flow.en.svg)](docs/assets/runtime-flow.en.svg)
+[![Forecast path from input validation to evidence, report, delivery, and evaluation](docs/assets/runtime-flow.en.svg)](docs/assets/runtime-flow.en.svg)
 
-**Open the diagram for a larger view.** Moving markers illustrate control flow; they are not live task telemetry. The diagram supports reduced-motion preferences. Static readers retain every label and connection; a detailed [Mermaid reference and stage-by-stage explanation](docs/runtime-flow.md) is also available.
+The diagram illustrates the forecast-analysis path. Its animation is illustrative. Task progress and results are available in the console. [Runtime stages and Mermaid diagram](docs/runtime-flow.md)
 
-1. **Receive and validate.** File/HTTP/Mock predictions and optional context pass schema, finite-number, subject, and freshness checks. Invalid inputs stop the task.
-2. **Freeze an optional forecast.** A definition supplied explicitly for this task fixes its target and scoring rules before context tools, knowledge retrieval, and analysis providers run. It is not inherited by the next conversation turn.
-3. **Analyze within bounds.** Deterministic analysis or configured agents use approved evidence. Console orchestration controls tools, delegation, time, steps, and budget; failures remain visible.
-4. **Publish and deliver.** JSON/HTML reports and frozen email share evidence. Delivery follows the outbox state machine; ambiguous SMTP outcomes require explicit review.
-5. **Evaluate later.** Task-authorized JSON/single-row CSV observations must match the archived definition and cutoff. The web preview does not change archive state. Explicit CLI evaluation appends immutable receipts.
+1. **Validate input.** File, HTTP, or Mock forecasts and optional context pass contract, subject, date, and freshness checks. An explicit evaluation definition can freeze the target and scoring rules before research starts.
+2. **Collect evidence and analyze.** Configured tools and models operate within task permissions, time, and cost limits. Optional failures are recorded in the report or execution history.
+3. **Publish and deliver.** The CLI and console expose reports and their evidence. Authorized email delivery uses a persistent outbox with frozen message content and endpoint identity.
+4. **Evaluate later.** The observation preview checks an eligible outcome against the archived definition. A separate CLI command records the official evaluation.
 
 ## Capabilities
 

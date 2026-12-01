@@ -123,6 +123,24 @@ class WebhookTests(unittest.TestCase):
         self.enable(updated, enabled=False)
         self.assertEqual(self.post(rotated, "fresh", content).status_code, 403)
 
+    def test_console_test_obeys_the_signed_webhook_payload_limit(self):
+        self.access()
+        value = graph()
+        value["nodes"][0]["data"]["config"]["fields"].append({"name": "detail", "type": "text", "required": True})
+        flow = self.save("Webhook 测试载荷", value)
+        route, _ = self.enable(flow)
+        payload = {"message": "讯" * 3500, "parameters": {"count": 0, "detail": "值" * 2100}}
+        request = {"key": "sample", "revision": flow["revision"], "payload": payload}
+        rejected = self.client.post(route + "/test", headers=MODE, json=request)
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn("16 KiB", rejected.json()["error"]["message"])
+        self.assertEqual(self.history(flow), [])
+
+        payload.update(message="讯", parameters={"count": 0, "detail": "值"})
+        accepted = self.client.post(route + "/test", headers=MODE, json=request)
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        self.assertEqual(self.result(accepted.json()["id"]), "事件 " + payload["message"] + " 0")
+
     def test_console_test_and_activation_replaces_the_other_automatic_entry(self):
         self.access()
         scheduled = self.save("切换入口", schedule_graph())

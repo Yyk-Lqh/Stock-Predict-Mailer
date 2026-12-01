@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import json
 import re
 import secrets
 
@@ -105,7 +106,14 @@ class WorkflowWebhook:
             return self.submit(owner, flow, identity([kind, raw["key"]]), request, {"kind": kind, **details})
 
     def test_request(self, flow, raw):
-        return self.delivery_request(flow, raw)
+        request, details = self.delivery_request(flow, raw)
+        try:
+            data = json.dumps(raw, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+        except (ValueError, RecursionError):
+            raise ServiceError("INVALID_INPUT", "Webhook 测试载荷需要有效的 UTF-8 JSON") from None
+        if len(data) > BODY_LIMIT:
+            raise ServiceError("INVALID_INPUT", f"Webhook 测试载荷不能超过 {BODY_LIMIT // 1024} KiB")
+        return request, details
 
     def delivery_request(self, flow, raw, *, event_type=None):
         return payload(raw), {}

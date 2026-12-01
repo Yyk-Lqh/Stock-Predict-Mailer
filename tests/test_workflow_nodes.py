@@ -636,6 +636,109 @@ class VariableWorkflowTests(unittest.TestCase):
         invalid = next(event for event in self.events(wrong) if event["kind"] == "extraction")
         self.assertEqual(invalid["invalid"], ["items"])
 
+    def test_parameter_extractor_native_tool_honors_source_guidance_and_reports_usage(self):
+        self.access()
+        model = self.server.store.put("models", {
+            "provider": "openai_compatible", "name": "Typed extraction fixture", "model": "extractor", "api_key": "test-only",
+            "base_url": "http://127.0.0.1:1/v1", "input_usd_per_million": 0.0, "output_usd_per_million": 0.0,
+            "supported_parameters": ["response_format", "max_tokens", "temperature"], "workflow_capabilities": ["tool_calls"],
+        })
+        fields = [{"name": "quantity", "type": "number", "required": True},
+                  {"name": "notify", "type": "boolean", "required": True}]
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[{"name": "text", "type": "text", "required": True},
+                                             {"name": "hint", "type": "text", "required": True}]),
+            node("extract", "extract", strategy="model", shared_model=model["id"], instruction="场景：{{start.hint}}",
+                 source="start.text", source_mode="variable", inference="tools", diagnostics=True,
+                 parameters={"temperature": 0}, fields=fields),
+            node("out", "output", format="json", fields=[
+                {**field, "source": f"extract.{field['name']}"} for field in fields] + [
+                {"name": "success", "type": "number", "required": True, "source": "extract.__is_success"},
+                {"name": "usage", "type": "object", "required": True, "source": "extract.__usage"},
+            ]),
+        ], "edges": [{**edge("start", "extract"), "input": "source"}, edge("extract", "out")]}
+        flow = self.save("原生工具提取参数", graph)
+        usage = {"prompt_tokens": 31, "completion_tokens": 11, "total_tokens": 42}
+
+        def reply(name):
+            return {"choices": [{"message": {"content": None, "tool_calls": [
+                {"type": "function", "function": {"name": name, "arguments": '{"quantity":0,"notify":false}'}}
+            ]}}], "usage": usage}
+
+        with patch("stock_predict_mailer.control.models.request_json", new=AsyncMock(
+            side_effect=[reply("extract_parameters"), reply("unexpected")]
+        )) as transport:
+            task = self.run_flow(flow, "只建立依赖的文本", text="数量零，无需通知", hint="订单")
+            self.assertEqual(self.result(task), {"quantity": 0, "notify": False, "success": 1, "usage": usage})
+            payload = transport.call_args.args[1]
+            self.assertEqual(payload["temperature"], 0)
+            self.assertNotIn("response_format", payload)
+            self.assertIn("场景：订单", payload["messages"][0]["content"])
+            self.assertEqual(json.loads(payload["messages"][-1]["content"]), {"text": "数量零，无需通知"})
+            function = payload["tools"][0]["function"]
+            self.assertEqual(function["name"], "extract_parameters")
+            self.assertEqual(payload["tool_choice"], {"type": "function", "function": {"name": "extract_parameters"}})
+            self.assertEqual(function["parameters"]["required"], ["quantity", "notify"])
+            self.assertEqual(function["parameters"]["properties"]["notify"], {"type": "boolean"})
+            events = self.events(task)
+            used = next(event for event in events if event["kind"] == "model")
+            self.assertEqual((used["model_source"], used["response_mode"]), ("shared", "tool_calling"))
+            self.assertTrue(any(event["kind"] == "model_attempt" and event.get("usage") == usage for event in events))
+            failed = self.run_flow(flow, "出口验证", text="原文", hint="订单")
+            self.assertEqual(failed["metadata"]["error"]["code"], "WORKFLOW_MODEL_JSON")
+            self.assertFalse(any(event.get("step") == "out" and event["kind"] == "node_result" for event in self.events(failed)))
+
+    def test_parameter_extractor_visual_files_and_conversation_memory_are_scoped(self):
+        owner = self.server.engine.memory.owner(self.access())
+        knowledge, memory = self.server.engine.knowledge, self.server.engine.memory
+        content = b"\x89PNG\r\n\x1a\nfixture"
+        image = knowledge.upload(memory.local_knowledge_owner(), "photo.png", content)
+        private = knowledge.upload(owner, "private.png", content)
+        self.client.headers["X-Knowledge-Scope"] = "local"
+        model = self.server.store.put("models", {
+            "provider": "openai_compatible", "name": "Visual extraction fixture", "model": "extractor", "api_key": "test-only",
+            "base_url": "http://127.0.0.1:1/v1", "input_usd_per_million": 0.0, "output_usd_per_million": 0.0,
+            "workflow_capabilities": ["image_url"], "supported_parameters": ["max_tokens", "response_format"],
+        })
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[{"name": "photo", "type": "file", "required": True}]),
+            node("extract", "extract", strategy="model", model=model["id"], source="start.message",
+                 inference="prompt", memory_turns=1, vision={"source": "start.photo", "detail": "low"},
+                 fields=[{"name": "quantity", "type": "number", "required": True}]),
+            node("out", "output", format="json", source="extract.quantity"),
+        ], "edges": [edge("start", "extract"), edge("extract", "out")]}
+        flow = self.save("视觉与会话参数提取", graph)
+        separate = self.save("独立会话提取", graph)
+        result = {"choices": [{"message": {"content": '{"quantity":0}'}}]}
+        with patch("stock_predict_mailer.control.models.request_json", new=AsyncMock(return_value=result)) as transport:
+            first = self.run_flow(flow, "第一轮", photo=image["id"])
+            self.assertEqual(self.result(first), 0)
+            logged = next(event for event in self.events(first) if event["kind"] == "model_attachments")
+            self.assertEqual(logged["files"], [{"mime": "image/png", "bytes": len(content)}])
+            second = self.run_flow(flow, "第二轮", photo=image["id"])
+            self.assertEqual(self.result(second), 0)
+            self.assertEqual(self.result(self.run_flow(separate, "独立会话", photo=image["id"])), 0)
+            endpoint = f"{BASE}/{flow['id']}/runs"
+            envelope = {"revision": flow["revision"], "key": uuid.uuid4().hex, "message": "画布执行",
+                        "parameters": {"photo": image["id"]}, "conversation": False}
+            self.assertEqual(self.result(self.terminal(self.submit(flow, envelope))), 0)
+            requests = [call.args[1]["messages"] for call in transport.call_args_list]
+            self.assertEqual(requests[1][-3]["role"], "user")
+            self.assertEqual(json.loads(requests[1][-3]["content"]), {"text": "第一轮"})
+            self.assertEqual(requests[1][-2], {"role": "assistant", "content": '{"quantity": 0}'})
+            for request in (requests[0], requests[2], requests[3]):
+                self.assertFalse(any(message["role"] == "assistant" for message in request))
+            for request in (requests[2], requests[3]):
+                self.assertNotIn("第一轮", json.dumps(request, ensure_ascii=False))
+            attachment = requests[0][-1]["content"][1]["image_url"]
+            self.assertEqual(attachment["detail"], "low")
+            self.assertTrue(attachment["url"].startswith("data:image/png;base64,"))
+
+            envelope.update(key=uuid.uuid4().hex, parameters={"photo": private["id"]})
+            denied = self.client.post(endpoint, headers=MODE, json=envelope)
+            self.assertEqual(denied.status_code, 403, denied.text)
+            self.assertEqual(transport.call_count, 4)
+
     def test_llm_binding_parameters_roles_context_and_runtime_errors(self):
         from stock_predict_mailer.control.workflow import workflow_issues
 

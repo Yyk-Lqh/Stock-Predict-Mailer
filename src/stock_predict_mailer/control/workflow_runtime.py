@@ -72,7 +72,9 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
         prediction(p)
         context(_context(p, facts), p["subject"])
     elif kind == "forecast":
-        state["forecast"] = ForecastArchive(engine.store.root).register(p, request["evaluation_definition"])
+        forecast = state["forecast"] = ForecastArchive(engine.store.root).register(p, request["evaluation_definition"])
+        progress.emit("forecast", step=key, label="事前预测已归档", forecast_id=forecast["record"]["forecast_id"],
+                      created=forecast["created"])
     elif kind == "database":
         config = data["config"]
         result = database_query(engine.store, request, config)
@@ -246,8 +248,10 @@ def preview(spec, request, settings):
 def _join(upstream, alternatives, kind):
     if not alternatives or all(other == upstream for other in alternatives):
         return upstream
-    keys = ("request", "facts", "series", "knowledge", "forecast")
-    if kind != "merge" or any(any(other.get(key) != upstream.get(key) for key in keys) for other in alternatives):
+    keys = ("request", "facts", "series", "knowledge")
+    forecast_record = (upstream.get("forecast") or {}).get("record")
+    if kind != "merge" or any((other.get("forecast") or {}).get("record") != forecast_record
+                              or any(other.get(key) != upstream.get(key) for key in keys) for other in alternatives):
         return None
     results, notes = [], []
     for state in (upstream, *alternatives):
@@ -257,6 +261,9 @@ def _join(upstream, alternatives, kind):
 
 
 def _node_summary(kind, state):
+    if kind == "forecast" and state.get("forecast"):
+        forecast = state["forecast"]
+        return {"forecast_id": forecast["record"]["forecast_id"], "created": forecast["created"]}
     key = {"database": "database", "tool": "tool_result"}.get(kind)
     return state[key] if key in state else summary(state)
 

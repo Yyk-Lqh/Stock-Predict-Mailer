@@ -10181,18 +10181,22 @@ window.DesktopWorkbench = (() => {
     return true;
   }
   function savedDefinition(value,snapshot) {
-    if (definition?.id !== snapshot.definition?.id || graph !== snapshot.source) return;
+    const changed = graph !== snapshot.source;
+    if (definition !== snapshot.definition || changed && (!definition || definition.builtin)) return false;
     if (blankCanvas && !definition) {
       for (const key of ['workflow','workflow-draft','workflow-ui','canvas-pan','canvas-zoom']) write(canvasKey(key),null);
     }
-    definition = value;blankCanvas=false;savedGraph = normalizeGraph({...value.graph,mode:value.mode}); graph = clone(savedGraph);
+    definition = value;blankCanvas=false;savedGraph = normalizeGraph({...value.graph,mode:value.mode});
+    if(!changed)graph = clone(savedGraph);
     write('canvas-definition', value);
     write('canvas-blank', false);
     write(canvasKey('workflow'), savedGraph);
-    dirty=JSON.stringify(safeDraftEdits())!==JSON.stringify(snapshot.edits);
+    dirty=changed || JSON.stringify(safeDraftEdits())!==JSON.stringify(snapshot.edits);
     persistDraft(); persistUI(); saveCanvasViewport();
-    setMessage((value.draft?'已保存流程草稿 · ':'已保存可运行版本 · ')+value.revision.slice(0,8));
+    setMessage((value.draft?'已保存流程草稿 · ':'已保存可运行版本 · ')+value.revision.slice(0,8)
+      +(dirty?' · 当前编辑含后续改动':''));
     update();
+    return !dirty;
   }
   function restoreDefault() {
     if (dirty && !confirm('恢复系统模板会替换当前画布和节点表单。继续吗？')) return;
@@ -14100,6 +14104,7 @@ window.WorkflowChat = (() => {
     failed:'失败', skipped:'已跳过', canceled:'已取消', degraded:'已降级', waiting:'等待执行', needs_input:'等待用户处理'};
   const reachedStates = new Set(['running', 'needs_input', 'completed', 'degraded', 'failed', 'canceled']);
   const flows = new Map(), workspaces = new Map(), runs = new Map(), articles = new Map();
+  const canvasSaves = new Set();
   const replyTargets = new WeakMap(), reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let root, directoryRoot, shortcut, canvasShortcut, current = '', fields = {}, timer, catalogRequest, identity = '', failedCatalog = '';
   let replyFrame = 0;
@@ -15295,18 +15300,21 @@ window.WorkflowChat = (() => {
   async function saveCanvas(snapshot, {direct = false} = {}) {
     const context = scope(), template = snapshot.definition;
     const editing = template?.mode === 'custom' && !template.builtin ? template : null;
-    const selectedAtSave = current;
+    const canvasVisible = () => AnalysisMode.current(context) && document.body.dataset.view === 'analysis' &&
+      read('surface') === 'canvas';
     async function save(values, error) {
       try {
         const saved = await api(editing ? path(editing.id) : endpoint, editing ? 'PUT' : 'POST',
           {...values, graph:snapshot.graph, draft:true, draft_edits:snapshot.edits, ...choices(),
             ...(editing ? {base_revision:editing.revision} : {})}, undefined, context);
         if (context.key !== memoryKey) return false;
-        window.DesktopWorkbench.savedDefinition(saved,snapshot);
+        const showingSavedCanvas = canvasVisible() && window.DesktopWorkbench.savedDefinition(saved,snapshot);
         storeFlow({...saved, runnable:!saved.draft});
-        await loadCatalog();
-        if (AnalysisMode.current(context) && current === selectedAtSave) { write('selected', saved.id); current = saved.id; }
-        showDirectory();
+        if (showingSavedCanvas) {
+          write('selected', saved.id);
+          current = saved.id;
+          showDirectory();
+        } else loadCatalog({reload:true});
         return true;
       } catch (failure) {
         if (context.key === memoryKey) error(failure);
@@ -15314,12 +15322,15 @@ window.WorkflowChat = (() => {
       }
     }
     if (direct && editing) {
-      const ok = await save({name:editing.name, description:editing.description, inputs:editing.inputs},
-        failure => { if (AnalysisMode.current(context)) {
-          notice(failure.message, true);
-          if(window.DesktopWorkbench.canvasSnapshot().source===snapshot.source)window.DesktopWorkbench.explainError(failure);
-        } });
-      if (ok) showDirectory();
+      const key = context.key + ':' + editing.id;
+      if (canvasSaves.has(key)) return;
+      canvasSaves.add(key);
+      try {
+        await save({name:editing.name, description:editing.description, inputs:editing.inputs}, failure => {
+          if (canvasVisible() && window.DesktopWorkbench.canvasSnapshot().source === snapshot.source)
+            window.DesktopWorkbench.explainError(failure);
+        });
+      } finally { canvasSaves.delete(key); }
       return;
     }
     await loadCatalog();

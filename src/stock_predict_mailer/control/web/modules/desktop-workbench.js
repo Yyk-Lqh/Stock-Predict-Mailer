@@ -735,18 +735,22 @@ window.DesktopWorkbench = (() => {
     return true;
   }
   function savedDefinition(value,snapshot) {
-    if (definition?.id !== snapshot.definition?.id || graph !== snapshot.source) return;
+    const changed = graph !== snapshot.source;
+    if (definition !== snapshot.definition || changed && (!definition || definition.builtin)) return false;
     if (blankCanvas && !definition) {
       for (const key of ['workflow','workflow-draft','workflow-ui','canvas-pan','canvas-zoom']) write(canvasKey(key),null);
     }
-    definition = value;blankCanvas=false;savedGraph = normalizeGraph({...value.graph,mode:value.mode}); graph = clone(savedGraph);
+    definition = value;blankCanvas=false;savedGraph = normalizeGraph({...value.graph,mode:value.mode});
+    if(!changed)graph = clone(savedGraph);
     write('canvas-definition', value);
     write('canvas-blank', false);
     write(canvasKey('workflow'), savedGraph);
-    dirty=JSON.stringify(safeDraftEdits())!==JSON.stringify(snapshot.edits);
+    dirty=changed || JSON.stringify(safeDraftEdits())!==JSON.stringify(snapshot.edits);
     persistDraft(); persistUI(); saveCanvasViewport();
-    setMessage((value.draft?'已保存流程草稿 · ':'已保存可运行版本 · ')+value.revision.slice(0,8));
+    setMessage((value.draft?'已保存流程草稿 · ':'已保存可运行版本 · ')+value.revision.slice(0,8)
+      +(dirty?' · 当前编辑含后续改动':''));
     update();
+    return !dirty;
   }
   function restoreDefault() {
     if (dirty && !confirm('恢复系统模板会替换当前画布和节点表单。继续吗？')) return;

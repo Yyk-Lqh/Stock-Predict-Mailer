@@ -3438,9 +3438,198 @@ globalThis.PonyFloor = (() => {
   return {Floor, roles, gate, radius, distance, furniture, hall};
 })();
 
-/* Small, deterministic idle simulations. They never submit tasks or call models. */
+/* Idle game demonstrations for the 96 × 58 office monitor. */
+globalThis.PonyScreenGames = (() => {
+  const triangle = phase => 1 - Math.abs(2 * (phase % 1) - 1);
+  const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+
+  function rally(time, seed) {
+    const trip = time / 2.3, horizontal = triangle(trip * .5 + seed * .11);
+    const ballY = 16 + 35 * triangle(time / 3.7 + seed * .23);
+    return {
+      ballX: 12 + 72 * horizontal, ballY,
+      left: clamp(ballY + horizontal * Math.sin(trip * 3) * 12, 19, 47),
+      right: clamp(ballY + (1 - horizontal) * Math.cos(trip * 3) * 12, 19, 47),
+      returns: Math.floor(trip),
+    };
+  }
+
+  function drawRally(scene, {rect, text}) {
+    let body = rect(4, 12, 88, 44, '#132335');
+    for (let y = 15; y < 55; y += 6) body += rect(47, y, 2, 3, '#39536c');
+    body += rect(8, scene.left - 7, 4, 14, '#8de3c6');
+    body += rect(84, scene.right - 7, 4, 14, '#eb9dbd');
+    body += `<circle cx="${scene.ballX.toFixed(1)}" cy="${scene.ballY.toFixed(1)}" r="2" fill="#fff0aa"/>`;
+    return body + text(61, 19, `往返 ${scene.returns}`, '#a6bed1', 5);
+  }
+
+  function race(time, seed) {
+    const passed = Math.floor(time / 2.6), phase = time / 2.6 - passed;
+    const opponentLane = (passed + seed) % 3;
+    const laneX = lane => 26 + lane * 22;
+    const start = laneX((opponentLane + 1) % 3);
+    const destination = laneX((opponentLane + 2) % 3);
+    const turn = Math.min(phase * 5, 1);
+    const steer = turn * turn * (3 - 2 * turn);
+    return {
+      opponentX: laneX(opponentLane), opponentY: 13 + 36 * phase,
+      playerX: start + (destination - start) * steer, marks: phase * 36, passed,
+    };
+  }
+
+  function drawRace(scene, {rect, text}) {
+    let body = rect(15, 11, 66, 46, '#26394b');
+    for (const x of [15, 79]) body += rect(x, 11, 2, 46, '#668196');
+    for (const x of [37, 59]) {
+      for (let i = 0; i < 4; i++) body += rect(x, 13 + (scene.marks + i * 9) % 36, 1.5, 4, '#92a8bc');
+    }
+    for (const [x, y, color] of [[scene.opponentX, scene.opponentY, '#eaab80'], [scene.playerX, 44, '#81dfcc']]) {
+      body += rect(x - 5, y, 10, 8, color) + rect(x - 3, y + 2, 6, 2, '#274155');
+    }
+    return body + text(82, 53, `${scene.passed}`, '#d9edf6', 5);
+  }
+
+  function targets(time, seed) {
+    const clock = time * 1.3, round = Math.floor(clock), hit = clock - round > .73;
+    return {active: (round * 5 + seed) % 6, hits: round + Number(hit), hit};
+  }
+
+  function drawTargets(scene, {rect, text}) {
+    let body = rect(8, 12, 80, 42, '#14283d');
+    for (let i = 0; i < 6; i++) {
+      const x = 14 + (i % 3) * 24, y = 16 + Math.floor(i / 3) * 17;
+      const color = i !== scene.active ? '#324b65' : scene.hit ? '#77dcbc' : '#f5cf82';
+      body += rect(x, y, 19, 12, color);
+      if (i === scene.active) body += text(x + 6, y + 9, scene.hit ? '✓' : '+', '#1a3347', 8);
+    }
+    return body + text(58, 52, `命中 ${scene.hits}`, '#b5cad8', 5);
+  }
+
+  const demos = new Map([
+    ['双拍接球', [rally, drawRally]],
+    ['轨道赛车', [race, drawRace]],
+    ['点亮目标', [targets, drawTargets]],
+  ]);
+  function simulate(mode, time, seed = 0) {
+    const demo = demos.get(mode);
+    if (!demo) return null;
+    const elapsed = Number.isFinite(time) ? Math.max(0, time) % 60 : 0;
+    const variation = Number.isFinite(seed) ? Math.abs(Math.trunc(seed)) % 2048 : 0;
+    return demo[0](elapsed, variation);
+  }
+  function render(mode, scene, helpers) {
+    return demos.get(mode)?.[1](scene, helpers) ?? '';
+  }
+  return {names: Array.from(demos.keys()), simulate, render};
+})();
+
+/* Read-only views of the hall's existing market snapshot. */
+globalThis.PonyScreenMarket = (() => {
+  const times = new WeakMap();
+  const hint = '#aac0d0';
+  const ink = '#e1edf5';
+  const right = markup => markup.replace('<text ', '<text text-anchor="end" ');
+
+  function timestamp(snapshot) {
+    if (!times.has(snapshot)) {
+      const date = new Date(snapshot.as_of);
+      const zone = {timeZone:snapshot.timezone, hourCycle:'h23'};
+      const short = new Intl.DateTimeFormat('zh-CN', {...zone, hour:'2-digit', minute:'2-digit'}).format(date);
+      const full = new Intl.DateTimeFormat('zh-CN', {...zone, year:'numeric', month:'2-digit', day:'2-digit',
+        hour:'2-digit', minute:'2-digit'}).format(date);
+      times.set(snapshot, {short, full});
+    }
+    return times.get(snapshot);
+  }
+
+  function statusLabel(status, session) {
+    if (status === 'stale') return '过期';
+    if (!['connected', 'live', 'delayed'].includes(status)) return '离线';
+    return session === 'live' || status === 'live' ? '实时' : session === 'delayed' || status === 'delayed' ? '延迟' : '快照';
+  }
+
+  function movement(value, palette) {
+    if (value === 0) return ink;
+    return (value > 0) === (palette !== 'international') ? '#ffc0ad' : '#a6e3be';
+  }
+
+  function percentage(value) {
+    const change = Math.abs(value) < 1000 ? value.toFixed(2) : value.toExponential(1);
+    return `${value > 0 ? '+' : ''}${change}%`;
+  }
+
+  const price = value => Math.abs(value) < 1e6 ? value.toFixed(2) : value.toExponential(1);
+
+  function watchlist({snapshot, time, seed, palette, text}) {
+    const quotes = snapshot.quotes || [];
+    if (!quotes.length) return text(5, 30, '暂无标的报价', hint, 7);
+    const first = (seed + Math.floor(time / 7) * 3) % quotes.length;
+    return Array.from({length:Math.min(3, quotes.length)}, (_, index) => {
+      const quote = quotes[(first + index) % quotes.length];
+      const y = 20 + index * 11;
+      const name = (quote.name || quote.symbol).slice(0, 5);
+      return text(4, y, name, ink, 5.6) + right(text(57, y, price(quote.last), ink, 5.6)) +
+        right(text(92, y, percentage(quote.change_pct), movement(quote.change_pct, palette), 5.6));
+    }).join('');
+  }
+
+  function chart({snapshot, palette, rect, text}) {
+    const candles = (snapshot.candles || []).slice(-14);
+    const history = (snapshot.history || []).slice(-24);
+    const bars = candles.length >= 2;
+    const rows = bars ? candles : history;
+    if (rows.length < 2) return text(5, 30, '暂无历史数据', hint, 7);
+    const low = Math.min(...rows.map(row => bars ? row.low : row.value));
+    const high = Math.max(...rows.map(row => bars ? row.high : row.value));
+    const x = index => +(7 + 82 * index / (rows.length - 1)).toFixed(1);
+    const y = value => +(high === low ? 30 : 44 - (value - low) / (high - low) * 29).toFixed(1);
+    let markup = rect(5, 46, 86, 0.7, '#577083');
+    if (bars) {
+      markup += rows.map((row, index) => {
+        const color = movement(row.close - row.open, palette);
+        const bodyY = Math.min(y(row.open), y(row.close));
+        return rect(x(index) - 0.4, y(row.high), 0.8, Math.max(0.8, y(row.low) - y(row.high)), color) +
+          rect(x(index) - 1.8, bodyY, 3.6, Math.max(1, Math.abs(y(row.open) - y(row.close))), color);
+      }).join('');
+    } else {
+      const points = rows.map((row, index) => `${x(index)},${y(row.value)}`).join(' ');
+      markup += `<polyline points="${points}" fill="none" stroke="#a7d8f3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+    }
+    return markup + right(text(92, 8, bars ? 'K 线' : '历史序列', hint, 5));
+  }
+
+  const views = new Map([
+    ['行情速览', watchlist],
+    ['历史走势', chart],
+  ]);
+
+  function render(mode, time, seed, market, helpers) {
+    const {snapshot, status, palette} = market || {};
+    const {text} = helpers;
+    if (!snapshot?.as_of || snapshot.demo) {
+      return {markup:text(5, 29, '暂无行情快照', ink, 7) + text(5, 42, '等待行情更新', hint, 5.6), title:mode + ' · 暂无行情快照'};
+    }
+    const label = statusLabel(status, snapshot.session);
+    const timeLabel = timestamp(snapshot);
+    const markup = views.get(mode)({snapshot, time, seed, palette, ...helpers});
+    return {
+      markup:markup + text(4, 55, label, ['过期','离线'].includes(label) ? '#ffd397' : hint, 5.4) +
+        right(text(92, 55, timeLabel.short, hint, 5.4)),
+      title:`${mode} · ${label} · ${snapshot.source} · ${timeLabel.full} ${snapshot.timezone || ''}`.trim(),
+    };
+  }
+
+  return {names:[...views.keys()], render};
+})();
+
+/* Presentation of office tasks, idle simulations, and read-only market data. */
 globalThis.PonyScreen = (() => {
-  const games = ['贪吃蛇', '扫雷', '俄罗斯方块', '打砖块', '绘图'];
+  const classic = ['贪吃蛇', '扫雷', '俄罗斯方块', '打砖块', '绘图'];
+  const extra = PonyScreenGames.names, marketViews = PonyScreenMarket.names;
+  const games = [...classic, ...extra], activities = [...games, ...marketViews];
+  const rotation = [...extra, ...classic].flatMap((game, i) => [...marketViews.slice(i * 2, i * 2 + 2), game]);
+  const rotationIndexes = rotation.map(name => activities.indexOf(name));
+  const activityDuration = 33;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
   const rect = (x,y,w,h,color) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1" fill="${color}"/>`;
   const text = (x,y,value,color='#d9edf6',size=6) => `<text x="${x}" y="${y}" font-size="${size}" fill="${color}" font-family="sans-serif">${escape(value)}</text>`;
@@ -3449,9 +3638,10 @@ globalThis.PonyScreen = (() => {
     if (time < actor.feedbackUntil) return 'result';
     if (!actor.present) return 'off';
     if (actor.sleeping && actor.state === 'idle' && actor.pose === 'seated') return 'sleep';
-    return actor.pose === 'seated' ? games[actor.activity % games.length] : 'screensaver';
+    return actor.pose === 'seated' ? activities[actor.activity % activities.length] : 'screensaver';
   }
   const wrap=(n,size)=>(n%size+size)%size;
+  const activityFor = actor => rotationIndexes[wrap(actor.seed + Math.floor((actor.idleClock || 0) / activityDuration), rotation.length)];
   const atRate=(time,perSecond)=>Math.floor(time*perSecond);
   const hash=(n,seed)=>{
     let value=(n+seed*0x9e3779b9+0x85ebca6b)>>>0;
@@ -3544,14 +3734,14 @@ globalThis.PonyScreen = (() => {
     if(mode===games[2])return tetris(time,seed);
     if(mode===games[3])return breakout(time,seed);
     if(mode===games[4])return drawing(time,seed);
-    return null;
+    return PonyScreenGames.simulate(mode,time,seed);
   }
   function clock(now=new Date()) {
     const two=value=>String(value).padStart(2,'0');
     return {time:[now.getHours(),now.getMinutes(),now.getSeconds()].map(two).join(':'),date:`${now.getFullYear()}-${two(now.getMonth()+1)}-${two(now.getDate())}`};
   }
-  function render(actor, time, connected = true, now=new Date()) {
-    const mode = state(actor, time, connected), t = actor.idleClock || 0, localTime=t%33, seed = actor.seed;
+  function render(actor, time, connected = true, now=new Date(), market) {
+    const mode = state(actor, time, connected), t = actor.idleClock || 0, localTime=t%activityDuration, seed = actor.seed;
     let content = '', title = mode;
     if (mode === 'off') return {mode, markup: '', title: '离室待机'};
     if (mode === 'sleep') return {mode, markup: '', title: '打瞌睡 · 显示器休眠'};
@@ -3579,6 +3769,10 @@ globalThis.PonyScreen = (() => {
       for(let i=0;i<7;i++) content += rect((i*19+time*(2+seed*.2))%90,18+Math.sin(time*.4+i)*13,5,5,['#a7c4ea','#dfbceb','#a7ded0'][i%3]);
       content += '</g>';
       title = `屏保 · ${current.date} ${current.time} · 本机时间`;
+    } else if (marketViews.includes(mode)) {
+      const screen = PonyScreenMarket.render(mode, localTime, seed, market, {rect,text});
+      title = screen.title;
+      content = text(3,8,mode,'#accbde') + screen.markup;
     } else {
       content = text(3,8,mode,'#accbde');
       const scene=simulate(mode,localTime,seed);
@@ -3602,16 +3796,16 @@ globalThis.PonyScreen = (() => {
         content += rect(scene.paddle.x-10,50,20,2.5,'#b1ddd1');
         content += `<circle cx="${scene.ball.x.toFixed(1)}" cy="${scene.ball.y.toFixed(1)}" r="1.8" fill="#fff"/>`;
         content+=text(75,54,`${scene.score}`,'#d9edf6',5);
-      } else {
+      } else if (mode === games[4]) {
         content += rect(8,12,80,42,'#eee9df');
         const trail=scene.points.map(p=>`${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
         content+=`<polyline points="${trail}" fill="none" stroke="${scene.stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
         const cursor=scene.points[scene.points.length-1];content+=`<circle cx="${cursor.x.toFixed(1)}" cy="${cursor.y.toFixed(1)}" r="2" fill="#46536a"/>`;
-      }
+      } else content += PonyScreenGames.render(mode,scene,{rect,text});
     }
     return {mode, title, markup:`<g transform="translate(-48 -116)">${rect(0,0,96,58,'#192d40')}${content}</g>`};
   }
-  return {state, render, games, simulate, clock};
+  return {state, render, games, activities, activityFor, simulate, clock};
 })();
 
 /* Source-derived SVG contours. Generated by scripts/trace_character_reference.py. */
@@ -3651,7 +3845,7 @@ globalThis.PonyRig = (() => {
   function operation(actor, time, mode, reduced=false) {
     const clock=actor.state==='running' ? time + actor.seed*3.71 : actor.idleClock || 0;
     const cycle=((clock%11)+11)%11;
-    const prefersMouse=['扫雷','绘图','打砖块'].includes(mode);
+    const prefersMouse=['扫雷','绘图','打砖块','点亮目标'].includes(mode);
     // Reach, settle, use, return. Continuous weights prevent keyboard/mouse jumps.
     const start=prefersMouse ? .8 : 5.2, end=prefersMouse ? 8.8 : 8.2;
     const intended=smooth((cycle-start)/.85)*(1-smooth((cycle-end)/.8));
@@ -3693,7 +3887,10 @@ globalThis.PonyRig = (() => {
   function expression(actor,time,mode,reduced=false) {
     const resting=actor.pose==='seated' && actor.state==='idle';
     const cycle=((time+(actor.seed||0)*9.13)%47+47)%47;
-    const sleep=!reduced&&resting?(actor.id==='mail'?1:actor.id?0:smooth((cycle-35)/2)*(1-smooth((cycle-43)/2))):0;
+    const sleep=!reduced&&resting
+      ? actor.id==='mail' ? smooth((cycle-24)/2)*(1-smooth((cycle-28)/2))
+        : actor.id ? 0 : smooth((cycle-35)/2)*(1-smooth((cycle-43)/2))
+      : 0;
     // The source walk keeps both eyes open; sleep has separate white eyelids.
     return {blink:1-sleep,look:0,tilt:0,nod:0,sleep,ear:0,breath:0};
   }
@@ -4595,6 +4792,11 @@ window.PonyOffice = (() => {
     reception.addEventListener('click',()=>choose('assistant'));reception.addEventListener('keydown',event=>{if(['Enter',' '].includes(event.key))choose('assistant');});svg.insertBefore(reception,world);
     hall=PonyHall.mount(office,choose);
   }
+  const screenFeed = hall?.data || new PonyHallData.Feed();
+  if (!hall) PonyMarketFeed.attach({
+    snapshot: snapshot => { try { screenFeed.receive(snapshot); } catch { screenFeed.disconnect(); } },
+    stale: () => screenFeed.stale(), down: () => screenFeed.disconnect(),
+  });
   const portal = document.createElement('div'); portal.className = 'sidebar-office-door';
   portal.innerHTML = '<span class="sidebar-door-art" aria-hidden="true"><i></i></span><span>协作通道<small>子 Agent 由此进出</small></span>';
   office.querySelector('.office-heading').append(portal);
@@ -4609,7 +4811,7 @@ window.PonyOffice = (() => {
     $('office-live').textContent = taskId ? `${TASK_STATE[taskState] || taskState} · ${taskId.slice(0, 8)}` : '等待分析任务';
     $('office-task-state').textContent = taskId ? `${TASK_STATE[taskState] || taskState} · 已运行 ${$('runviz-elapsed').textContent}` : '尚无运行任务，主 Agent 与邮件小马待命。';
     $('office-connection').hidden = connected;
-    const signature = floor.actors.map(a => [a.id,a.state,a.pose,a.last,a.activity,a.present].join(':')).join('|') + selected;
+    const signature = floor.actors.map(a => [a.id,a.state,a.pose,a.last,a.activity,a.present,a.sleeping].join(':')).join('|') + selected;
     if (signature === roleSignature) return;
     roleSignature = signature;
     const host = $('office-roles'); host.replaceChildren();
@@ -4618,12 +4820,13 @@ window.PonyOffice = (() => {
       row.classList.toggle('selected', selected === actor.id); row.style.setProperty('--role-color', actor.color);
       const name = document.createElement('strong'); name.textContent = actor.name;
       const state = document.createElement('span'); state.textContent = `${captions[actor.state] || actor.state}${actor.present && !['seated', 'absent'].includes(actor.pose) ? ' · ' + ({walking: '前往工位 / 返回', waiting: '等待通行', turning: '调整朝向', sitting: '正在落座', rising: '正在离座', opening:'正在开门', 'door-handle':'正在开门', 'door-close':'正在关门', idle:'观察环境'}[actor.pose] || actor.pose) : ''}`;
-      const note = document.createElement('small'); note.textContent = actor.state === 'running' || floor.time < actor.feedbackUntil ? actor.last : !actor.present ? '离室 · 场景来访不会启动模型' : actor.pose === 'seated' ? '空闲 · ' + PonyScreen.games[actor.activity % 5] : '办公室活动 · 未启动模型';
+      const note = document.createElement('small'); note.textContent = actor.state === 'running' || floor.time < actor.feedbackUntil ? actor.last : !actor.present ? '离室 · 场景来访不会启动模型' : actor.pose === 'seated' ? actor.sleeping ? '打瞌睡 · 显示器休眠' : '空闲 · ' + PonyScreen.activities[actor.activity] : '办公室活动 · 未启动模型';
       row.append(name, state, note); row.onclick = () => { if (actor.id === 'assistant') window.AnalysisInput?.open('input'); selected = actor.id; renderUI(); }; host.append(row);
     }
   }
   function reset(id = null, restoring = true) {
     taskId = id; replay = restoring; seen = new Set(); taskState = id ? 'submitted' : 'idle'; connected = true; floor.reset();
+    for (const actor of floor.actors) actor.activity = PonyScreen.activityFor(actor);
     childProgress.reset(); taskProgress.reset();
     terminalFeedback='';hall?.reset();
     for (const desk of desks.values()) {
@@ -4684,18 +4887,19 @@ window.PonyOffice = (() => {
     const refreshScreen = force || floor.time - lastScreen > .16 || lastScreen > floor.time;
     if (refreshScreen) lastScreen = floor.time;
     const nodes = [],screenNow=new Date();
+    const market = refreshScreen ? {snapshot:screenFeed.market, status:screenFeed.status(), palette:office.dataset.marketPalette} : null;
     for (const actor of floor.actors) {
       if (actor.state === 'running' && actor.startedAt && Number.isFinite(Date.parse(actor.startedAt))) actor.elapsed = Math.max(0,(Date.now()-Date.parse(actor.startedAt))/1000);
       const desk = desks.get(actor.id), pony = ponies.get(actor.id), rig = rigs.get(actor.id), screen = screens.get(actor.id);
       const working = connected && actor.state === 'running' && actor.pose === 'seated' && !['completed', 'failed', 'canceled'].includes(taskState);
       const chartActive=hall?['task','result'].includes(PonyScreen.state(actor,floor.time,connected)):working;
       if (refreshScreen) {
-        const display = PonyScreen.render(actor, floor.time, connected,screenNow);
+        const display = PonyScreen.render(actor, floor.time, connected,screenNow,market);
         if(hall&&['task','disconnected','result'].includes(display.mode)&&hall.data.task){display.markup=`<g transform="translate(-48 -116)"><rect width="96" height="58" rx="2" fill="#10232f"/>${hall.screen(actor,display.mode)}</g>`;}
         if(hall&&actor.id==='charts'&&chartActive&&screen.chart.hasAttribute('href'))display.markup='<g transform="translate(-48 -116)"><rect width="96" height="58" rx="2" fill="#10232f"/><text x="5" y="9" fill="#9adbe8" font-size="7">图表生成 · 任务产出</text><text x="5" y="55" fill="#cbdce5" font-size="5">完整图表与数据来源见报告</text></g>';
         screen.node.setAttribute('visibility', ['off','sleep'].includes(display.mode) ? 'hidden' : 'visible');
         screen.node.dataset.mode = display.mode; screen.title.textContent = actor.name + ' · ' + display.title;
-        screen.node.innerHTML = display.markup;
+        if (screen.markup !== display.markup) { screen.node.innerHTML = display.markup; screen.markup = display.markup; }
         if(hall){const states={running:'执行中',completed:'已完成',failed:'失败',idle:'待命',pending:'等待',canceled:'取消'};const label=states[actor.state]||actor.state;desk.querySelector('.hall-aux-value')?.replaceChildren(document.createTextNode(label));desk.querySelector('.hall-seat-state')?.replaceChildren(document.createTextNode(label));}
       }
       screen.chart.setAttribute('visibility', actor.id === 'charts' && chartActive && screen.chart.hasAttribute('href') ? 'visible' : 'hidden');
@@ -4760,7 +4964,7 @@ window.PonyOffice = (() => {
     if (connected) floor.tick(dt, reduced.matches, true);
     for (const actor of floor.actors) if (actor.present && actor.pose === 'seated' && actor.state !== 'running' && PonyRig.expression(actor,floor.time,'idle',reduced.matches).sleep<.05) {
       actor.idleClock = (actor.idleClock || 0) + dt;
-      actor.activity = (actor.seed + Math.floor(actor.idleClock/33)) % 5;
+      actor.activity = PonyScreen.activityFor(actor);
     }
     for (const actor of floor.actors) {
       const target=PonyRig.operation({...actor,deviceBlend:undefined},floor.time,PonyScreen.state(actor,floor.time,connected),reduced.matches).mouse;

@@ -1,11 +1,13 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const context=vm.createContext({});
-vm.runInContext(fs.readFileSync('src/stock_predict_mailer/control/web/modules/pony-screen.js','utf8'),context);
-const {simulate,render,games}=context.PonyScreen;
+for(const name of ['pony-screen-games','pony-screen-market','pony-screen','hall-data']) {
+  vm.runInContext(fs.readFileSync(`src/stock_predict_mailer/control/web/modules/${name}.js`,'utf8'),context);
+}
+const {simulate,render,games,activities}=context.PonyScreen;
 const equal=(a,b,message)=>assert.deepEqual(JSON.parse(JSON.stringify(a)),JSON.parse(JSON.stringify(b)),message);
 for(const mode of games){
   equal(simulate(mode,8,2),simulate(mode,8,2),`${mode} repeats deterministically`);
-  assert.notDeepEqual(JSON.parse(JSON.stringify(simulate(mode,8,2))),JSON.parse(JSON.stringify(simulate(mode,8,5))),`${mode} differs by pony seed`);
+  assert.notDeepEqual(JSON.parse(JSON.stringify(simulate(mode,8,2))),JSON.parse(JSON.stringify(simulate(mode,8,4))),`${mode} differs by pony seed`);
   assert.notDeepEqual(JSON.parse(JSON.stringify(simulate(mode,8,2))),JSON.parse(JSON.stringify(simulate(mode,12,2))),`${mode} advances over time`);
 }
 for(let time=0;time<40;time+=.23){
@@ -73,9 +75,28 @@ for(let activity=0;activity<games.length;activity++){
     assert.ok(points.every(([x,y])=>x>=0&&x<=96&&y>=0&&y<=58),'drawing path remains on screen');
   }
 }
-actor.activity=0;
+const feed=new context.PonyHallData.Feed();
+const market=()=>({snapshot:feed.market,status:feed.status(),palette:'cn'});
+actor.activity=activities.indexOf('行情速览');
+const marketScreen=()=>render(actor,8,true,undefined,market());
+assert.match(marketScreen().markup,/暂无行情快照/);
+const snapshot={source:'测试行情源',as_of:'2026-11-25T07:00:00Z',timezone:'Asia/Shanghai',session:'delayed',
+  quotes:[{symbol:'600519.SH',name:'贵州茅台',last:1490,change_pct:1.2}],
+  history:[{at:'2026-11-24T07:00:00Z',value:1472.33},{at:'2026-11-25T07:00:00Z',value:1490}]};
+feed.receive(snapshot);
+assert.match(marketScreen().markup,/贵州茅台.*1490\.00.*\+1\.20%/);
+assert.match(marketScreen().title,/延迟 · 测试行情源 · .*15:00 Asia\/Shanghai$/);
+feed.stale();
+assert.match(marketScreen().markup,/过期.*15:00/);
+feed.disconnect();
+assert.match(marketScreen().markup,/贵州茅台.*离线/);
+actor.activity=activities.indexOf('历史走势');
+assert.match(marketScreen().markup,/<polyline points="7,44 89,15"/);
+feed.receive({...snapshot,history:[]});
+assert.match(marketScreen().markup,/暂无历史数据/);
+
 actor.state='running'; actor.taskLabel='财报分析';
-assert.equal(render(actor,9).mode,'task'); assert.ok(render(actor,9).markup.includes('财报分析'));
+assert.equal(marketScreen().mode,'task'); assert.match(marketScreen().markup,/财报分析/);
 actor.last='风险分析正在执行'; actor.completedSteps=1; actor.totalSteps=4; actor.progressPercent=25; actor.elapsed=42;
 let taskMarkup=render(actor,9).markup;
 assert.ok(taskMarkup.includes('1/4')&&taskMarkup.includes('25%')&&taskMarkup.includes('42s'),'finalized backend plan renders completed steps, percentage and elapsed time');
@@ -93,4 +114,4 @@ assert.equal(render(actor,30).mode,'off');
 actor.present=true;actor.pose='seated';actor.sleeping=true;actor.feedbackUntil=0;
 assert.equal(render(actor,30).mode,'sleep');assert.equal(render(actor,30).markup,'');
 actor.state='running';assert.equal(render(actor,30).mode,'task','real task wakes the sleeping screen');
-console.log('Idle game rules passed: deterministic seeds, coherent snake and mine boards, bounded tetromino, brick collision, growing drawing, and task-screen priority.');
+console.log('Office screens passed: deterministic games, bounded SVG, market snapshot and history states, and task-screen priority.');

@@ -20,7 +20,7 @@ globalThis.PonyRig = (() => {
   function operation(actor, time, mode, reduced=false) {
     const clock=actor.state==='running' ? time + actor.seed*3.71 : actor.idleClock || 0;
     const cycle=((clock%11)+11)%11;
-    const prefersMouse=['扫雷','绘图','打砖块'].includes(mode);
+    const prefersMouse=['扫雷','绘图','打砖块','点亮目标'].includes(mode);
     // Reach, settle, use, return. Continuous weights prevent keyboard/mouse jumps.
     const start=prefersMouse ? .8 : 5.2, end=prefersMouse ? 8.8 : 8.2;
     const intended=smooth((cycle-start)/.85)*(1-smooth((cycle-end)/.8));
@@ -62,7 +62,10 @@ globalThis.PonyRig = (() => {
   function expression(actor,time,mode,reduced=false) {
     const resting=actor.pose==='seated' && actor.state==='idle';
     const cycle=((time+(actor.seed||0)*9.13)%47+47)%47;
-    const sleep=!reduced&&resting?(actor.id==='mail'?1:actor.id?0:smooth((cycle-35)/2)*(1-smooth((cycle-43)/2))):0;
+    const sleep=!reduced&&resting
+      ? actor.id==='mail' ? smooth((cycle-24)/2)*(1-smooth((cycle-28)/2))
+        : actor.id ? 0 : smooth((cycle-35)/2)*(1-smooth((cycle-43)/2))
+      : 0;
     // The source walk keeps both eyes open; sleep has separate white eyelids.
     return {blink:1-sleep,look:0,tilt:0,nod:0,sleep,ear:0,breath:0};
   }

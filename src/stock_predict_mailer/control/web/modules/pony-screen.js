@@ -1,6 +1,11 @@
-/* Small, deterministic idle simulations. They never submit tasks or call models. */
+/* Presentation of office tasks, idle simulations, and read-only market data. */
 globalThis.PonyScreen = (() => {
-  const games = ['贪吃蛇', '扫雷', '俄罗斯方块', '打砖块', '绘图'];
+  const classic = ['贪吃蛇', '扫雷', '俄罗斯方块', '打砖块', '绘图'];
+  const extra = PonyScreenGames.names, marketViews = PonyScreenMarket.names;
+  const games = [...classic, ...extra], activities = [...games, ...marketViews];
+  const rotation = [...extra, ...classic].flatMap((game, i) => [...marketViews.slice(i * 2, i * 2 + 2), game]);
+  const rotationIndexes = rotation.map(name => activities.indexOf(name));
+  const activityDuration = 33;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
   const rect = (x,y,w,h,color) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1" fill="${color}"/>`;
   const text = (x,y,value,color='#d9edf6',size=6) => `<text x="${x}" y="${y}" font-size="${size}" fill="${color}" font-family="sans-serif">${escape(value)}</text>`;
@@ -9,9 +14,10 @@ globalThis.PonyScreen = (() => {
     if (time < actor.feedbackUntil) return 'result';
     if (!actor.present) return 'off';
     if (actor.sleeping && actor.state === 'idle' && actor.pose === 'seated') return 'sleep';
-    return actor.pose === 'seated' ? games[actor.activity % games.length] : 'screensaver';
+    return actor.pose === 'seated' ? activities[actor.activity % activities.length] : 'screensaver';
   }
   const wrap=(n,size)=>(n%size+size)%size;
+  const activityFor = actor => rotationIndexes[wrap(actor.seed + Math.floor((actor.idleClock || 0) / activityDuration), rotation.length)];
   const atRate=(time,perSecond)=>Math.floor(time*perSecond);
   const hash=(n,seed)=>{
     let value=(n+seed*0x9e3779b9+0x85ebca6b)>>>0;
@@ -104,14 +110,14 @@ globalThis.PonyScreen = (() => {
     if(mode===games[2])return tetris(time,seed);
     if(mode===games[3])return breakout(time,seed);
     if(mode===games[4])return drawing(time,seed);
-    return null;
+    return PonyScreenGames.simulate(mode,time,seed);
   }
   function clock(now=new Date()) {
     const two=value=>String(value).padStart(2,'0');
     return {time:[now.getHours(),now.getMinutes(),now.getSeconds()].map(two).join(':'),date:`${now.getFullYear()}-${two(now.getMonth()+1)}-${two(now.getDate())}`};
   }
-  function render(actor, time, connected = true, now=new Date()) {
-    const mode = state(actor, time, connected), t = actor.idleClock || 0, localTime=t%33, seed = actor.seed;
+  function render(actor, time, connected = true, now=new Date(), market) {
+    const mode = state(actor, time, connected), t = actor.idleClock || 0, localTime=t%activityDuration, seed = actor.seed;
     let content = '', title = mode;
     if (mode === 'off') return {mode, markup: '', title: '离室待机'};
     if (mode === 'sleep') return {mode, markup: '', title: '打瞌睡 · 显示器休眠'};
@@ -139,6 +145,10 @@ globalThis.PonyScreen = (() => {
       for(let i=0;i<7;i++) content += rect((i*19+time*(2+seed*.2))%90,18+Math.sin(time*.4+i)*13,5,5,['#a7c4ea','#dfbceb','#a7ded0'][i%3]);
       content += '</g>';
       title = `屏保 · ${current.date} ${current.time} · 本机时间`;
+    } else if (marketViews.includes(mode)) {
+      const screen = PonyScreenMarket.render(mode, localTime, seed, market, {rect,text});
+      title = screen.title;
+      content = text(3,8,mode,'#accbde') + screen.markup;
     } else {
       content = text(3,8,mode,'#accbde');
       const scene=simulate(mode,localTime,seed);
@@ -162,14 +172,14 @@ globalThis.PonyScreen = (() => {
         content += rect(scene.paddle.x-10,50,20,2.5,'#b1ddd1');
         content += `<circle cx="${scene.ball.x.toFixed(1)}" cy="${scene.ball.y.toFixed(1)}" r="1.8" fill="#fff"/>`;
         content+=text(75,54,`${scene.score}`,'#d9edf6',5);
-      } else {
+      } else if (mode === games[4]) {
         content += rect(8,12,80,42,'#eee9df');
         const trail=scene.points.map(p=>`${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
         content+=`<polyline points="${trail}" fill="none" stroke="${scene.stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
         const cursor=scene.points[scene.points.length-1];content+=`<circle cx="${cursor.x.toFixed(1)}" cy="${cursor.y.toFixed(1)}" r="2" fill="#46536a"/>`;
-      }
+      } else content += PonyScreenGames.render(mode,scene,{rect,text});
     }
     return {mode, title, markup:`<g transform="translate(-48 -116)">${rect(0,0,96,58,'#192d40')}${content}</g>`};
   }
-  return {state, render, games, simulate, clock};
+  return {state, render, games, activities, activityFor, simulate, clock};
 })();

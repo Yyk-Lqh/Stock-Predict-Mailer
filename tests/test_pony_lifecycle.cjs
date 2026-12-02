@@ -1,6 +1,6 @@
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const context = vm.createContext({});
-for (const name of ['pony-door','pony-model','pony-screen']) vm.runInContext(fs.readFileSync(`src/stock_predict_mailer/control/web/modules/${name}.js`,'utf8'),context);
+for (const name of ['pony-door','pony-model','pony-screen-games','pony-screen-market','pony-screen']) vm.runInContext(fs.readFileSync(`src/stock_predict_mailer/control/web/modules/${name}.js`,'utf8'),context);
 const {Floor,distance,radius} = context.PonyFloor, screen = context.PonyScreen;
 const floor = new Floor(), modes = new Set(), visitors = new Set();
 const seconds=Number(process.env.PONY_SIM_SECONDS||600);
@@ -11,7 +11,7 @@ for(let i=0;i<60*seconds;i++) {
   for(const job of floor.jobs.values()) assert.ok(job.elapsed<60,`no stranded ${job.id} in ${job.stage} at ${floor.time}: ${JSON.stringify(floor.actors.map(a=>[a.id,a.pose,a.x,a.y]))}`);
   for(const a of floor.actors) {
     if(a.present && !a.resident) visitors.add(a.id);
-    if(a.present && a.pose==='seated') { a.idleClock=(a.idleClock||0)+1/60; a.activity=(a.seed+Math.floor(a.idleClock/32))%5; }
+    if(a.present && a.pose==='seated') { a.idleClock=(a.idleClock||0)+1/60; a.activity=screen.activityFor(a); }
     modes.add(screen.state(a,floor.time));
     if(a.present) assert.notEqual(screen.state(a,floor.time),'off','inside monitor stays on');
     if(a.present && context.PonyDoor.portal(a,floor.motion(a.id),floor.door).clipped) { assert.equal(floor.door,1,'full-body threshold passage needs open door'); crossings++; }
@@ -19,7 +19,7 @@ for(let i=0;i<60*seconds;i++) {
   const visible=floor.actors.filter(a=>a.present);
   for(let x=0;x<visible.length;x++) for(let y=x+1;y<visible.length;y++) assert.ok(distance(visible[x],visible[y])>=radius*2+2.9,'no overlap during idle visits');
 }
-for(const game of screen.games) assert.ok(modes.has(game),`observable ${game}`);
+for(const activity of screen.activities) assert.ok(modes.has(activity),`observable ${activity}`);
 assert.equal(visitors.size,4,'all idle subagent avatars may visit without execution');
 assert.ok(crossings>0);
 assert.ok(concurrent,'independent interior walking overlaps');

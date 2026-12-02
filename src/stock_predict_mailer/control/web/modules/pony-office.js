@@ -109,6 +109,11 @@ window.PonyOffice = (() => {
     reception.addEventListener('click',()=>choose('assistant'));reception.addEventListener('keydown',event=>{if(['Enter',' '].includes(event.key))choose('assistant');});svg.insertBefore(reception,world);
     hall=PonyHall.mount(office,choose);
   }
+  const screenFeed = hall?.data || new PonyHallData.Feed();
+  if (!hall) PonyMarketFeed.attach({
+    snapshot: snapshot => { try { screenFeed.receive(snapshot); } catch { screenFeed.disconnect(); } },
+    stale: () => screenFeed.stale(), down: () => screenFeed.disconnect(),
+  });
   const portal = document.createElement('div'); portal.className = 'sidebar-office-door';
   portal.innerHTML = '<span class="sidebar-door-art" aria-hidden="true"><i></i></span><span>协作通道<small>子 Agent 由此进出</small></span>';
   office.querySelector('.office-heading').append(portal);
@@ -123,7 +128,7 @@ window.PonyOffice = (() => {
     $('office-live').textContent = taskId ? `${TASK_STATE[taskState] || taskState} · ${taskId.slice(0, 8)}` : '等待分析任务';
     $('office-task-state').textContent = taskId ? `${TASK_STATE[taskState] || taskState} · 已运行 ${$('runviz-elapsed').textContent}` : '尚无运行任务，主 Agent 与邮件小马待命。';
     $('office-connection').hidden = connected;
-    const signature = floor.actors.map(a => [a.id,a.state,a.pose,a.last,a.activity,a.present].join(':')).join('|') + selected;
+    const signature = floor.actors.map(a => [a.id,a.state,a.pose,a.last,a.activity,a.present,a.sleeping].join(':')).join('|') + selected;
     if (signature === roleSignature) return;
     roleSignature = signature;
     const host = $('office-roles'); host.replaceChildren();
@@ -132,12 +137,13 @@ window.PonyOffice = (() => {
       row.classList.toggle('selected', selected === actor.id); row.style.setProperty('--role-color', actor.color);
       const name = document.createElement('strong'); name.textContent = actor.name;
       const state = document.createElement('span'); state.textContent = `${captions[actor.state] || actor.state}${actor.present && !['seated', 'absent'].includes(actor.pose) ? ' · ' + ({walking: '前往工位 / 返回', waiting: '等待通行', turning: '调整朝向', sitting: '正在落座', rising: '正在离座', opening:'正在开门', 'door-handle':'正在开门', 'door-close':'正在关门', idle:'观察环境'}[actor.pose] || actor.pose) : ''}`;
-      const note = document.createElement('small'); note.textContent = actor.state === 'running' || floor.time < actor.feedbackUntil ? actor.last : !actor.present ? '离室 · 场景来访不会启动模型' : actor.pose === 'seated' ? '空闲 · ' + PonyScreen.games[actor.activity % 5] : '办公室活动 · 未启动模型';
+      const note = document.createElement('small'); note.textContent = actor.state === 'running' || floor.time < actor.feedbackUntil ? actor.last : !actor.present ? '离室 · 场景来访不会启动模型' : actor.pose === 'seated' ? actor.sleeping ? '打瞌睡 · 显示器休眠' : '空闲 · ' + PonyScreen.activities[actor.activity] : '办公室活动 · 未启动模型';
       row.append(name, state, note); row.onclick = () => { if (actor.id === 'assistant') window.AnalysisInput?.open('input'); selected = actor.id; renderUI(); }; host.append(row);
     }
   }
   function reset(id = null, restoring = true) {
     taskId = id; replay = restoring; seen = new Set(); taskState = id ? 'submitted' : 'idle'; connected = true; floor.reset();
+    for (const actor of floor.actors) actor.activity = PonyScreen.activityFor(actor);
     childProgress.reset(); taskProgress.reset();
     terminalFeedback='';hall?.reset();
     for (const desk of desks.values()) {
@@ -198,18 +204,19 @@ window.PonyOffice = (() => {
     const refreshScreen = force || floor.time - lastScreen > .16 || lastScreen > floor.time;
     if (refreshScreen) lastScreen = floor.time;
     const nodes = [],screenNow=new Date();
+    const market = refreshScreen ? {snapshot:screenFeed.market, status:screenFeed.status(), palette:office.dataset.marketPalette} : null;
     for (const actor of floor.actors) {
       if (actor.state === 'running' && actor.startedAt && Number.isFinite(Date.parse(actor.startedAt))) actor.elapsed = Math.max(0,(Date.now()-Date.parse(actor.startedAt))/1000);
       const desk = desks.get(actor.id), pony = ponies.get(actor.id), rig = rigs.get(actor.id), screen = screens.get(actor.id);
       const working = connected && actor.state === 'running' && actor.pose === 'seated' && !['completed', 'failed', 'canceled'].includes(taskState);
       const chartActive=hall?['task','result'].includes(PonyScreen.state(actor,floor.time,connected)):working;
       if (refreshScreen) {
-        const display = PonyScreen.render(actor, floor.time, connected,screenNow);
+        const display = PonyScreen.render(actor, floor.time, connected,screenNow,market);
         if(hall&&['task','disconnected','result'].includes(display.mode)&&hall.data.task){display.markup=`<g transform="translate(-48 -116)"><rect width="96" height="58" rx="2" fill="#10232f"/>${hall.screen(actor,display.mode)}</g>`;}
         if(hall&&actor.id==='charts'&&chartActive&&screen.chart.hasAttribute('href'))display.markup='<g transform="translate(-48 -116)"><rect width="96" height="58" rx="2" fill="#10232f"/><text x="5" y="9" fill="#9adbe8" font-size="7">图表生成 · 任务产出</text><text x="5" y="55" fill="#cbdce5" font-size="5">完整图表与数据来源见报告</text></g>';
         screen.node.setAttribute('visibility', ['off','sleep'].includes(display.mode) ? 'hidden' : 'visible');
         screen.node.dataset.mode = display.mode; screen.title.textContent = actor.name + ' · ' + display.title;
-        screen.node.innerHTML = display.markup;
+        if (screen.markup !== display.markup) { screen.node.innerHTML = display.markup; screen.markup = display.markup; }
         if(hall){const states={running:'执行中',completed:'已完成',failed:'失败',idle:'待命',pending:'等待',canceled:'取消'};const label=states[actor.state]||actor.state;desk.querySelector('.hall-aux-value')?.replaceChildren(document.createTextNode(label));desk.querySelector('.hall-seat-state')?.replaceChildren(document.createTextNode(label));}
       }
       screen.chart.setAttribute('visibility', actor.id === 'charts' && chartActive && screen.chart.hasAttribute('href') ? 'visible' : 'hidden');
@@ -274,7 +281,7 @@ window.PonyOffice = (() => {
     if (connected) floor.tick(dt, reduced.matches, true);
     for (const actor of floor.actors) if (actor.present && actor.pose === 'seated' && actor.state !== 'running' && PonyRig.expression(actor,floor.time,'idle',reduced.matches).sleep<.05) {
       actor.idleClock = (actor.idleClock || 0) + dt;
-      actor.activity = (actor.seed + Math.floor(actor.idleClock/33)) % 5;
+      actor.activity = PonyScreen.activityFor(actor);
     }
     for (const actor of floor.actors) {
       const target=PonyRig.operation({...actor,deviceBlend:undefined},floor.time,PonyScreen.state(actor,floor.time,connected),reduced.matches).mouse;

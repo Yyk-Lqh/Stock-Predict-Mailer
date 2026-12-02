@@ -6,7 +6,7 @@
 
 `GET /api/session` 返回稳定的 `workspace_id`。请求携带有效记忆密钥时也返回 `owner`，用于浏览器按工作区与身份保存本地状态。浏览器恢复接口 `POST /api/memory/browser-access` 返回 `key`、`owner` 和表示身份是否由已有密钥恢复的 `restored`。浏览器对会话、任务及记忆请求发送 `X-Analysis-Mode: standard` 或 `professional`。任务响应在 `metadata.mode` 返回归属，会话和记忆条目使用 `mode`。带模式的读取会校验归属，列表按模式过滤。省略请求头可汇总可访问的历史。新会话和维护操作默认使用普通模式，旧的任务提交仍可通过有无 `workflow` 推断模式。未能归类的记录可通过 `legacy` 读取和导出。
 
-任务记录使用 `GET /api/tasks/records` 查询可访问的主任务。支持 `mode`（`all`、`standard`、`professional`、`legacy`）、`state`（`all`、`active` 或任务状态）、`q`（最多 128 字）、`limit`（1–100）与 `before`。关键词按字面匹配标的、任务或流程名称、任务 ID 和错误码。结果按状态更新时间倒序分页，下一页传入 `next_before`。`counts` 统计当前模式和关键词下各状态的完整匹配数。原 `/api/tasks` 继续按提交顺序提供游标。
+任务记录使用 `GET /api/tasks/records` 查询可访问的主任务。支持 `mode`（`all`、`standard`、`professional`、`legacy`）、`state`（`all`、`active` 或任务状态）、`q`（最多 128 字）、`day`（`YYYY-MM-DD`）、`limit`（1–100）与 `before`。关键词按字面匹配标的、任务或流程名称、任务 ID 和错误码。传入 `day` 时按任务状态更新的 UTC 日期筛选，仅返回当前身份明确拥有的任务，与个人资料活动图的统计口径一致。结果按状态更新时间倒序分页，保持筛选条件并为下一页传入 `next_before`。`counts` 统计当前模式、关键词和日期下各状态的完整匹配数。原 `/api/tasks` 继续按提交顺序提供游标。
 
 专业任务提交包含 `workflow`。带有效 `X-Memory-Key` 提交的新任务由该所有者访问，包括独立普通分析、独立画布和单节点调试。旧无主任务及省略密钥的兼容预测入口沿用既有规则。两种模式均可传入 `model_id` 和 `tools`，后者只接受主 Agent 已授权的 MCP 工具。工具配置、模型配置和知识库仍使用原有权限。使用知识检索的任务在 `metadata.request.knowledge_scope` 写入实际检索范围。任务已保存但执行器无法启动时，任务收据为 `failed` 并带有可重试的 `TASK_START_FAILED`。重放原提交标识可读取原收据，重新执行使用新标识。`DELETE /api/tasks/{id}` 删除指定模式的终态任务及其进度，保留会话消息。取消、删除、人工继续及邮件回执更正均校验模式及原有权限。`GET /api/forecasts` 也接受模式请求头，在扫描和分页前过滤关联任务。
 
@@ -124,7 +124,8 @@ JSON-RPC 错误 -32600 请求不合法、-32601 未支持方法、-32602 参数�
 - GET `/api/conversations/{id}?before=N&limit=20`：messages 按时间正序展示本页，next_before 非空时继续读取更早消息；before 为排他的 seq，limit 1..100，默认最后20条。
 - GET `/api/{memory|conversations}?before=N&limit=100`：分页响应 `{items,next_before}`，limit 1..100，before 是排他的存储游标。没有查询参数时保留旧版数组响应。会话列表分页按创建存储顺序，不保证 updated 排序。
 - DELETE `/api/conversations/{id}`：删除消息、摘要/检查点、待写记忆；运行中的会话返回 BUSY，先取消任务。已写长期记忆保留并可单独删除；任务归属绑定保留，删除会话不会公开私人报告。GET `/api/conversations/{id}/export` 返回完整消息 JSON（id/messages）；DELETE `/api/memory/access` 撤销当前访问密钥，运行中的私人任务会返回 BUSY。撤销不等于删除资料，不返回新密钥；应先完成导出和清理。pending 队列分页已补齐，见下节。
-- `GET /api/memory/profile` 返回当前访问密钥对应的只读本机身份名称和头像。使用 `PUT` 提交 `{"avatar":{"mime":"image/png","data":"…"}}` 保存头像，传入 `{"avatar":null}` 移除。头像按所有者加密保存，接受最大 512 KiB 的 PNG、JPEG 和 WebP。修改需要同源会话和 CSRF。
+- `GET /api/memory/profile` 返回当前访问密钥对应的 `name`、`custom_name` 和 `avatar`。使用 `PUT` 可独立更新 `name` 或 `avatar`，也可一起保存。显示名称最多 40 个字符，空字符串恢复默认名称。头像接受最大 512 KiB 的 PNG、JPEG 和 WebP，传入 `{"avatar":null}` 移除。资料按所有者加密保存，普通模式与专业模式共享。修改需要同源会话和 CSRF。
+- `GET /api/memory/profile/activity` 统计当前身份与 `X-Analysis-Mode` 的最近 28 个 UTC 日任务活动，未指定模式时读取普通模式。使用任务状态更新时间分桶，返回 `mode`、`completed`、`running` 和按日期排序的 `days`。工作流节点调试、子任务和没有个人归属的历史记录不计入统计。
 
 任务字段补全：prediction/context（无会话首次必需 prediction）；complexity=auto/simple/complex；notify=false、recipient=null、depth=0；reasoning_effort=null（继承默认五档）；chart_data=null；goal=overview/risk/comparison；conversation_id=null；message 最多4000字符；constraints 最多12项；report_format=null/brief/standard；remember 最多10个 MemoryEntry；fresh_context=false；knowledge_query 最多4000字符；knowledge_to_model=false。未知字段拒绝，知识检索需会话与私有密钥。不是上游任意JSON的透传口。
 

@@ -95,6 +95,51 @@ assert.match(marketScreen().markup,/<polyline points="7,44 89,15"/);
 feed.receive({...snapshot,history:[]});
 assert.match(marketScreen().markup,/暂无历史数据/);
 
+const movers = [
+  ['小幅上涨', 1], ['领跌标的', -5], ['平盘标的', 0], ['次涨标的', 3],
+  ['小幅下跌', -1], ['领涨标的', 5], ['次跌标的', -3],
+].map(([name, change_pct], i) => ({symbol:`FIXTURE${i}`,name,last:20,change_pct}));
+feed.receive({...snapshot,quotes:movers});
+actor.activity=activities.indexOf('涨跌排行');
+const rank=marketScreen();
+assert.equal(rank.mode,'涨跌排行');
+assert.match(rank.markup,/领涨标的.*\+5\.00%.*次涨标的.*\+3\.00%.*领跌标的.*-5\.00%.*次跌标的.*-3\.00%/);
+assert.doesNotMatch(rank.markup,/小幅上涨|小幅下跌|平盘标的/);
+feed.disconnect();
+assert.match(marketScreen().markup,/领涨标的.*领跌标的.*离线/);
+assert.match(marketScreen().title,/离线 · 测试行情源 · .*15:00 Asia\/Shanghai$/);
+
+actor.activity=activities.indexOf('涨跌分布');
+assert.match(marketScreen().markup,/已报价 7 项.*上涨 3.*持平 1.*下跌 3/);
+feed.receive({...snapshot,quotes:[movers[2]]});
+assert.match(marketScreen().markup,/已报价 1 项.*上涨 0.*持平 1.*下跌 0/);
+actor.activity=activities.indexOf('涨跌排行');
+assert.match(marketScreen().markup,/暂无上涨.*暂无下跌/);
+
+const dailyVolumes = [1000000,1000000,0,undefined,100,...Array(10),300];
+const candles = dailyVolumes.map((volume, index) => ({
+  at:new Date(Date.UTC(2026,10,index+1)).toISOString(),open:19,high:21,low:18,close:20,volume,
+}));
+const volumeBars = markup => markup.match(/<rect\b[^>]*class="office-market-volume-bar"[^>]*>/g) || [];
+const attribute = (tag, name) => Number(new RegExp(`${name}="([^"]+)"`).exec(tag)?.[1]);
+actor.activity=activities.indexOf('成交量走势');
+feed.receive({...snapshot,candles});
+const volume=marketScreen();
+assert.equal(volume.mode,'成交量走势');
+assert.match(volume.markup,/覆盖 3\/14/);
+const bars=volumeBars(volume.markup);
+assert.equal(bars.length,3,'only measured volumes in the latest fourteen sessions appear');
+const [zeroHeight,middleHeight,highHeight]=bars.map(tag=>attribute(tag,'height'));
+assert.ok(highHeight>middleHeight&&middleHeight>zeroHeight&&zeroHeight>0,'measured zero appears at the baseline below positive volumes');
+const [firstX,middleX,lastX]=bars.map(tag=>attribute(tag,'x'));
+assert.ok(Math.abs((middleX-firstX)/(lastX-firstX)-2/13)<.001,'missing session stays an empty slot');
+feed.receive({...snapshot,candles:[candles[2]]});
+assert.match(marketScreen().markup,/覆盖 1\/1/);
+assert.equal(volumeBars(marketScreen().markup).length,1,'zero volume is available even when every measured value is zero');
+feed.receive({...snapshot,candles:[candles[3]]});
+assert.match(marketScreen().markup,/暂无成交量数据/);
+assert.equal(volumeBars(marketScreen().markup).length,0);
+
 actor.state='running'; actor.taskLabel='财报分析';
 assert.equal(marketScreen().mode,'task'); assert.match(marketScreen().markup,/财报分析/);
 actor.last='风险分析正在执行'; actor.completedSteps=1; actor.totalSteps=4; actor.progressPercent=25; actor.elapsed=42;

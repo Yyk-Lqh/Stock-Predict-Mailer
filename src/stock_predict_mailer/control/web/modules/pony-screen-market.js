@@ -73,9 +73,71 @@ globalThis.PonyScreenMarket = (() => {
     return markup + right(text(92, 8, bars ? 'K 线' : '历史序列', hint, 5));
   }
 
+  function movers({snapshot, palette, rect, text}) {
+    const sorted = snapshot.quotes.slice().sort((a, b) => b.change_pct - a.change_pct);
+    const rising = sorted.filter(quote => quote.change_pct > 0).slice(0, 2);
+    const falling = sorted.filter(quote => quote.change_pct < 0).slice(-2).reverse();
+    let markup = rect(47.5, 13, 1, 34, '#36536a');
+    for (const [label, direction, quotes, x] of [['上涨', 1, rising, 4], ['下跌', -1, falling, 52]]) {
+      const color = movement(direction, palette);
+      markup += text(x, 17, label, color, 5.6);
+      if (!quotes.length) markup += text(x, 31, `暂无${label}`, hint, 5.6);
+      quotes.forEach((quote, index) => {
+        const y = 26 + index * 13;
+        markup += text(x, y, (quote.name || quote.symbol).slice(0, 6), ink, 6);
+        markup += right(text(x + 40, y + 6, percentage(quote.change_pct), color, 5.6));
+      });
+    }
+    return `<g class="office-market-movers">${markup}</g>`;
+  }
+
+  function breadth({snapshot, palette, rect, text}) {
+    const quotes = snapshot.quotes;
+    const rising = quotes.filter(quote => quote.change_pct > 0).length;
+    const falling = quotes.filter(quote => quote.change_pct < 0).length;
+    const groups = [
+      {label:'上涨', count:rising, color:movement(1, palette)},
+      {label:'持平', count:quotes.length - rising - falling, color:hint},
+      {label:'下跌', count:falling, color:movement(-1, palette)},
+    ];
+    let markup = text(4, 19, `已报价 ${quotes.length} 项`, hint, 5.6);
+    let x = 4;
+    groups.forEach(({label, count, color}, index) => {
+      const width = 88 * count / quotes.length;
+      if (count) markup += rect(x, 24, width, 7, color);
+      markup += text(4 + index * 30, 43, `${label} ${count}`, color, 5.6);
+      x += width;
+    });
+    return `<g class="office-market-breadth">${markup}</g>`;
+  }
+
+  function volume({snapshot, palette, rect, text}) {
+    const candles = snapshot.candles.slice(-14);
+    const measured = candles.filter(row => Number.isFinite(row.volume));
+    if (!measured.length) return text(5, 30, '暂无成交量数据', hint, 7);
+
+    const max = Math.max(...measured.map(row => row.volume));
+    const step = 84 / candles.length;
+    const width = Math.min(step - 2, 8);
+    let markup = rect(5, 45, 86, 0.8, '#577083');
+    candles.forEach((row, index) => {
+      if (!Number.isFinite(row.volume)) return;
+      const height = row.volume === 0 ? 0.8 : Math.max(1, 29 * row.volume / max);
+      const color = row.volume === 0 ? hint : movement(row.close - row.open, palette);
+      const x = 6 + index * step + (step - width) / 2;
+      markup += rect(x, 45 - height, width, height, color)
+        .replace('<rect ', '<rect class="office-market-volume-bar" ');
+    });
+    markup += right(text(92, 8, `覆盖 ${measured.length}/${candles.length}`, hint, 5));
+    return `<g class="office-market-volume">${markup}</g>`;
+  }
+
   const views = new Map([
     ['行情速览', watchlist],
     ['历史走势', chart],
+    ['涨跌排行', movers],
+    ['涨跌分布', breadth],
+    ['成交量走势', volume],
   ]);
 
   function render(mode, time, seed, market, helpers) {

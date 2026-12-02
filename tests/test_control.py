@@ -608,6 +608,28 @@ class OrchestrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(methods, ["message/send", "tasks/get"])
         self.assertIn("MARKET_RISK", result["conclusion_codes"])
 
+    async def test_external_a2a_result_is_normalized_and_validated(self):
+        endpoint = self.f.store.put("agents", {"name": "Risk peer", "url": "http://127.0.0.1:1/a2a/risk",
+                                               "cost_ceiling_usd": 0.0})
+        self.f.settings["agents"]["risk"]["endpoint_id"] = endpoint["id"]
+        data = {"prediction": self.prediction, "facts": []}
+        raw = {
+            "conclusion_codes": ["MARKET_RISK", "NO_CONTEXT"],
+            "evidence_ids": ["prediction:" + self.prediction["prediction_id"]],
+            "uncertainty_codes": [],
+            "delegate_roles": [],
+        }
+        with patch.object(self.engine.a2a, "delegate", return_value=raw) as delegate:
+            result = await self.engine.role("risk", data, self.f.settings, Budget(self.f.settings["limits"]))
+        delegate.assert_awaited_once()
+        self.assertEqual(result["role"], "risk")
+        self.assertEqual(result["conclusions"], ["MARKET_RISK"])
+        self.assertEqual(result["uncertainty"], ["NO_CONTEXT"])
+        with patch.object(self.engine.a2a, "delegate", return_value={**raw, "evidence_ids": ["bogus"]}):
+            with self.assertRaises(ServiceError) as raised:
+                await self.engine.role("risk", data, self.f.settings, Budget(self.f.settings["limits"]))
+        self.assertEqual(raised.exception.code, "INVALID_AGENT_RESULT")
+
     async def test_external_a2a_budget_cleanup(self):
         endpoint = self.f.store.put("agents", {"name": "Async peer", "url": "http://127.0.0.1:1/a2a/risk", "cost_ceiling_usd": 0.0})
         methods = []

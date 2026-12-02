@@ -60,7 +60,6 @@ class TaskRequest(Closed):
     knowledge_to_model: bool = False
 
 
-
 def validate_result(raw, role, p, facts, knowledge_ids=()):
     fields = {"conclusion_codes", "evidence_ids", "uncertainty_codes", "delegate_roles"}
     allowed = set(INFERENCES) | set(RECOMMENDATIONS) | set(RISK_TEXT)
@@ -554,10 +553,9 @@ class Orchestrator:
                                      model_name=profile["name"], provider=profile["provider"], model=profile["model"],
                                      model_source="node" if local_only else "main" if conf["model_id"] else "workspace")
             raw = await self.models.generate(mid, role, data, settings, budget)
-            budget.check()
-            return validate_result(raw, role, data["prediction"], data.get("facts", []),
-                                   [r["citation_id"] for r in
-                                    data.get("source_material", {}).get("results", [])] if role == "main" else [])
+        budget.check()
+        knowledge_ids = [r["citation_id"] for r in data.get("source_material", {}).get("results", [])] if role == "main" else []
+        return validate_result(raw, role, data["prediction"], data.get("facts", []), knowledge_ids)
 
     async def peer(self, role, data, inline=None):
         if role not in ("prediction", "risk", "advice"):

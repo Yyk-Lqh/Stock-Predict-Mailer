@@ -11,7 +11,7 @@ window.WorkflowChat = (() => {
   const replyTargets = new WeakMap(), reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let root, directoryRoot, shortcut, canvasShortcut, current = '', fields = {}, timer, catalogRequest, identity = '', failedCatalog = '';
   let replyFrame = 0;
-  let typedInputs, cardMenu;
+  let typedInputs, contextMenu, menuAnchor;
   let stopSpeech;
   const mk = (tag, className) => Object.assign(document.createElement(tag), {className:className || ''});
   const el = id => root.querySelector('#workflow-chat-' + id);
@@ -105,25 +105,30 @@ window.WorkflowChat = (() => {
     else preview.classList.add('wfcat-default-image');
     host.append(preview); return preview;
   }
-  function closeCardMenu() {
-    if (cardMenu?.matches(':popover-open')) cardMenu.hidePopover();
+  function closeContextMenu() {
+    if (contextMenu?.matches(':popover-open')) contextMenu.hidePopover();
+    menuAnchor?.setAttribute('aria-expanded', 'false');
+    menuAnchor = null;
   }
-  function openCardMenu(event, card, entries) {
+  function openContextMenu(event, trigger, control, title, entries) {
     event.preventDefault();
-    const anchor = card.getBoundingClientRect();
-    const keyboard = event.type === 'keydown';
-    const previous = keyboard ? event.target : card;
-    closeCardMenu();
-    cardMenu.replaceChildren();
-    cardMenu.setAttribute('aria-label', card.querySelector('h3').textContent + '的操作');
-    const items = entries.map(([label, action, danger]) => {
-      const item = button(label, () => { closeCardMenu(); previous.focus({preventScroll:true}); action(); }, danger ? 'danger' : '');
-      item.role = 'menuitem'; item.tabIndex = -1; cardMenu.append(item); return item;
+    const anchored = event.type !== 'contextmenu';
+    const previous = anchored ? event.target : trigger;
+    const anchor = previous.getBoundingClientRect();
+    closeContextMenu();
+    menuAnchor = control;
+    control.setAttribute('aria-expanded', 'true');
+    contextMenu.replaceChildren();
+    contextMenu.setAttribute('aria-label', title);
+    const items = entries.map(([label, execute, danger]) => {
+      const item = action(label, () => { closeContextMenu(); previous.focus({preventScroll:true}); return execute(); });
+      item.className = danger ? 'danger' : '';
+      item.role = 'menuitem'; item.tabIndex = -1; contextMenu.append(item); return item;
     });
-    cardMenu.onkeydown = key => {
+    contextMenu.onkeydown = key => {
       if (['Escape','Tab'].includes(key.key)) {
         if (key.key === 'Escape') key.preventDefault();
-        closeCardMenu(); previous.focus({preventScroll:true}); return;
+        closeContextMenu(); previous.focus({preventScroll:true}); return;
       }
       if (!['ArrowUp','ArrowDown','Home','End'].includes(key.key)) return;
       key.preventDefault();
@@ -131,15 +136,28 @@ window.WorkflowChat = (() => {
       items[key.key === 'Home' ? 0 : key.key === 'End' ? items.length - 1 :
         (index + (key.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus({preventScroll:true});
     };
-    cardMenu.showPopover();
-    const x = keyboard ? anchor.left + 16 : event.clientX, y = keyboard ? anchor.top + 16 : event.clientY;
-    cardMenu.style.left = Math.max(6, Math.min(x, innerWidth - cardMenu.offsetWidth - 6)) + 'px';
-    cardMenu.style.top = Math.max(6, Math.min(y, innerHeight - cardMenu.offsetHeight - 6)) + 'px';
+    contextMenu.showPopover();
+    const x = anchored ? anchor.left + 16 : event.clientX, y = anchored ? anchor.top + 16 : event.clientY;
+    contextMenu.style.left = Math.max(6, Math.min(x, innerWidth - contextMenu.offsetWidth - 6)) + 'px';
+    contextMenu.style.top = Math.max(6, Math.min(y, innerHeight - contextMenu.offsetHeight - 6)) + 'px';
     items[0].focus({preventScroll:true});
+  }
+  function attachContextMenu(trigger, title, entries) {
+    const more = button('⋯', event => { event.stopPropagation(); open(event); });
+    more.title = title;
+    more.setAttribute('aria-label', title);
+    more.setAttribute('aria-haspopup', 'menu');
+    more.setAttribute('aria-expanded', 'false');
+    const open = event => openContextMenu(event, trigger, more, title, entries());
+    trigger.oncontextmenu = open;
+    trigger.addEventListener('keydown', event => {
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) open(event);
+    });
+    return more;
   }
   function renderDirectory() {
     if (!directoryRoot) return;
-    closeCardMenu();
+    if (menuAnchor && directoryRoot.contains(menuAnchor)) closeContextMenu();
     const grid = directoryRoot.querySelector('.wfcat-grid');
     const status = directoryRoot.querySelector('.wfcat-status');
     grid.replaceChildren();
@@ -185,10 +203,9 @@ window.WorkflowChat = (() => {
       if (editable) entries.push(['版本记录', () => showRevisions(item)], ['删除', () => deleteCard(item), true]);
       card.tabIndex = 0;
       card.setAttribute('aria-label', item.name);
-      card.oncontextmenu = event => openCardMenu(event, card, entries);
+      head.append(attachContextMenu(card, item.name + '的操作', () => entries));
       card.onkeydown = event => {
-        if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openCardMenu(event, card, entries);
-        else if (event.key === 'Enter' && event.target === card) { event.preventDefault(); enterCanvas(item); }
+        if (event.key === 'Enter' && event.target === card) { event.preventDefault(); enterCanvas(item); }
       };
       if(!canChat(item))text(meta,'span',WorkflowNodeUI.entryNames[WorkflowNodeUI.entryKind(WorkflowNodeUI.startConfig(item.graph))],'wfcat-state');
       if(item.schedule_revision)text(meta,'span','定时已启用 · '+item.schedule_revision.slice(0,8),'wfcat-state');
@@ -203,22 +220,27 @@ window.WorkflowChat = (() => {
     const surface = read('surface') || 'directory';
     const show = professional && surface === 'chat';
     const showDirectory = professional && surface === 'directory';
-    if (!showDirectory) closeCardMenu();
+    const changed = identity !== memoryKey;
+    if (changed) {
+      stopSpeech(); closeContextMenu();
+      identity = memoryKey; current = read('selected') || '';
+      flows.clear(); workspaces.clear(); runs.clear(); articles.clear();
+      catalogRequest = null; failedCatalog = ''; fields = {};
+      for (const dialog of document.querySelectorAll('.workflow-chat-dialog[open]')) dialog.close();
+    }
+    if (menuAnchor && !(show && root.contains(menuAnchor) || showDirectory && directoryRoot.contains(menuAnchor))) closeContextMenu();
     document.body.classList.toggle('workflow-mobile-canvas', professional && surface === 'canvas');
     shortcut.hidden = !professional;
     shortcut.setAttribute('aria-pressed', String(show));
     canvasShortcut.hidden = !professional;
     canvasShortcut.setAttribute('aria-pressed', String(showDirectory));
-    if (show === !root.hidden && showDirectory === !directoryRoot.hidden) return;
+    if (!changed && show === !root.hidden && showDirectory === !directoryRoot.hidden) return;
     if (!show) stopSpeech();
     root.hidden = !show;
     directoryRoot.hidden = !showDirectory;
     document.body.classList.toggle('workflow-chat-view', show || showDirectory);
     clearTimeout(timer);
     if (show || showDirectory) {
-      if (identity !== memoryKey) {
-        identity = memoryKey; flows.clear(); workspaces.clear(); runs.clear(); articles.clear(); current = read('selected') || '';
-      }
       if (show) render();
       if (showDirectory) renderDirectory();
       loadCatalog().then(() => { if (active() && current) resume(current); });
@@ -1058,29 +1080,80 @@ window.WorkflowChat = (() => {
     const item = flow();
     if (item && enterCanvas(item)) window.DesktopWorkbench?.openRecordedRun(item.id, id);
   }
+  function viewRun(id) {
+    const data = state();
+    stopSpeech();
+    if (!data.viewing) data.scroll = el('thread').scrollTop;
+    data.viewing = id; persist(); renderThread({restore:true}); renderFeedback(); renderHistory();
+    loadRun(id, current); schedule();
+  }
+  function deleteRun(entry) {
+    const context = scope(), {layer, body} = dialog('删除运行记录');
+    const {id, flowId} = entry;
+    text(body, 'p', '确定删除这条运行及其进度和报告吗？');
+    text(body, 'p', entry.receipt.summary, 'hint');
+    const feedback = text(body, 'p', '', 'warn'); feedback.role = 'alert';
+    const actions = mk('div', 'actions'), cancel = button('取消', () => layer.close());
+    const remove = button('确认删除', async () => {
+      remove.disabled = true; feedback.textContent = '';
+      try {
+        await api('tasks/'+encodeURIComponent(id), 'DELETE', undefined, undefined, context);
+      } catch (error) {
+        if (error.status !== 404) { feedback.textContent = error.message; remove.disabled = false; return; }
+      }
+      if (context.key !== memoryKey) return;
+      layer.close();
+      const data = state(flowId);
+      data.ids = data.ids.filter(value => value !== id);
+      data.history = data.history.filter(value => value !== id);
+      if (data.viewing === id) { stopSpeech(); data.viewing = ''; }
+      runs.delete(id); articles.delete(id); persist(flowId);
+      const refresh = Workbench.removedTask(id, context);
+      if (matches(flowId)) {
+        renderThread({restore:true}); renderFeedback(); renderHistory(); schedule(0);
+        (el('history').querySelector('.wfchat-history-row') || el('choose')).focus({preventScroll:true});
+      }
+      try { await refresh; } catch (error) { if (AnalysisMode.current(context)) notice(error.message, true); }
+    }, 'btn tiny wfcat-delete');
+    actions.append(cancel, remove); body.append(actions); cancel.focus();
+  }
+  function runActions(entry) {
+    const {id, flowId, receipt, task} = entry;
+    const entries = [['查看本次运行', () => viewRun(id)]];
+    if (canOpenRunCanvas(entry)) entries.push(['在画布查看本次运行', () => openRunCanvas(id)]);
+    const stillHere = () => matches(flowId) && !deletedRecords.has(id);
+    if (receipt.report === 'research' || task && hasResearchReport(task)) entries.push(['下载研究报告', () => downloadResearchReport(id, scope(), stillHere)]);
+    if (receipt.report === 'analysis' || task?.artifacts?.[0]?.parts?.[0]?.data?.analysis) entries.push(['打开分析报告', () => showTaskReport(id, scope(), stillHere)]);
+    entries.push(['复制任务 ID', async () => { await navigator.clipboard.writeText(id); if (stillHere()) notice('已复制任务 ID'); }]);
+    if (terminal(receipt.status.state)) entries.push(['删除记录', () => deleteRun(entry), true]);
+    return entries;
+  }
   function renderHistory() {
     const data = state(), host = el('history'), ids = [...new Set([...data.ids.slice().reverse(), ...data.history])];
     const recordedAt = id => runs.get(id)?.receipt?.started_at || runs.get(id)?.receipt?.status.timestamp || '';
     ids.sort((a,b) => recordedAt(b).localeCompare(recordedAt(a)));
-    const focusedId = host.contains(document.activeElement) && document.activeElement.dataset.run;
+    const items = ids.map(id => runs.get(id)).filter(entry => entry?.receipt);
+    const signature = JSON.stringify([identity, current, Boolean(flow()), data.viewing, data.historyError, data.cursor, items.map(({receipt}) =>
+      [receipt.id, receipt.status, receipt.summary, receipt.version, receipt.started_at, receipt.duration_ms, receipt.report])]);
+    if (host.dataset.signature === signature) return;
+    host.dataset.signature = signature;
+    const focused = host.contains(document.activeElement) ? document.activeElement : menuAnchor;
+    const focusedId = focused?.dataset.run || focused?.previousElementSibling?.dataset.run;
+    if (menuAnchor && host.contains(menuAnchor)) closeContextMenu();
     host.replaceChildren();
     if (!flow() || !ids.length) text(host, 'p', data.historyError || (flow() ? '此流程暂无运行。' : '选择流程后查看运行。'), 'hint wfchat-aside-note');
-    for (const id of ids) {
-      const entry = runs.get(id), item = entry?.receipt;
-      if (!item) continue;
-      const row = button('', () => {
-        stopSpeech();
-        if (!data.viewing) data.scroll = el('thread').scrollTop;
-        data.viewing = id; persist(); renderThread({restore:true}); renderFeedback(); renderHistory();
-        loadRun(id, current); schedule();
-      }, 'wfchat-history-row');
+    for (const entry of items) {
+      const {id, receipt:item} = entry;
+      const row = button('', () => viewRun(id), 'wfchat-history-row');
       row.dataset.run = id; row.setAttribute('aria-pressed', String(id === data.viewing));
+      const more = attachContextMenu(row, '运行操作 · '+item.summary, () => runActions(entry));
       const meta = [stateLabel[item.status.state], shortTime(item.started_at || item.status.timestamp), item.version?.slice(0,8), duration(item.duration_ms)]
         .filter(Boolean).join(' · ');
       text(row, 'strong', item.summary).title = item.summary;
       text(row, 'span', meta, 'hint').title = meta;
-      host.append(row);
-      if (id === focusedId) row.focus({preventScroll:true});
+      const line = mk('div', 'wfchat-history-entry');
+      line.append(row, more); host.append(line);
+      if (id === focusedId) (focused.dataset.run ? row : more).focus({preventScroll:true});
     }
     if (ids.length && data.historyError) text(host,'p',data.historyError,'warn wfchat-aside-note');
     el('more').hidden = !data.cursor;
@@ -1242,14 +1315,15 @@ window.WorkflowChat = (() => {
     directoryRoot.hidden = true;
     directoryRoot.setAttribute('aria-label', '流程目录');
     directoryRoot.innerHTML = '<main class="wfcat-main"><p class="wfcat-status hint" role="status"></p><div class="wfcat-grid"></div></main>';
-    cardMenu = mk('div', 'canvas-context-menu wfcat-context-menu');
-    cardMenu.popover = 'auto'; cardMenu.role = 'menu'; directoryRoot.append(cardMenu);
-    window.addEventListener('resize', closeCardMenu);
-    document.addEventListener('scroll', closeCardMenu, true);
+    contextMenu = mk('div', 'canvas-context-menu wfcat-context-menu');
+    contextMenu.popover = 'auto'; contextMenu.role = 'menu'; document.body.append(contextMenu);
+    contextMenu.ontoggle = () => { if (!contextMenu.matches(':popover-open')) closeContextMenu(); };
+    window.addEventListener('resize', closeContextMenu);
+    document.addEventListener('scroll', closeContextMenu, true);
     document.querySelector('[data-view-pane="analysis"]').prepend(directoryRoot);
     shortcut = button('流程对话', () => setSurface('chat'), 'wfchat-nav');
     shortcut.id = 'workflow-chat-nav';
-    canvasShortcut = button('画布', showDirectory, 'wfchat-nav');
+    canvasShortcut = button('流程目录', showDirectory, 'wfchat-nav');
     canvasShortcut.id = 'workflow-canvas-nav';
     document.querySelector('.nav')?.append(shortcut, canvasShortcut);
     el('choose').onclick = choose;

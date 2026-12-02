@@ -1995,6 +1995,7 @@ body.workflow-chat-view .topbar { position: fixed; inset: 0 0 auto; }
 .wfchat-aside-note { padding: 5px 8px; overflow-wrap: anywhere; }
 #workflow-chat-history, .wfchat-picker { display: grid; gap: 7px; }
 #workflow-chat-history { gap: 3px; }
+.wfchat-history-entry{display:grid;grid-template-columns:minmax(0,1fr) auto}
 .wfchat-history-row, .wfchat-choice {
   display: grid; gap: 4px; width: 100%; padding: 9px 10px; text-align: left; min-width: 0;
   background: var(--surface-2); color: var(--ink); border: 1px solid var(--rule); border-radius: 8px;

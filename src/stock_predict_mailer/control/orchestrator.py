@@ -103,11 +103,14 @@ def a2a_task(tid, state, *, context_id=None, result=None, error=None, brief=None
 
 def task_brief(request):
     p = request.get("prediction") or {}
+    knowledge_owner = request.get("_knowledge_owner")
     return {"subject": p.get("subject"), "direction": p.get("direction"),
             "horizon": p.get("horizon"), "confidence": p.get("confidence"),
             "synthetic": p.get("synthetic"), "notify": bool(request.get("notify")),
             "recipient": request.get("recipient"), "recipients": request.get("recipients", []), "goal": request.get("goal"),
-            "conversation_id": request.get("conversation_id"), "model_id": request.get("model_id")}
+            "conversation_id": request.get("conversation_id"), "model_id": request.get("model_id"),
+            **({"knowledge_scope": "local" if knowledge_owner == LOCAL_KNOWLEDGE_OWNER else "private"}
+               if knowledge_owner else {})}
 
 
 class Orchestrator:
@@ -284,7 +287,7 @@ class Orchestrator:
                 request = {**prepare(workflow["graph"], raw, knowledge_owner, self.knowledge), "_mode": mode, "_owner": owner}
             else:
                 request = self.prepare(raw, owner, knowledge_owner=knowledge_owner, mode=mode)
-                if workflow and owner:
+                if owner:
                     request["_owner"] = owner
             brief = task_brief(request)
             submitted = a2a_task(tid, "submitted", brief=brief, workflow=workflow, mode=mode)
@@ -293,7 +296,7 @@ class Orchestrator:
                 if previous.get("task") in self.active:
                     raise ServiceError("BUSY", "会话任务正在收尾", True)
                 self.memory.begin(owner, cid, tid, request, submitted)
-            elif cid or (workflow and owner):
+            elif owner:
                 self.memory.bind_child(owner, cid or "", tid, task=submitted)
             else:
                 self.store.task(tid, submitted)

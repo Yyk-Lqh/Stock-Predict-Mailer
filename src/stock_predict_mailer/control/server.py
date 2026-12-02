@@ -122,6 +122,15 @@ def make_server(root, port=8767, master_key=None, market=None):
                 return engine.memory.owner(token)
             return engine.memory.local_knowledge_owner()
 
+        def validated_memory_owner(self, key):
+            if key:
+                try:
+                    return engine.memory.owner(key)
+                except ServiceError as error:
+                    if error.code != "FORBIDDEN":
+                        raise
+            return None
+
         def browser_memory_access(self):
             cookies = SimpleCookie(self.headers.get("Cookie", ""))
             saved = cookies.get(browser_memory_cookie)
@@ -133,16 +142,9 @@ def make_server(root, port=8767, master_key=None, market=None):
                     pass
             # Adopt the current tab's existing key when removing the manual UI.
             for key in (self.headers.get("X-Memory-Key", ""), saved_key):
-                if not key:
-                    continue
-                try:
-                    engine.memory.owner(key)
-                except ServiceError as error:
-                    if error.code != "FORBIDDEN":
-                        raise
-                else:
-                    return key
-            return engine.memory.create_owner()["key"]
+                if owner := self.validated_memory_owner(key):
+                    return {"key": key, "owner": owner}, True
+            return engine.memory.create_owner(), False
 
         def body(self):
             try:
@@ -231,6 +233,7 @@ def make_server(root, port=8767, master_key=None, market=None):
                 self.guard(method != "GET", a2a=path.startswith("/a2a/") or path == "/.well-known/agent-card.json")
                 if method == "GET" and path == "/api/session":
                     self.output({"csrf_token": csrf, "browser_memory_access": True, "workspace_id": workspace_id,
+                                 "owner": self.validated_memory_owner(self.headers.get("X-Memory-Key", "")),
                                  "temperature_note": "温度控制随机性，不是预测准确率或置信度；默认 0.2。"})
                     return
                 if method == "GET" and path == "/.well-known/agent-card.json":
@@ -541,8 +544,8 @@ def make_server(root, port=8767, master_key=None, market=None):
                 if kind in ("conversations", "memory"):
                     route = parts[2:]
                     if kind == "memory" and route == ["browser-access"] and method == "POST":
-                        key = self.browser_memory_access()
-                        self.output({"key": key}, browser_key=key)
+                        access, restored = self.browser_memory_access()
+                        self.output({**access, "restored": restored}, browser_key=access["key"])
                         return
                     if kind == "memory" and route == ["access"] and method == "POST":
                         self.output(engine.memory.create_owner(), 201)
@@ -646,7 +649,7 @@ def make_server(root, port=8767, master_key=None, market=None):
                         workflow = payload.get("workflow")
                         graph = workflow.get("graph") if isinstance(workflow, dict) else None
                         token = self.headers.get("X-Memory-Key", "")
-                        scoped = payload.get("conversation_id") is not None or dataflow(graph) or (workflow is not None and token)
+                        scoped = bool(token) or payload.get("conversation_id") is not None or dataflow(graph)
                         owner = engine.memory.owner(token) if scoped else None
                         knowledge_graph = graph
                         if needs_knowledge(graph) and isinstance(workflow.get("debug"), str):

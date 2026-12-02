@@ -921,6 +921,58 @@ class ConsoleAPITests(unittest.TestCase):
         page = self.client.get(endpoint, params={"mode": "legacy", "state": "canceled"}).json()
         self.assertEqual([task["id"] for task in page["items"]], ["legacy"])
 
+    def test_daily_task_records_match_profile_activities_and_keep_owner_mode_and_paging(self):
+        endpoint = "/api/tasks/records"
+        owner = self.server.engine.memory.create_owner()
+        other = self.server.engine.memory.create_owner()
+        day = utcnow().date() - timedelta(days=2)
+        next_day = day + timedelta(days=1)
+        for tid, mode, stamp, bound, parent, workflow in (
+            ("early", "standard", f"{day}T08:00:00+08:00", owner, None, None),
+            ("late", "standard", f"{next_day}T00:15:00+02:00", owner, "", None),
+            ("previous", "standard", f"{day}T07:59:59+08:00", owner, None, None),
+            ("next", "standard", f"{next_day}T00:00:00Z", owner, None, None),
+            ("other", "standard", f"{day}T01:00:00Z", other, None, None),
+            ("public", "standard", f"{day}T01:00:00Z", None, None, None),
+            ("child", "standard", f"{day}T01:00:00Z", owner, "early", None),
+            ("professional", "professional", f"{day}T01:00:00Z", owner, None, None),
+            ("debug", "professional", f"{day}T01:00:00Z", owner, None, {"debug": {"node": "fixture"}}),
+            ("legacy", "legacy", f"{day}T01:00:00Z", owner, None, None),
+        ):
+            task = a2a_task(tid, "completed", mode=mode, workflow=workflow)
+            task["status"]["timestamp"] = stamp
+            if parent is not None:
+                task["contextId"] = parent
+            self.server.store.task(tid, task)
+            if bound:
+                with self.server.store.db() as con:
+                    con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, bound["owner"], "records-day-test"))
+
+        headers = {"X-Memory-Key": owner["key"], "X-Analysis-Mode": "standard"}
+        activity = self.client.get("/api/memory/profile/activity", headers=headers).json()
+        expected_count = next(value["count"] for value in activity["days"] if value["date"] == str(day))
+        self.assertEqual(expected_count, 2)
+        query = {"day": str(day), "limit": 1}
+        page = self.client.get(endpoint, headers=headers, params=query).json()
+        self.assertEqual([item["id"] for item in page["items"]], ["late"])
+        self.assertEqual(page["counts"]["all"], expected_count)
+        self.assertIsNotNone(page["next_before"])
+        page = self.client.get(endpoint, headers=headers, params={**query, "before": page["next_before"]}).json()
+        self.assertEqual([item["id"] for item in page["items"]], ["early"])
+        self.assertEqual(page["counts"]["completed"], expected_count)
+        self.assertIsNone(page["next_before"])
+
+        for mode in ("professional", "legacy"):
+            page = self.client.get(endpoint, headers={**headers, "X-Analysis-Mode": mode}, params=query).json()
+            self.assertEqual([item["id"] for item in page["items"]], [mode])
+            self.assertEqual(page["counts"]["all"], 1)
+        page = self.client.get(endpoint, headers={**headers, "X-Memory-Key": other["key"]}, params=query).json()
+        self.assertEqual([item["id"] for item in page["items"]], ["other"])
+        self.assertEqual(self.client.get(endpoint, params=query).json()["counts"]["all"], 0)
+        self.assertEqual(self.client.get(endpoint, headers=headers, params={**query, "mode": "legacy"}).json()["items"], [])
+        for invalid in ("day=", "day=2024-2-29", "day=20240229", "day=2025-02-29", "day=2024-02-29&day=2024-02-29"):
+            self.assertEqual(self.client.get(endpoint + "?" + invalid, headers=headers).status_code, 400, invalid)
+
     def test_session_csrf_origin_and_no_secret_response(self):
         bad = self.client.post("/api/models", json={"name": "Bad"}, headers={"X-CSRF-Token": "bad"})
         self.assertEqual(bad.status_code, 403)

@@ -43,7 +43,7 @@
     },
     "control.base": {
       "source": "stock_predict_mailer/control/store.py",
-      "source_id": "6c5943cbb5f323fea78654005f89c851e6c3526f2ca587523f375cecb71a42ae",
+      "source_id": "5c3065fc254f10e110c656cbe4a6de71cd4699e9d0cc347c829e3e9b5c0006a9",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS profiles (kind TEXT,id TEXT,body TEXT,secrets BLOB,PRIMARY KEY(kind,id));",
         "CREATE TABLE IF NOT EXISTS state (id TEXT PRIMARY KEY,body TEXT);",
@@ -57,7 +57,7 @@
     },
     "control.memory": {
       "source": "stock_predict_mailer/control/memory.py",
-      "source_id": "18976917a1ca695d4309e25f7f79c6b9a6aa92fbd5d4ad37cf941911e2a41a7c",
+      "source_id": "57bc23ef79d062dcd53afa6d4c638012a911df38dd00bbac9ff321759221351d",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS memory_owners (id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, settings TEXT NOT NULL);",
         "CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, owner TEXT NOT NULL, state BLOB NOT NULL, updated TEXT NOT NULL);",
@@ -104,7 +104,7 @@
     },
     "control.workflow_conversations": {
       "source": "stock_predict_mailer/control/memory.py",
-      "source_id": "18976917a1ca695d4309e25f7f79c6b9a6aa92fbd5d4ad37cf941911e2a41a7c",
+      "source_id": "57bc23ef79d062dcd53afa6d4c638012a911df38dd00bbac9ff321759221351d",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_conversations (\n                    owner TEXT NOT NULL, workflow TEXT NOT NULL, conversation TEXT NOT NULL, PRIMARY KEY(owner,workflow));",
         "CREATE UNIQUE INDEX IF NOT EXISTS workflow_conversation_id ON workflow_conversations(owner,conversation);"

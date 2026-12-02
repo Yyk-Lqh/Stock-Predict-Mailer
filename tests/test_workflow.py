@@ -4,6 +4,7 @@ import json
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from copy import deepcopy
@@ -59,6 +60,19 @@ class WorkflowTests(unittest.TestCase):
             time.sleep(.025)
         self.fail(f"Task timed out: {task['status']}; events: {[(e.get('step'), e.get('status')) for e in self.store.events(tid)]}")
 
+    def test_worker_start_failure_leaves_a_retryable_receipt(self):
+        request = self.request("startup-error")
+        with patch("threading.Thread.start", side_effect=RuntimeError("can't start new thread")):
+            failed = self.engine.submit(request)
+        self.assertEqual(failed["status"]["state"], "failed")
+        self.assertEqual(failed["metadata"]["error"]["code"], "TASK_START_FAILED")
+        self.assertTrue(failed["metadata"]["error"]["retryable"])
+        self.assertNotIn(failed["id"], self.engine.active)
+        self.assertEqual(self.engine.submit(request), failed)
+        retried = self.engine.submit(self.request("startup-retry"))
+        self.assertNotEqual(retried["id"], failed["id"])
+        self.assertEqual(self.terminal(retried["id"])["status"]["state"], "completed")
+
     def test_system_default_uses_real_anchor_and_skips_optional_steps(self):
         request = self.request()
         request["workflow"] = {"mode": "system", "key": "system"}
@@ -70,6 +84,25 @@ class WorkflowTests(unittest.TestCase):
         completed = [event["step"] for event in events if event["kind"] == "step" and event["status"] == "completed"]
         self.assertEqual(completed, ["input", "validate", "main", "charts", "report"])
         self.assertNotIn("mail", [step["id"] for step in next(event for event in events if event["kind"] == "plan")["steps"]])
+
+    def test_canceled_workflow_ignores_a_late_worker_error(self):
+        entered = threading.Event()
+
+        async def analysis(*args):
+            entered.set()
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                raise ServiceError("MODEL_CONNECTION", "模型连接已断开") from None
+
+        request = self.request()
+        request["workflow"] = {"mode": "system", "key": "cancel-late-error"}
+        with patch.object(self.engine, "analyze", side_effect=analysis):
+            tid = self.engine.submit(request)["id"]
+            self.assertTrue(entered.wait(5))
+            canceled = self.engine.cancel(tid)
+            self.assertEqual(canceled["status"]["state"], "canceled")
+            self.assertEqual(self.terminal(tid), canceled)
 
     def test_conditional_branch_changes_execution_and_version(self):
         request = self.request()

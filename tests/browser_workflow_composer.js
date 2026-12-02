@@ -70,6 +70,7 @@
     compactToolbar();
     await choose('系统分析流程');
     check(ui('message').value.startsWith('对照预测'), 'Switching flows lost composer state');
+    await wait(() => !ui('send').disabled, 'Flow state did not finish restoring');
     ui('form').requestSubmit();
     const run = await wait(() => ui('messages').querySelector('[data-run]')?.dataset.run, 'Run did not appear');
     const detail = await api(endpoint + '/system/runs/' + run, 'GET', undefined, undefined, context);

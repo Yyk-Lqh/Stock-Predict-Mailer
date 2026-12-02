@@ -120,6 +120,7 @@
     ui('nav').click();
     await choose(a.name);
     fill();
+    await wait(() => !ui('send').disabled, 'Flow state did not finish restoring');
     send();
     await wait(() => ui('feedback').textContent.includes('分析约束'), 'Required input was not validated');
     assert(ui('message').value === prompt && !id(), 'Validation lost the draft or created a run');
@@ -132,6 +133,7 @@
     await stage('running', {run:first});
     await choose(b.name);
     assert(!ui('history').querySelector('[data-run="'+first+'"]'), 'A appeared in B history');
+    await wait(() => !ui('send').disabled, 'Other flow state did not finish restoring');
     fill(); send();
     await wait(() => status() === '已完成' && trace('audit'), 'B did not run its distinct graph');
     const other = id();

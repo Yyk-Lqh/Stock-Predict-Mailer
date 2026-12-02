@@ -49,13 +49,14 @@
     const run=await api(path+'/'+flow.id+'/runs','POST',{revision:flow.revision,key:crypto.randomUUID(),
       message:'核对合成预测与图表',parameters:{...data,evaluation_definition,notify:true,recipients:['workflow-qa@example.invalid']}},
       undefined,scope());
-    const task=await (async()=>{
+    async function terminal(id) {
       for(let i=0;i<140;i++){
-        const value=await api('tasks/'+run.id,'GET',undefined,undefined,scope());
+        const value=await api('tasks/'+id,'GET',undefined,undefined,scope());
         if(['completed','failed','canceled'].includes(value.status.state))return value;
         await new Promise(resolve=>setTimeout(resolve,100));
       }
-    })();
+    }
+    const task=await terminal(run.id);
     assert(task?.status.state==='completed',task?.metadata?.error?.message || 'Prediction run unavailable');
     const result=task.artifacts[0].parts[0].data;
     assert(result.analysis.charts.length&&result.analysis.forecast_evidence?.forecast_id,'Chart or forecast archive missing');
@@ -76,7 +77,18 @@
       'Historical charts not marked complete');
     assert(!charts.textContent.includes('更新后的图表节点'),'History opened the current revision instead of the run snapshot');
     assert(document.querySelector('[data-workflow-node="delivery"][data-status="completed"]'),'Historical delivery status absent');
-    return {forecast:result.analysis.forecast_evidence.forecast_id,charts:result.analysis.charts.length,mail:result.mail.status};
+    const legacy=await api('tasks','POST',{...data,workflow:{mode:'custom',key:crypto.randomUUID(),graph:flow.graph}},undefined,scope());
+    const old=await terminal(legacy.id);
+    assert(old?.status.state==='completed'&&!old.metadata.workflow.flow,'Run did not exercise the legacy graph match');
+    await WorkflowChat.openDefinition(flow.id);
+    const row=await wait(()=>ui('history').querySelector(`button[data-run="${legacy.id}"]`),'Legacy run missing from flow history');
+    row.click();
+    const replay=await wait(()=>latest()?.dataset.run===legacy.id&&button(latest(),'在画布查看本次运行'),'Legacy run has no canvas action');
+    replay.click();
+    const oldCharts=await wait(()=>document.querySelector('[data-workflow-node="charts"][data-status="completed"]'),
+      'Legacy run did not open on the canvas');
+    assert(!oldCharts.textContent.includes('更新后的图表节点'),'Legacy run did not restore its original graph');
+    return {forecast:result.analysis.forecast_evidence.forecast_id,charts:result.analysis.charts.length,mail:result.mail.status,legacy:true};
   }
   async function start() {
     await wait(()=>memoryKey&&window.WorkflowChat,'Console did not initialize');

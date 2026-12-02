@@ -43,7 +43,7 @@ The sample uses synthetic forecasts, deterministic analysis, and file delivery. 
 
 ## Professional workflows
 
-In the console, switch to **专业**, open **画布**, and select **在对话中使用** on a template. You can also open the graph and save a copy for editing.
+In the console, switch to **专业**, open **流程目录**, and select **在对话中使用** on a template. You can also open the graph and save a copy for editing.
 
 | Built-in template | Use it to |
 | --- | --- |

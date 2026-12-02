@@ -61,6 +61,21 @@ def seed_records(server):
         server.engine.store.task(tid, task)
 
 
+def seed_long_workflow_trace(store):
+    append_event = store.append_event
+
+    def append_with_trace(tid, event):
+        if event.get("kind") == "plan" and any(step.get("id") == "polling-approval" for step in event.get("steps", ())):
+            with store.db() as con:
+                con.executemany("INSERT INTO task_events(task_id,body) VALUES (?,?)", (
+                    (tid, json.dumps({"kind": "fixture_trace", "timestamp": event["timestamp"], "index": index}))
+                    for index in range(310)
+                ))
+        append_event(tid, event)
+
+    store.append_event = append_with_trace
+
+
 def start_agent_provider(server, port, prediction=False):
     provider = ThreadingHTTPServer(("127.0.0.1", port), Provider)
     provider.requests = []
@@ -167,6 +182,7 @@ def main():
     parser.add_argument("--stock-fixture", action="store_true", help="Use synthetic market days and a deterministic stock Agent decision.")
     parser.add_argument("--stock-stream-fixture", action="store_true", help="Use synthetic stock data with a delayed SSE model provider.")
     parser.add_argument("--record-fixtures", action="store_true")
+    parser.add_argument("--workflow-trace-fixtures", action="store_true")
     parser.add_argument("--knowledge-source-fixtures", action="store_true")
     parser.add_argument("--workflow-knowledge-fixtures", action="store_true")
     parser.add_argument("--llm-schema-port", type=int, help="Serve a deterministic OpenAI-compatible schema draft on loopback.")
@@ -217,6 +233,8 @@ def main():
             seed_forecasts(server)
         if args.record_fixtures:
             seed_records(server)
+        if args.workflow_trace_fixtures:
+            seed_long_workflow_trace(server.store)
         if args.knowledge_source_fixtures:
             server.knowledge_sources.adapter = SyntheticSources().adapter
         if args.workflow_knowledge_fixtures:

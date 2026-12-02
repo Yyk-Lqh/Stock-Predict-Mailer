@@ -284,6 +284,8 @@ class Orchestrator:
                 request = {**prepare(workflow["graph"], raw, knowledge_owner, self.knowledge), "_mode": mode, "_owner": owner}
             else:
                 request = self.prepare(raw, owner, knowledge_owner=knowledge_owner, mode=mode)
+                if workflow and owner:
+                    request["_owner"] = owner
             brief = task_brief(request)
             submitted = a2a_task(tid, "submitted", brief=brief, workflow=workflow, mode=mode)
             if (cid := request["conversation_id"]) and not (workflow and (workflow["debug"] or variables)):
@@ -291,11 +293,15 @@ class Orchestrator:
                 if previous.get("task") in self.active:
                     raise ServiceError("BUSY", "会话任务正在收尾", True)
                 self.memory.begin(owner, cid, tid, request, submitted)
+            elif cid or (workflow and owner):
+                self.memory.bind_child(owner, cid or "", tid, task=submitted)
             else:
-                if cid or variables:
-                    self.memory.bind_child(owner, cid or "", tid)
                 self.store.task(tid, submitted)
-            self._launch(tid, request, workflow, settings)
+            try:
+                self._launch(tid, request, workflow, settings)
+            except RuntimeError:
+                error = ServiceError("TASK_START_FAILED", "任务执行器暂无法启动，请重试", True).as_dict()["error"]
+                self.store.task(tid, a2a_task(tid, "failed", error=error, brief=brief, workflow=workflow, mode=mode))
         return self.store.task(tid)
 
     def _launch(self, tid, request, workflow, settings, *, pending=None, resume=None):
@@ -336,12 +342,15 @@ class Orchestrator:
                 if running:
                     running["event"].set()
                 return self.pauses.finish(pending, task, "canceled")
+            task["status"].update(state="canceled", timestamp=utcnow().isoformat())
+            self.store.task(tid, task)
             if running:
                 running["event"].set()
                 if running.get("loop") and running.get("task"):
-                    running["loop"].call_soon_threadsafe(running["task"].cancel)
-            task["status"]["state"] = "canceled"
-            self.store.task(tid, task)
+                    try:
+                        running["loop"].call_soon_threadsafe(running["task"].cancel)
+                    except RuntimeError:
+                        pass  # The worker has already closed its event loop.
             return task
 
     def delete_task(self, tid, mode):
@@ -465,15 +474,19 @@ class Orchestrator:
         if (cid := request.get("conversation_id")) and not (workflow and workflow.get("variables")):
             owner = request["_owner"]
             budget.memory_context = lambda size: self.memory.context(owner, cid, request, size, progress)
-        if tid in self.active:
-            self.active[tid].update(loop=asyncio.get_running_loop(), task=asyncio.current_task())
+        entry = self.active.get(tid)
+
         def persist(state, **details):
-            self.store.task(tid, a2a_task(tid, state, brief=brief, workflow=workflow, mode=mode, **details))
+            value = a2a_task(tid, state, brief=brief, workflow=workflow, mode=mode, **details)
+            self.store.task(tid, value, keep_terminal=entry is not None)
 
         session = None
         try:
-            budget.check()
-            persist("working")
+            with self.lock:
+                budget.check()
+                if entry is not None:
+                    entry.update(loop=asyncio.get_running_loop(), task=asyncio.current_task())
+                persist("working")
             async with asyncio.timeout(resume["remaining"] if resume else limits["timeout_seconds"]):
                 if workflow and workflow.get("variables"):
                     from .workflow_session import open_turn
@@ -489,15 +502,14 @@ class Orchestrator:
                     output = await run(self, workflow, request, settings, budget, progress)
                 else:
                     output = await self.analyze(tid, request, settings, budget, progress)
-                budget.check()
-                if session and session.revision is not None and session.changes:
-                    with self.lock:
-                        budget.check()
+                with self.lock:
+                    budget.check()
+                    if session and session.revision is not None and session.changes:
                         completed = a2a_task(tid, "completed", result=output, brief=brief, workflow=workflow, mode=mode)
                         self.memory.complete_workflow_variables(request["_owner"], cid, workflow["flow"]["id"],
                                                                 session.revision, session.changes, completed)
-                else:
-                    persist("completed", result=output)
+                    else:
+                        persist("completed", result=output)
         except (ServiceError, TimeoutError) as exc:
             error = exc.as_dict()["error"] if isinstance(exc, ServiceError) else {"code": "TASK_TIMEOUT", "message": "任务超时", "retryable": True}
             if session and error["code"] in ("WORKFLOW_SESSION_CONFLICT", "WORKFLOW_SESSION_LIMIT"):
@@ -778,11 +790,13 @@ class Orchestrator:
             budget.check()
             started = time.monotonic()
             child_id = uuid.uuid4().hex
-            if cid:
-                self.memory.bind_child(owner, cid, child_id)
             child = {"id": child_id, "role": role, "status": "working", "depth": request["depth"] + 1,
                      "tools": [], "data_fields": ["prediction", "facts"]}
-            self.store.task(child_id, a2a_task(child_id, "working", context_id=tid, mode=request.get("_mode", STANDARD)))
+            child_task = a2a_task(child_id, "working", context_id=tid, mode=request.get("_mode", STANDARD))
+            if owner:
+                self.memory.bind_child(owner, cid or "", child_id, task=child_task)
+            else:
+                self.store.task(child_id, child_task)
             progress.steps += 1
             progress.emit("step", step=role, status="running", label=f"{role} 子 Agent 通过 A2A 分析", child_id=child_id)
             try:

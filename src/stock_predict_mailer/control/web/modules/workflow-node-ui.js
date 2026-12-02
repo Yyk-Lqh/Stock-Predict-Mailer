@@ -3257,10 +3257,15 @@ window.WorkflowNodeUI = (() => {
     }
     return {read, loadFiles, issueAt};
   }
-  function humanAction(host, task, events, submit) {
+  function pendingInput(task, events) {
     if(task?.status.state!=='working')return;
     const request=events.findLast(event=>event.kind==='step' && event.status==='needs_input');
     if(!request || events.some(event=>event.seq>request.seq && event.kind==='step' && event.step===request.step))return;
+    return request;
+  }
+  function humanAction(host, task, events, submit) {
+    const request=pendingInput(task,events);
+    if(!request)return;
     const form=element('form','workflow-human-action');
     const dialog=request.dialog?element('dialog','plugin-dialog workflow-mail-dialog'):null;
     if(dialog)dialog.setAttribute('aria-label',request.label);
@@ -3320,6 +3325,6 @@ window.WorkflowNodeUI = (() => {
     queueMicrotask(()=>{if(dialog.isConnected && reopen.checkVisibility() && !dialog.open)dialog.showModal();});
   }
   return {groups, icon, modelChip, modelSettings, agentFeatures, llmOutputList, agentStrategies, toolBadge, label, appearance, isVariable, flowName, needsLibrary, knowledgeKinds, knowledgeCard, variableTypes, sourceTypes, branched, branchSummary, ports, inputPorts, outputs,
-    defaults, summary, settings, types, typeMatches, references, acceptsReference, upstream, edgeField, toolEvent, humanAction, runFields, scheduleDefaults, triggerLabel,
+    defaults, summary, settings, types, typeMatches, references, acceptsReference, upstream, edgeField, toolEvent, humanAction, pendingInput, runFields, scheduleDefaults, triggerLabel,
     entryKind, entryNames, githubEvents, startConfig, variableEditors, repeatKinds, requestKinds};
 })();

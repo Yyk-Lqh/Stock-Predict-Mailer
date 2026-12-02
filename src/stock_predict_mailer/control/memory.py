@@ -331,9 +331,11 @@ class Memory:
         state["checkpoint"] = {**state.get("checkpoint", {}), **values}
         self.save(owner, cid, state)
 
-    def bind_child(self, owner, cid, tid):
+    def bind_child(self, owner, cid, tid, *, task=None):
         with self.store.db() as con:
             con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, owner, cid))
+            if task is not None:
+                con.execute("INSERT INTO tasks VALUES (?,?)", (tid, json.dumps(task, ensure_ascii=False)))
 
     def _write_vector(self, con, owner, value, *, mid=None, mode=STANDARD):
         identity, topic = entry_identity(value)

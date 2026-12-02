@@ -151,6 +151,8 @@ class VariableWorkflowTests(unittest.TestCase):
         ], "edges": [edge("start", "render"), edge("render", "incomplete"), edge("render", "output")]}
         request = {"message": "调试", "parameters": {},
                    "workflow": {"mode": "custom", "graph": graph, "key": uuid.uuid4().hex, "debug": "render"}}
+        validation = self.client.post("/api/workflows/validate", headers=MODE, json={"workflow": request["workflow"]})
+        self.assertTrue(validation.json()["runnable"], validation.text)
         response = self.client.post("/api/tasks", headers=MODE, json=request)
         self.assertEqual(response.status_code, 202, response.text)
         task = self.terminal(response.json()["id"])
@@ -161,6 +163,9 @@ class VariableWorkflowTests(unittest.TestCase):
         self.assertEqual({event["step"] for event in self.events(task) if event["kind"] == "node_result"}, {"start", "render"})
         request["workflow"] = {**request["workflow"], "key": uuid.uuid4().hex}
         del request["workflow"]["debug"]
+        validation = self.client.post("/api/workflows/validate", headers=MODE, json={"workflow": request["workflow"]})
+        self.assertFalse(validation.json()["runnable"], validation.text)
+        self.assertIn("incomplete", {issue.get("node") for issue in validation.json()["issues"]})
         invalid = self.client.post("/api/tasks", headers=MODE, json=request)
         self.assertGreaterEqual(invalid.status_code, 400)
 

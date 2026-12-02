@@ -48,6 +48,43 @@ class WorkflowChatTests(unittest.TestCase):
     def history(self, flow):
         return self.client.get(f"{BASE}/{flow['id']}/runs", headers=MODE).json()["items"]
 
+    def test_catalog_shares_one_settings_snapshot_between_definitions(self):
+        self.access()
+        for index in range(5):
+            self.save(f"目录测试 {index}")
+        with patch.object(self.server.store, "settings", wraps=self.server.store.settings) as settings:
+            response = self.client.get(BASE, headers=MODE)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(response.json()["items"]), 8)
+        self.assertEqual(settings.call_count, 1)
+
+    def test_standalone_professional_run_binds_supplied_owner(self):
+        request = {"prediction": MockPredictionAdapter().fetch(),
+                   "workflow": {"mode": "custom", "key": "standalone-owner", "graph": graph()}}
+        first_owner = self.access()
+        created = self.client.post("/api/tasks", headers=MODE, json=request)
+        self.assertEqual(created.status_code, 202, created.text)
+        tid = created.json()["id"]
+        self.assertEqual(self.terminal(tid)["status"]["state"], "completed")
+        self.assertEqual(self.client.post("/api/tasks", headers=MODE, json=request).json()["id"], tid)
+        for suffix in ("", "/events", "/report"):
+            with self.subTest(endpoint=suffix):
+                self.assertEqual(self.client.get(f"/api/tasks/{tid}{suffix}", headers=MODE).status_code, 200)
+
+        self.assertNotEqual(self.access(), first_owner)
+        for suffix in ("", "/events", "/report"):
+            with self.subTest(endpoint=suffix):
+                self.assertEqual(self.client.get(f"/api/tasks/{tid}{suffix}", headers=MODE).status_code, 403)
+        records = self.client.get("/api/tasks/records", headers=MODE).json()["items"]
+        self.assertNotIn(tid, {item["id"] for item in records})
+        self.assertEqual(self.client.delete(f"/api/tasks/{tid}", headers=MODE).status_code, 403)
+
+        del self.client.headers["X-Memory-Key"]
+        legacy = self.client.post("/api/tasks", headers=MODE, json=request)
+        self.assertEqual(legacy.status_code, 202, legacy.text)
+        self.assertNotEqual(legacy.json()["id"], tid)
+        self.assertEqual(self.terminal(legacy.json()["id"])["status"]["state"], "completed")
+
     def test_prediction_chat_delivery_requires_this_runs_explicit_authorization(self):
         self.access()
         settings = self.server.store.settings()

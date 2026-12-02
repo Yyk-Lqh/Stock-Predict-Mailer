@@ -1729,6 +1729,10 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                       summary=summarize(session.mask(output, key) if session else output))
         if node["type"] == "output":
             results.append({"node": key, "label": node["label"], "format": node["config"]["format"], **output})
+            if not debug and key == "output" and (spec.get("flow") or {}).get("id") == "stock-research":
+                from .workflow_report import capture_evidence
+
+                capture_evidence(progress, output["value"])
         if node["type"] == "delivery":
             results.append({"node": key, "label": node["label"], "format": "text", **output})
         if node["type"] == "answer" and not debug:

@@ -8,7 +8,7 @@
 
 任务记录使用 `GET /api/tasks/records` 查询可访问的主任务。支持 `mode`（`all`、`standard`、`professional`、`legacy`）、`state`（`all`、`active` 或任务状态）、`q`（最多 128 字）、`limit`（1–100）与 `before`。关键词按字面匹配标的、任务或流程名称、任务 ID 和错误码。结果按状态更新时间倒序分页，下一页传入 `next_before`。`counts` 统计当前模式和关键词下各状态的完整匹配数。原 `/api/tasks` 继续按提交顺序提供游标。
 
-专业任务提交包含 `workflow`。两种模式均可在提交时传入 `model_id` 和 `tools`，后者只接受主 Agent 已授权的 MCP 工具。工具配置、模型配置和知识库仍使用原有权限。`DELETE /api/tasks/{id}` 删除指定模式的终态任务及其进度，保留会话消息。取消、删除和邮件回执更正均校验模式及原有权限。
+专业任务提交包含 `workflow`。已带有效 `X-Memory-Key` 提交的专业任务由该所有者访问，包括独立画布和单节点调试。旧无主任务及省略密钥的兼容预测入口沿用既有规则。两种模式均可传入 `model_id` 和 `tools`，后者只接受主 Agent 已授权的 MCP 工具。工具配置、模型配置和知识库仍使用原有权限。任务已保存但执行器无法启动时，任务收据为 `failed` 并带有可重试的 `TASK_START_FAILED`。重放原提交标识可读取原收据，重新执行使用新标识。`DELETE /api/tasks/{id}` 删除指定模式的终态任务及其进度，保留会话消息。取消、删除和邮件回执更正均校验模式及原有权限。
 
 ### 专业模式的流程对话
 
@@ -20,13 +20,15 @@
 
 「与当前版本对比」读取打开版本记录时确认的当前版本和所选版本。对比方向是当前版本到所选版本，节点以 ID 匹配，连线按端口、字段和条件匹配。对比读取已保存的定义，恢复时仍以服务端校验为准。
 
-`POST /api/workflows/validate` 接收 `workflow`，可附带本轮 `model_id` 和 `tools`，返回 `runnable` 和 `issues`。问题包含严重级别、原因，以及适用的节点、连线和端口定位信息。错误阻止创建任务，提醒可在运行前核对。
+`POST /api/workflows/validate` 接收 `workflow`，可附带本轮 `model_id` 和 `tools`，返回 `runnable` 和 `issues`。自定义图提供 `workflow.debug` 时，按实际调试范围校验目标节点及其上游。问题包含严重级别、原因，以及适用的节点、连线和端口定位信息。错误阻止创建任务，提醒可在运行前核对。
 
 流程定义可带 `image: {mime, data}`。服务端只接受不超过 512 KiB 且文件头匹配的 PNG、JPEG 或 WebP，图像随流程版本持久化。省略图像会保留原图像，传入 `null` 会恢复默认图标。
 
 `POST /api/workflows/definitions/{id}/runs` 接收 `revision`、`key`、`message` 与 `parameters`，可附带 `model_id`、`tools` 和 `reasoning_effort`。响应是既有任务对象，其中 `metadata.workflow` 保存执行图快照、流程归属与本轮选择。同一个提交标识在同一流程内重放会返回原任务。用户主动重试使用新的标识。执行状态、事件、取消和报告沿用 `/api/tasks/{id}` 及其子接口。
 
-`GET /api/workflows/definitions/{id}/runs` 按最近运行分页，使用 `before` 继续读取。`GET /api/workflows/definitions/{id}/runs/{task_id}` 返回该次输入、版本与任务产物。已绑定流程的历史按稳定 ID 归属，早期历史在图版本能唯一匹配时接入。每个流程使用独立的专业会话，普通和画布会话继续使用原有入口。
+`GET /api/workflows/definitions/{id}/runs` 按最近运行分页，使用 `before` 继续读取。`GET /api/workflows/definitions/{id}/runs/{task_id}` 返回该次输入、版本与任务产物。运行记录可带 `entry: "canvas"` 或自动触发信息 `trigger`。流程对话用运行记录恢复活动手动会话，并允许继续待确认或取消运行。已绑定流程的历史按稳定 ID 归属，早期历史在图版本能唯一匹配时接入。每个流程使用独立的专业会话，普通和画布会话继续使用原有入口。
+
+`GET /api/tasks/{id}/report` 也为已保存最终回复的内置股票流程提供 HTML 报告。已完成运行读最终产物，失败或取消的运行读已保存的回复和来源事件，报告标明终态。运行中、单节点调试及尚无最终回复的运行返回 `NOT_READY`。报告、行情来源、图表沿用同次运行的快照和任务权限。`GET /api/tasks/{id}/mail` 支持读取变量流程的投递回执，包括原先只存入投递节点输出的历史回执。
 
 #### 变量工作流
 
@@ -34,7 +36,7 @@
 
 已保存的手动流程通过定义运行接口启动对话时使用当前所有者的流程会话。`conversation: false` 的画布运行及单节点调试从默认值开始。成功任务和会话更新原子提交。并发更新后，使用旧快照的写入任务终态为 `failed`，错误码为 `WORKFLOW_SESSION_CONFLICT`，可用新的提交标识重试。`workflow_session` 事件记录会话版本、变量名称和读写状态。历史查询不会重新执行该任务。
 
-专业模式的「画布 → 新建流程」可创建以自定义字段开头的变量流程，「分析模板」可打开预测分析画布。仍使用第 2 版流程图。开始节点的 `config.fields` 声明字段 `name`、`label`、`type`、`required` 和可选 `default`。类型包括 `text`、`number`、`boolean`、`object` 和 `list`。已保存定义回显 `fields`。需求正文自动映射为开始节点的 `message` 字段，补充字段放在运行请求的 `parameters` 中。没有 `config.fields` 的旧流程继续使用原有预测参数和报告执行契约。
+专业模式的「流程目录 → 新建流程」可创建以自定义字段开头的变量流程，「分析模板」可打开预测分析画布。仍使用第 2 版流程图。开始节点的 `config.fields` 声明字段 `name`、`label`、`type`、`required` 和可选 `default`。类型包括 `text`、`number`、`boolean`、`object` 和 `list`。已保存定义回显 `fields`。需求正文自动映射为开始节点的 `message` 字段，补充字段放在运行请求的 `parameters` 中。没有 `config.fields` 的旧流程继续使用原有预测参数和报告执行契约。
 
 画布可直接运行变量流程。未保存的图通过 `POST /api/tasks` 提交，附带 `message`、`parameters` 和 `workflow` 图快照。已保存且没有草稿修改的流程使用定义运行接口，结果归入该流程历史。
 
@@ -116,7 +118,7 @@ JSON-RPC 错误 -32600 请求不合法、-32601 未支持方法、-32602 参数�
 本节优先于旧版“未实现”说明；前端文件未修改。仍为可信本机同源 session/CSRF 模型。会话任务的以下所有资源均要求原 owner 的 X-Memory-Key；无会话任务属于本机控制台操作者。
 
 - GET `/api/tasks?after=0&limit=50`：`{items:[Task],next_after:整数或null}`。after 是任务存储游标，递增读取，limit 1..100；过滤其他 owner 的任务。不是按更新时间排序的状态订阅，列表中的状态需重新读取。
-- GET `/api/tasks/{id}/report`：UTF-8 HTML 正式报告，浏览器可读取或另存；GET `/api/tasks/{id}/analysis`：同份结构化 analysis JSON。服务端从任务持久化产物渲染，不接受路径参数，不开放磁盘目录。未完成返回400/NOT_READY，未知任务404，其他 owner 403。
+- GET `/api/tasks/{id}/report` 提供 UTF-8 HTML。GET `/api/tasks/{id}/analysis` 提供预测报告的结构化 JSON。服务端从保存的任务产物渲染，内置股票报告也可使用已保存的最终回复及来源事件。产物尚未生成时返回 400/`NOT_READY`，未知任务返回 404，其他 owner 返回 403。
 - GET `/api/tasks/{id}/mail`：当前 file/smtp 邮件公共状态（id/status/attempts/next_attempt/error），MCP 返回持久标记状态；未请求邮件为 `{status:"not_requested"}`。submitted 仅表示提交，不表示收件。
 - POST `/api/tasks/{id}/mail/resolve`：`{delivered:布尔}`，仅 file/smtp uncertain 状态可人工留痕确认；不发邮件、不改写 EML。MCP 人工恢复和三队列统一管理仍按 mail-core-plan 独立迭代；没有浏览器批量 drain/send 接口。
 - GET `/api/conversations/{id}?before=N&limit=20`：messages 按时间正序展示本页，next_before 非空时继续读取更早消息；before 为排他的 seq，limit 1..100，默认最后20条。

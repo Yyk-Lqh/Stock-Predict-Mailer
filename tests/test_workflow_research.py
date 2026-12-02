@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 import test_workflow_extended_nodes as extended
 import test_workflow_llm as llm
+from stock_predict_mailer.agent_service.contracts import ServiceError
+from stock_predict_mailer.control import workflow_values
 from stock_predict_mailer.control.workflow_research import FLOW_ID
 from test_workflow_chat import BASE, MODE
 
@@ -67,6 +69,8 @@ class ResearchWorkflowTests(unittest.TestCase):
             self.resume(tid, "review", "approve")
             pending = self.waiting(tid, "mail_confirm")
             self.assertEqual(pending["dialog"], "mail_confirm")
+            waiting = self.client.get(f"/api/tasks/{tid}/report", headers=MODE)
+            self.assertEqual(waiting.json()["error"]["code"], "NOT_READY")
             events = self.events({"id": tid})
             self.assertTrue(any(event["kind"] == "workflow_reply" for event in events))
             self.assertTrue(any(e.get("step") == "output" and e.get("status") == "completed" for e in events))
@@ -93,6 +97,14 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertTrue({"review", "parameters", "market", "library", "select_docs", "documents", "excerpts", "evidence", "agent"} <= steps)
         outputs = task["artifacts"][0]["parts"][0]["data"]["workflow_outputs"]
         self.assertEqual(outputs[1]["receipt"]["status"], "simulated")
+        saved_mail = self.client.get(f"/api/tasks/{tid}/mail", headers=MODE)
+        self.assertEqual(saved_mail.status_code, 200, saved_mail.text)
+        self.assertEqual(saved_mail.json()["status"], "simulated")
+        self.assertEqual(saved_mail.json()["id"], outputs[1]["receipt"]["id"])
+        correction = self.client.post(f"/api/tasks/{tid}/mail/resolve", headers=MODE, json={"delivered": True})
+        self.assertEqual(correction.json()["error"]["code"], "INVALID_INPUT")
+        records = self.client.get("/api/tasks/records", headers=MODE, params={"q": "模拟投递"})
+        self.assertEqual([item["id"] for item in records.json()["items"]], [tid])
         files = list(outbox.glob("*.eml"))
         self.assertEqual(len(files), 1)
         message = BytesParser(policy=policy.default).parsebytes(files[0].read_bytes())
@@ -101,6 +113,62 @@ class ResearchWorkflowTests(unittest.TestCase):
         receipt = self.client.get(f"{BASE}/{FLOW_ID}/runs/{tid}", headers=MODE).json()
         self.assertEqual(receipt["version"], self.flow["revision"])
         self.assertEqual(receipt["choices"]["reasoning_effort"], "ultra")
+        self.assertEqual(receipt["report"], "research")
+        report = self.client.get(f"/api/tasks/{tid}/report", headers=MODE)
+        self.assertEqual(report.status_code, 200, report.text)
+        for expected in ("600519.SH market inventory", "1490.0", "样例市场", "2025-11-26", "market-note.txt", "data:image/svg+xml"):
+            self.assertIn(expected, report.text)
+        self.assertNotIn("END_MARKER", report.text)
+        self.assertNotIn("qa@example.invalid", report.text)
+
+    def test_cancel_after_reply_preserves_report_and_source_without_sending_mail(self):
+        self.actions({"selected": "market"}, {"args": {"symbol": "600519.SH", "chart": False}},
+                     {"final": "保留的研究回答 <script>alert(1)</script>"})
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=BARS):
+            tid = self.start("600519.SH market observation")
+            self.resume(tid, "mail_confirm", "send")
+            self.waiting(tid, "mail_recipient")
+            canceled = self.client.post(f"/api/tasks/{tid}/cancel", headers=MODE, json={})
+            self.assertEqual(canceled.json()["status"]["state"], "canceled", canceled.text)
+
+        receipt = self.client.get(f"{BASE}/{FLOW_ID}/runs/{tid}", headers=MODE).json()
+        self.assertEqual(receipt["report"], "research")
+        self.assertEqual(receipt["task"]["artifacts"], [])
+        listing = self.client.get(f"{BASE}/{FLOW_ID}/runs", headers=MODE).json()["items"]
+        self.assertEqual(listing[0]["report"], "research")
+        path = f"/api/tasks/{tid}/report"
+        report = self.client.get(path, headers=MODE)
+        self.assertEqual(report.status_code, 200, report.text)
+        for value in ("取消 · 已保留回答", "样例市场", "2025-11-26", "&lt;script&gt;"):
+            self.assertIn(value, report.text)
+        self.assertNotIn("data:image/svg+xml", report.text)
+        self.assertEqual(list((self.server.store.root / "agent-outbox").glob("*.eml")), [])
+
+        access = self.client.headers["X-Memory-Key"]
+        self.access()
+        self.assertNotEqual(self.client.headers["X-Memory-Key"], access)
+        self.assertEqual(self.client.get(path, headers=MODE).status_code, 403)
+
+    def test_failure_after_reply_preserves_saved_charts(self):
+        evaluate = workflow_values.evaluate
+
+        async def fail_at_output(*args, **kwargs):
+            if args[7] == "output":
+                raise ServiceError("TEST_OUTPUT_FAILED", "证据整理失败")
+            return await evaluate(*args, **kwargs)
+
+        self.actions({"selected": "market"}, {"args": {"symbol": "600519.SH", "chart": True}},
+                     {"final": "回答已保存，收盘价 1490.0。"})
+        with (patch.object(workflow_values, "evaluate", fail_at_output),
+              patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=BARS)):
+            tid = self.start("600519.SH market observation", chart=True)
+            task = self.terminal(tid)
+        self.assertEqual(task["status"]["state"], "failed", task.get("metadata"))
+        self.assertEqual(task["metadata"]["error"]["code"], "TEST_OUTPUT_FAILED")
+        report = self.client.get(f"/api/tasks/{tid}/report", headers=MODE)
+        self.assertEqual(report.status_code, 200, report.text)
+        for value in ("失败 · 已保留回答", "1490.0", "样例市场", "data:image/svg+xml"):
+            self.assertIn(value, report.text)
 
     def test_routes_only_use_relevant_nodes(self):
         with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=BARS) as market:
@@ -156,6 +224,7 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertFalse(self.provider.requests)
         self.assertFalse(any(event["kind"] == "tool" for event in self.events(task)))
         self.assertIn("本轮研究已结束", task["artifacts"][0]["parts"][0]["data"]["workflow_replies"][0]["value"])
+        self.assertEqual(self.client.get(f"/api/tasks/{tid}/report", headers=MODE).json()["error"]["code"], "NOT_READY")
 
     def test_recipient_form_can_be_canceled_without_erasing_the_answer(self):
         self.actions({"selected": "concept"}, "指标解释")

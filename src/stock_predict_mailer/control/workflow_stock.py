@@ -102,6 +102,10 @@ async def execute(root, arguments, budget, key):
         except ValueError:
             result = {"status": "unavailable", "reason": "工作区行情源配置无效"}
         budget.check()
+        observation = {field: result[field] for field in ("status", "source", "as_of", "reason") if field in result}
+        observation["symbol"] = result.get("symbol") or f"{symbol[2:]}.{symbol[:2].upper()}"
+        label = " · ".join(observation[field] for field in ("symbol", "source", "as_of") if observation.get(field))
+        budget.progress.emit("market_observation", step=key, label=label, **observation)
         if result["status"] == "ok" and arguments.get("chart"):
             title = f"{result['symbol']} · 日线收盘价"
             caption = f"历史收盘数据 · {result['source']} · 截至 {result['as_of']}"

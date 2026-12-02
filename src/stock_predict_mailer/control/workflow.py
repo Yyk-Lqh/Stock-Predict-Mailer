@@ -338,22 +338,23 @@ def bindings(engine, graph, settings):
 
 
 def workflow_issues(value, engine, settings):
+    debug = value.get("debug") if isinstance(value, dict) else None
     if isinstance(value, dict) and value.get("mode") == "custom":
         try:
             graph = workflow_wiring.draft_graph(value.get("graph"))
         except ServiceError as error:
             return [workflow_wiring.issue(error.code, error.message)]
-        issues, _, _, _, _ = workflow_wiring.topology(graph, NODES, CONDITIONS)
-        node_valid = True
-        for node in graph["nodes"]:
-            try:
-                validate_node(node, engine, settings, workflow_values.dataflow(graph))
-            except ServiceError as error:
-                location = {"field": error.field} if isinstance(error, workflow_values.FieldError) else {}
-                issues.append(workflow_wiring.issue(error.code, error.message, node=node["id"], **location))
-                node_valid = False
-        if not node_valid or any(item["severity"] == "error" for item in issues):
-            return issues
+        if not debug:
+            issues, _, _, _, _ = workflow_wiring.topology(graph, NODES, CONDITIONS)
+            dataflow = workflow_values.dataflow(graph)
+            for node in graph["nodes"]:
+                try:
+                    validate_node(node, engine, settings, dataflow)
+                except ServiceError as error:
+                    location = {"field": error.field} if isinstance(error, workflow_values.FieldError) else {}
+                    issues.append(workflow_wiring.issue(error.code, error.message, node=node["id"], **location))
+            if any(item["severity"] == "error" for item in issues):
+                return issues
     else:
         graph = None
     try:
@@ -365,7 +366,7 @@ def workflow_issues(value, engine, settings):
         node = key if graph and any(item["id"] == key for item in graph["nodes"]) else None
         return [workflow_wiring.issue(error.code, error.message, node=node)]
     if graph:
-        issues, _, _, _, _ = workflow_wiring.topology(spec["graph"], NODES, CONDITIONS, strict=True)
+        issues, _, _, _, _ = workflow_wiring.topology(spec["graph"], NODES, CONDITIONS, debug=debug, strict=True)
         return issues
     try:
         check_system_analysis(engine, settings)

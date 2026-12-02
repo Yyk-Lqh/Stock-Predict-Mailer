@@ -62,11 +62,11 @@
       return 'model saved then tested';
     },
     async collaboration(){
-      press(settingsPane(),'协作与邮箱');
+      press(settingsPane(),'默认参数');
       set('default-model',modelId,'change');
       await saveSettings();
       assert((await api('settings')).default_model_id===modelId,'Settings did not make model default');
-      press(el('settings-form'),'邮件与授权');
+      press(settingsPane(),'邮件与授权');
       set('mail-transport','smtp','change');
       assert(!el('mail-host').closest('label').hidden&&el('mail-mcp-tool').closest('label').hidden,'SMTP fields not scoped');
       set('mail-host','smtp.fixture.invalid');set('mail-allowlist','invalid-fixture');
@@ -98,7 +98,7 @@
       return 'SMTP and MCP config saved, file simulation selected';
     },
     async appearance(){
-      press(settingsPane(),'界面');
+      press(settingsPane(),'外观');
       for(const theme of ['dark','light','system']){
         setTheme(theme);assert(document.documentElement.dataset.themeMode===theme,'Theme did not apply: '+theme);
       }
@@ -236,8 +236,8 @@
       for(const name of ['overview','settings','records']){
         showView(name);assert(!pane(name).hidden&&document.documentElement.scrollWidth<=innerWidth,'Overflow on '+name);
       }
-      showView('settings');press(settingsPane(),'协作与邮箱');press(el('settings-form'),'邮件与授权');
-      assert(!el('mail-allowlist').closest('details').hidden&&el('mail-allowlist').closest('details').open,'Mobile settings group could not open');
+      showView('settings');press(settingsPane(),'邮件与授权');
+      assert(el('mail-allowlist').checkVisibility(),'Mobile settings group could not open');
       return 'three narrow pages and persisted dark theme verified';
     },
   };

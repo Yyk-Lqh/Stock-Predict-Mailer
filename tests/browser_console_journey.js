@@ -146,14 +146,17 @@
     async records(){
       showView('records');window.DesktopRecords.selectTab('tasks');
       await wait(eventuallyLoaded,'Tasks did not load');
-      set('record-mode','professional','change');set('record-query',runPrefix);
+      assert(el('record-mode').value==='professional','Professional workbench did not open professional records');
+      set('record-query',runPrefix);
       (await wait(()=>recordRow(professionalTask),'Professional match missing')).click();
       await wait(()=>el('record-detail').querySelector('.record-events li'),'Professional execution events missing');
       assert(el('record-detail').textContent.includes(flow.revision)&&el('record-detail').textContent.includes('专业任务验收'),'Stored flow output/version missing');
       press(el('record-detail'),'返回任务列表');
       assert(el('record-query').value===runPrefix&&el('record-mode').value==='professional','Returning reset filters');
-      set('record-mode','standard','change');set('record-query','DEMO.SZ');
+      document.querySelector('#rail-modes [data-desktop-mode="hall"]').click();
+      set('record-query','DEMO.SZ');
       await wait(()=>recordRow(standardTask),'Standard record missing after filtering');
+      assert(!recordRow(professionalTask)&&el('record-mode').value==='standard','Professional records showed up in standard mode');
       return 'two modes and detail return verified';
     },
     async detail(){
@@ -167,7 +170,7 @@
     },
     async recordActions(){
       press(el('record-detail'),'返回任务列表');
-      set('record-mode','all','change');set('record-query','');
+      set('record-query','');
       await wait(eventuallyLoaded,'First page did not reset');
       const before=records.length;
       assert(recordCursor!=null,'Missing first-page cursor');
@@ -194,7 +197,7 @@
         await wait(()=>el('record-detail').hidden,'Delete did not close task details');
       }finally{window.confirm=realConfirm;}
       assert(confirmed===1&&!records.some(item=>item.id===active.id),'Delete did not use one confirmation and actual result');
-      set('record-mode','standard','change');set('record-query','DEMO.SZ');
+      set('record-query','DEMO.SZ');
       await wait(eventuallyLoaded,'Task filter not restored after actions');
       return 'pagination, failure recovery, cancellation and deletion verified';
     },

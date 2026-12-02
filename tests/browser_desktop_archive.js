@@ -3,6 +3,8 @@
   const $=id=>document.getElementById(id),checks=[];
   const assert=(ok,message)=>{if(!ok)throw Error(message);};
   const wait=async(fn,label)=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,100));}throw Error('Timeout: '+label);};
+  await wait(()=>history.state?.analysisMode,'console ready');
+  document.querySelector('#rail-modes [data-desktop-mode="hall"]').click();
   document.querySelector('[data-view="records"]').click();
   document.querySelector('[data-record-tab="forecasts"]').click(); await wait(()=>!$('forecast-refresh').disabled,'archive');
   document.querySelector('[data-forecast-state="due"]').click(); await wait(()=>!$('forecast-refresh').disabled,'due filter');

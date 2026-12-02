@@ -8,7 +8,10 @@
   const queryFor=url=>String(url).startsWith('/api/tasks/records?')?new URL(url,location.href).searchParams:null;
   const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
   try{
-    assert(['8769','18853'].includes(location.port)&&innerWidth>760,'Use desktop record fixture');showView('records');
+    assert(['8769','18853'].includes(location.port)&&innerWidth>760,'Use desktop record fixture');
+    await wait(()=>history.state?.analysisMode,'console ready');
+    document.querySelector('#rail-modes [data-desktop-mode="hall"]').click();
+    showView('records');
     await wait(()=>recordLoaded&&!recordBusy,'first real page');assert(records.length===30&&recordCursor!=null,'First page contract');
     assert(!row('browser-record-000'),'The oldest fixture is unexpectedly on the first page');
     let held=false,release;
@@ -75,16 +78,28 @@
     let requested='';window.fetch=async(url,options)=>{if(queryFor(url))requested=String(url);return realFetch(url,options);};await loadRecords();window.fetch=realFetch;
     assert(queryFor(requested)?.get('before')===gapCursor&&records.length===100&&new Set(records.map(task=>task.id)).size===100,'Continuing gap cursor failed or repeated existing rows');
     checks.push('Disjoint newest page preserves loaded history and an explicit gap cursor; actual older-page continuation deduplicates rows');
-    let releaseOld,oldHeld=false;
-    window.fetch=async(url,options)=>{const response=await realFetch(url,options);if(queryFor(url)){const value=await response.json();value.items.unshift({...gap[0],id:'prior-owner-private',contextId:'prior-owner-private'});oldHeld=true;await new Promise(resolve=>{releaseOld=resolve;});return json(value);}return response;};
+    const originalKey=memoryKey;
+    let releaseOld,releaseNew,oldHeld=false,newMode;
+    window.fetch=async(url,options)=>{
+      const response=await realFetch(url,options);
+      if(!queryFor(url))return response;
+      if(options.headers['X-Memory-Key']!==originalKey){
+        newMode=options.headers['X-Analysis-Mode'];await new Promise(resolve=>{releaseNew=resolve;});return response;
+      }
+      const value=await response.json();
+      value.items.unshift({...gap[0],id:'prior-owner-private',contextId:'prior-owner-private'});
+      oldHeld=true;await new Promise(resolve=>{releaseOld=resolve;});return json(value);
+    };
     const oldLoad=loadRecords(true);await wait(()=>oldHeld,'held prior identity list');
     const access=await api('memory/access','POST',{});await useMemoryKey(access.key);
-    assert(!records.length&&!recordLoaded&&!$('record-list').childElementCount&&!recordBusy,'Identity switch retained cached tasks or busy state');
-    let releaseNew,newHeld=false;window.fetch=async(url,options)=>{const response=await realFetch(url,options);if(queryFor(url)){newHeld=true;await new Promise(resolve=>{releaseNew=resolve;});}return response;};
-    const newLoad=loadRecords(true);await wait(()=>newHeld,'new identity list');releaseOld();await oldLoad;
+    await wait(()=>newMode,'new identity list');
+    assert(!records.length&&!recordLoaded&&!$('record-list').querySelector('.task-row'),'Identity switch retained cached tasks');
+    releaseOld();await oldLoad;
     assert(recordBusy&&$('record-refresh').disabled&&!records.length,'Old request completion unlocked or repopulated new identity');
-    releaseNew();await newLoad;window.fetch=realFetch;
-    assert(records.length===30&&!records.some(task=>task.id==='prior-owner-private')&&!recordBusy,'Old identity response leaked into new loaded list');
+    releaseNew();await wait(()=>recordLoaded&&!recordBusy,'refreshed new owner list');window.fetch=realFetch;
+    const expectedCount=newMode==='standard'?30:0;
+    assert(newMode===AnalysisMode.active()&&records.length===expectedCount&&
+      records.every(task=>taskMode(task)===newMode&&task.id!=='prior-owner-private'),'Old identity response leaked into new loaded list');
     checks.push('Actual access-key switch clears record caches and rejects late old responses without unlocking a newer request');
     document.body.dataset.desktopRecordsTest=JSON.stringify({checks});
   }catch(error){document.body.dataset.desktopRecordsTest=JSON.stringify({checks,error:error.stack});}

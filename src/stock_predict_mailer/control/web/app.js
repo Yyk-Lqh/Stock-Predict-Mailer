@@ -1622,7 +1622,7 @@ function renderReport(task) {
     const archive = block('事前预测归档', '本轮已固定评价口径，未来观测不会改变这份报告。', 'forecast');
     text(archive, 'p', `目标 ${analysis.forecast_evidence.definition.target_at} · ${analysis.forecast_evidence.definition.metric}`);
     const tid = task.id;
-    archive.append(action('查看预测归档与到期状态', () => window.ForecastUI?.openTask(tid)));
+    archive.append(action('查看预测归档与到期状态', () => window.ForecastUI?.openTask(tid, true, displayedTaskMode())));
   }
 
   const pred = block('上游预测', '数值与方向由上游模型给出，本系统只做解读。', 'prediction');
@@ -2114,6 +2114,7 @@ $('task-cancel').onclick = async () => {
 
 /* ---------- records ---------- */
 let recordLoaded = false, recordCursor = null, recordBusy = false, recordTimer = null;
+let recordRequest;
 let records = [], recordFilter = 'all', recordQuery = '';
 const RECORD_FILTER = {all: '全部', active: '进行中', submitted: '已提交', working: '运行中', completed: '已完成', failed: '失败', canceled: '已取消'};
 const RECORD_MODE = {standard:'普通模式', professional:'专业模式', legacy:'历史任务'};
@@ -2151,19 +2152,22 @@ async function loadRecords(reset = false) {
   if (recordBusy) return;
   recordBusy = true;
   clearTimeout(recordTimer);
-  const ui = window.DesktopRecords, recordEpoch = ui.revision(), key = memoryKey;
-  const current = () => recordEpoch === ui.revision() && key === memoryKey;
+  const ui = window.DesktopRecords, recordEpoch = ui.revision(), scope = AnalysisMode.capture();
+  const context = ui.context();
+  const controller = new AbortController(), signal = controller.signal;
+  recordRequest = controller;
+  const current = () => recordEpoch === ui.revision() && AnalysisMode.current(scope);
   if (!recordLoaded) reset = true;
   const before = reset ? null : recordCursor;
-  const query = new URLSearchParams({mode:$('record-mode').value,state:recordFilter,q:recordQuery,limit:'30'});
+  const query = new URLSearchParams({mode:context.mode,state:recordFilter,q:recordQuery,limit:'30'});
   if (before != null) query.set('before',before);
   ui.loading();
   try {
-    const page = await api('tasks/records?' + query, 'GET', undefined, undefined, {key});
+    const page = await api('tasks/records?' + query, 'GET', undefined, signal, context);
     if (!current()) return;
     // 子 Agent 的中间任务与主任务同表，contextId 指向父任务；它们不是用户提交的记录。
-    const fresh = page.items.filter(task => topLevel(task) && !deletedRecords.has(task.id));
-    const updated = await ui.page({existing: records, fresh, cursor: recordCursor, pageCursor: page.next_before, reset, key});
+    const fresh = page.items.filter(task => topLevel(task) && taskMode(task) === context.mode && !deletedRecords.has(task.id));
+    const updated = await ui.page({existing: records, fresh, cursor: recordCursor, pageCursor: page.next_before, reset, context, signal});
     if (!current()) return;
     records = updated.items.filter(task => !deletedRecords.has(task.id)); recordCursor = updated.cursor;
     ui.loaded(updated.warning,page.counts);
@@ -2173,11 +2177,16 @@ async function loadRecords(reset = false) {
   } catch (error) {
     if (current()) ui.failed(error.message);
   } finally {
+    if (recordRequest === controller) recordRequest = null;
     if (current()) {
       recordBusy = false;
       ui.finished();
     }
   }
+}
+function stopRecordRequest() {
+  recordRequest?.abort();
+  recordRequest = null;
 }
 const deletedRecords = new Set();
 function forgetRecord(id) {

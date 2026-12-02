@@ -181,16 +181,20 @@
     $('desktop-workflow-undo').click();
     focus();keys(board(),'v',{ctrlKey:true});assert(graph().nodes.length===4,'Paste shortcut did not create a node');
     $('desktop-workflow-undo').click();
+    const normalizedConfig=graph().nodes.find(node=>node.id==='brief').data.config;
     right(card('brief'),center(card('brief')));row('复制');clone=graph().nodes.at(-1);
-    assert(clone.id!=='brief'&&clone.data.config.template==='{{entry.message}}','Duplicate lost configuration');
-    $('desktop-workflow-undo').click();
-    right(card('brief'),center(card('brief')));row('更改节点');
-    $('workflow-node-library').querySelector('[data-node-type="llm"]').click();
-    assert(graph().nodes.find(node=>node.id==='brief').data.config.template==='{{entry.message}}'&&graph().edges.length===2,'Compatible replacement lost fields or edges');
+    assert(clone.id!=='brief'&&JSON.stringify(clone.data.config)===JSON.stringify(normalizedConfig),'Duplicate lost configuration');
     $('desktop-workflow-undo').click();
     const confirm=window.confirm;let affected='';
     try {
       window.confirm=message=>{affected=message;return true;};
+      right(card('brief'),center(card('brief')));row('更改节点');
+      $('workflow-node-library').querySelector('[data-node-type="llm"]').click();
+      const replacement=graph().nodes.find(node=>node.id==='brief');
+      assert(replacement.data.type==='llm'&&replacement.data.config.messages[0].role==='user'&&graph().edges.length===2,
+        'Replacement did not preserve the node ID and compatible edges with the current LLM configuration');
+      assert(affected.includes('无法迁移的配置')&&affected.includes('template'),'Replacement did not explain the incompatible template');
+      $('desktop-workflow-undo').click();
       right(card('brief'),center(card('brief')));row('更改节点');
       $('workflow-node-library').querySelector('[data-node-type="output"]').click();
       assert(affected.includes('移除连线')&&affected.includes('brief.value'),'Replacement did not identify references and edges');

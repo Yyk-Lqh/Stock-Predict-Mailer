@@ -7,7 +7,8 @@
   const run=async()=>{$('observation-preview').click();await wait(()=>!$('observation-preview').disabled);};
   const real=window.fetch;
   try {
-    await wait(()=>window.ObservationPreview && window.ForecastUI);
+    await wait(()=>window.ObservationPreview && window.ForecastUI && history.state?.analysisMode);
+    document.querySelector('#rail-modes [data-desktop-mode="hall"]').click();
     document.querySelector('[data-view=records]').click();
     document.querySelector('[data-record-tab="forecasts"]').click();await wait(()=>!$('forecast-refresh').disabled);
     $('forecast-state').value='due';$('forecast-state').dispatchEvent(new Event('change'));await wait(()=>!$('forecast-refresh').disabled);

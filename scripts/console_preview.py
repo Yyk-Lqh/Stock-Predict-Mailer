@@ -256,7 +256,8 @@ class Handler(BaseHTTPRequestHandler):
                 raw = raw.replace(
                     b"</body>",
                     b"<script>addEventListener('load',function(){setTimeout(function(){"
-                    b"document.querySelector('[data-view=\"settings\"]').click();"
+                    b"document.getElementById('account-toggle').click();"
+                    b"document.getElementById('account-settings').click();"
                     b"document.querySelector('[data-panel=\"settings\"]').click();"
                     b"setTimeout(function(){var a=document.getElementById('mail-allowlist');"
                     b"a.value=" + json.dumps(value).encode() + b";"

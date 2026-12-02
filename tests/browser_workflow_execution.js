@@ -27,14 +27,14 @@
   };
   window.workflowBrowserResult = {state:'running'};
   (async()=>{
-    await wait(()=>window.DesktopWorkbench && document.querySelector('.desktop-nav-collapse'),'Workbench did not mount');
+    await wait(()=>window.DesktopWorkbench && document.querySelector('.site-rail [data-desktop-mode="hall"]'),'Workbench navigation did not mount');
     await wait(()=>csrf,'Session not ready');
-    window.DesktopWorkbench.setMode('focus');
-    const nav=document.querySelector('.desktop-nav-collapse');
-    nav.click();assert(nav.getAttribute('aria-expanded')==='false','Nav did not collapse');nav.click();
-    window.DesktopWorkbench.setMode('hall');
-    assert(!document.body.classList.contains('desktop-focus-view'),'Hall mode failed');
-    window.DesktopWorkbench.setMode('focus');
+    const mode=value=>document.querySelector(`.site-rail [data-desktop-mode="${value}"]`);
+    mode('hall').click();
+    await wait(()=>mode('hall').getAttribute('aria-pressed')==='true'&&!document.body.classList.contains('desktop-focus-view'),'Hall mode failed');
+    mode('focus').click();
+    await wait(()=>mode('focus').getAttribute('aria-pressed')==='true','Professional mode failed');
+    document.querySelector('.rail-nav [data-view="analysis"]').click();
     await document.getElementById('try-sample').onclick();
     await wait(()=>document.getElementById('task-data').value.includes('console-mock'),'Synthetic sample missing');
     const system=await run();

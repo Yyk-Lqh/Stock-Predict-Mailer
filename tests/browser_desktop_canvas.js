@@ -6,16 +6,16 @@
   assert(innerWidth >= 1200, 'Use a desktop viewport at least 1200px wide');
   const canvas = document.getElementById('desktop-workflow-canvas');
   window.DesktopWorkbench.setMode('focus');
-  const collapse = document.querySelector('.desktop-nav-collapse');
-  const wasCollapsed = collapse.getAttribute('aria-expanded') === 'false';
-  if (!wasCollapsed) collapse.click();
-  const navButtons = [...document.querySelectorAll('.topbar .nav button:not([hidden])')];
-  assert(navButtons.length >= 9, 'All navigation modules must be available when collapsed');
-  for (const button of navButtons) {
-    const icon = button.querySelector('.desktop-nav-icon');
-    assert(button.getAttribute('aria-label') && icon?.getClientRects().length && getComputedStyle(icon).opacity === '1', 'Collapsed navigation must show a visible icon and preserve its accessible label');
+  const rail = document.querySelector('.site-rail');
+  const navButtons = [...rail.querySelectorAll('.rail-nav button:not([hidden])')].filter(button => button.checkVisibility());
+  const requiredNav = ['#new-analysis', ...['analysis', 'knowledge', 'records', 'tools', 'memory'].map(view => `[data-view="${view}"]`)];
+  assert(requiredNav.every(selector => navButtons.some(button => button.matches(selector))), 'Left rail must retain primary navigation');
+  assert(rail.contains(document.getElementById('account-toggle')) && document.getElementById('account-toggle').checkVisibility(), 'Account menu must be available on the left rail');
+  assert(Math.abs(rail.getBoundingClientRect().left) < 2, 'Navigation rail must be at the left edge');
+  for (const button of navButtons.filter(button => requiredNav.some(selector => button.matches(selector)))) {
+    const icon = button.querySelector('svg');
+    assert(button.getAttribute('aria-label') && icon?.getClientRects().length, 'Rail navigation must show a visible icon and preserve its accessible label');
   }
-  if (!wasCollapsed) collapse.click();
   const viewportTools = document.querySelector('.desktop-flow-viewport-tools');
   assert(viewportTools.closest('.desktop-flow-toolbar') && !canvas.contains(viewportTools), 'Zoom and fit must be in the top toolbar');
   const surface = document.getElementById('desktop-workflow-surface');

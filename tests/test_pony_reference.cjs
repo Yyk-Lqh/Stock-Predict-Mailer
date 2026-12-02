@@ -30,6 +30,7 @@ for(const key of Object.keys(reference.seated)){
 const sleepActor={id:'mail',seed:3,state:'idle',pose:'seated',phase:0};
 assert.equal(rig.expression(sleepActor,0,'idle').sleep,1);
 assert.equal(rig.operation(sleepActor,0,'idle').input,false);
+assert.equal(rig.expression(sleepActor,4,'轨道赛车').sleep,0,'mail pony wakes to use its screen');
 assert.equal(rig.expression({...sleepActor,state:'running'},0,'task').sleep,0,'a real task takes priority over sleep');
 assert.equal(rig.expression(sleepActor,0,'idle',true).sleep,0,'reduced motion remains static');
 assert.ok(reference.seated.mail.every(pose=>pose.lids.length===2),'source sleep is two separate white eyelids');

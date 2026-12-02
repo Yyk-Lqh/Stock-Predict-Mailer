@@ -5,7 +5,8 @@
   const wait = async fn => { for (let i=0; i<150; i++) { if (fn()) return; await new Promise(r=>setTimeout(r,100)); } throw Error('timed out: '+String(fn)); };
   const set = (id, value) => { $(id).value=value; $(id).dispatchEvent(new Event('input',{bubbles:true})); };
   const filter = async value => { $('forecast-state').value=value; $('forecast-state').dispatchEvent(new Event('change')); await wait(()=>!$('forecast-refresh').disabled); };
-  await wait(()=>window.ForecastUI && window.Workbench && !$('new-analysis').disabled);
+  await wait(()=>window.ForecastUI && history.state?.analysisMode && !$('new-analysis').disabled);
+  document.querySelector('#rail-modes [data-desktop-mode="hall"]').click();
   document.querySelector('[data-view="records"]').click();
   document.querySelector('[data-record-tab="forecasts"]').click(); await wait(()=>!$('forecast-refresh').disabled);
   await filter('all');

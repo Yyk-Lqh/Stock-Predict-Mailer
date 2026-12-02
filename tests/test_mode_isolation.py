@@ -102,6 +102,48 @@ class ModeIsolationTests(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/memory/" + mid, headers=PROFESSIONAL).status_code, 200)
         self.assertEqual(self.client.get("/api/memory", headers=STANDARD).json(), normal_memory)
 
+    def test_browser_access_and_session_expose_only_the_validated_owner(self):
+        self.assertIsNone(self.client.get("/api/session").json()["owner"])
+        access = self.client.post("/api/memory/access", json={}).json()
+        key = {"X-Memory-Key": access["key"]}
+        self.assertEqual(self.client.get("/api/session", headers=key).json()["owner"], access["owner"])
+        self.assertIsNone(self.client.get("/api/session", headers={"X-Memory-Key": "invalid"}).json()["owner"])
+        adopted = self.client.post("/api/memory/browser-access", headers=key)
+        self.assertEqual(adopted.json(), {**access, "restored": True})
+        self.assertEqual(self.client.post("/api/memory/browser-access").json(), {**access, "restored": True})
+        self.assertIsNone(self.client.get("/api/session").json()["owner"], "restoration cookie is not an API key")
+
+    def test_authenticated_standalone_tasks_are_not_shared_and_legacy_tasks_remain_readable(self):
+        first = self.client.post("/api/memory/access").json()
+        second = self.client.post("/api/memory/access").json()
+        headers = {**STANDARD, "X-Memory-Key": first["key"]}
+        other = {**STANDARD, "X-Memory-Key": second["key"]}
+        response = self.client.post("/api/tasks", headers=headers, json={"prediction": MockPredictionAdapter().fetch()})
+        self.assertEqual(response.status_code, 202, response.text)
+        tid = response.json()["id"]
+        self.assertEqual(self.server.engine.memory.task_owner(tid), first["owner"])
+        for mode in (other, {}, {**headers, **PROFESSIONAL}):
+            for suffix in ("", "/events", "/report", "/analysis", "/mail", "/forecast"):
+                self.assertEqual(self.client.get(f"/api/tasks/{tid}{suffix}", headers=mode).status_code, 403)
+            for suffix in ("/cancel", "/continue", "/mail/resolve", "/forecast/evaluate", "/forecast/preview"):
+                self.assertEqual(self.client.post(f"/api/tasks/{tid}{suffix}", headers=mode, json={}).status_code, 403)
+            self.assertEqual(self.client.delete(f"/api/tasks/{tid}", headers=mode).status_code, 403)
+            self.assertEqual(self.client.get("/api/tasks/records", headers=mode).json()["items"], [])
+        self.assertEqual(self.client.get(f"/api/tasks/{tid}", headers=headers).status_code, 200)
+        self.assertEqual(self.client.get(f"/api/tasks/{tid}", headers={"X-Memory-Key": first["key"]}).status_code, 200)
+        legacy = a2a_task("old-local-task", "completed", brief={"subject": "LOCAL.SH"})
+        self.server.store.task(legacy["id"], legacy)
+        self.assertEqual(self.client.get("/api/tasks/" + legacy["id"]).status_code, 200)
+
+    def test_forecast_scan_is_restricted_before_pagination(self):
+        self.owner()
+        for i, mode in enumerate(("standard", "professional", "legacy")):
+            self.server.store.task(str(i), a2a_task(str(i), "completed", mode=mode))
+        normal = self.client.get("/api/forecasts?limit=1", headers=STANDARD).json()
+        self.assertEqual(normal["scanned_tasks"], 1)
+        self.assertIsNone(normal["next_before"])
+        self.assertEqual(self.client.get("/api/forecasts").json()["scanned_tasks"], 3)
+
     def test_run_tool_selection_cannot_expand_shared_permissions(self):
         self.owner()
         cid = self.new(STANDARD)
@@ -135,6 +177,7 @@ class ModeIsolationTests(unittest.TestCase):
         memory = self.server.engine.memory
         store = self.server.store
         normal, pro, mixed, unknown = [memory.new(owner)["id"] for _ in range(4)]
+        flow_conversation = memory.flow_conversation(owner, "old-saved-flow")
         with store.db() as con:
             for table in ("conversations", "memory_pending", "memory_vectors"):
                 con.execute(f"ALTER TABLE {table} DROP COLUMN mode")
@@ -156,6 +199,9 @@ class ModeIsolationTests(unittest.TestCase):
                 data = self.client.get("/api/conversations/" + cid, headers=mode).json()
                 self.assertEqual(data["mode"], mode["X-Analysis-Mode"])
             self.assertEqual(self.client.get("/api/tasks/child", headers=PROFESSIONAL).status_code, 200)
+            self.assertEqual(memory.task_owner("child"), owner)
+            self.assertEqual(self.client.get("/api/conversations/" + flow_conversation,
+                                             headers=PROFESSIONAL).json()["mode"], "professional")
             self.assertEqual(self.client.get("/api/tasks/unknown", headers=LEGACY).status_code, 200)
             self.assertEqual(self.client.delete("/api/tasks/unknown", headers=STANDARD).status_code, 403)
             self.assertEqual(len(self.client.get("/api/conversations/" + mixed, headers=LEGACY).json()["messages"]), 2)

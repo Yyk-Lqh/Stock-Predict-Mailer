@@ -26,6 +26,7 @@ from ..plugins.errors import PluginError
 from ..private_knowledge.parsing import FORMATS as KNOWLEDGE_FORMATS
 from ..private_knowledge.sources import MAX_CONTENT, KnowledgeSources, segment_preview
 from .a2a import SESSION_COOKIE, A2AService, card
+from .account_profile import profile as account_profile
 from .forecast_preview import evaluate as forecast_evaluate
 from .forecast_preview import preview as forecast_preview
 from .forecast_views import detail as forecast_detail
@@ -121,6 +122,15 @@ def make_server(root, port=8767, master_key=None, market=None):
                 return engine.memory.owner(token)
             return engine.memory.local_knowledge_owner()
 
+        def validated_memory_owner(self, key):
+            if key:
+                try:
+                    return engine.memory.owner(key)
+                except ServiceError as error:
+                    if error.code != "FORBIDDEN":
+                        raise
+            return None
+
         def browser_memory_access(self):
             cookies = SimpleCookie(self.headers.get("Cookie", ""))
             saved = cookies.get(browser_memory_cookie)
@@ -132,16 +142,9 @@ def make_server(root, port=8767, master_key=None, market=None):
                     pass
             # Adopt the current tab's existing key when removing the manual UI.
             for key in (self.headers.get("X-Memory-Key", ""), saved_key):
-                if not key:
-                    continue
-                try:
-                    engine.memory.owner(key)
-                except ServiceError as error:
-                    if error.code != "FORBIDDEN":
-                        raise
-                else:
-                    return key
-            return engine.memory.create_owner()["key"]
+                if owner := self.validated_memory_owner(key):
+                    return {"key": key, "owner": owner}, True
+            return engine.memory.create_owner(), False
 
         def body(self):
             try:
@@ -230,6 +233,7 @@ def make_server(root, port=8767, master_key=None, market=None):
                 self.guard(method != "GET", a2a=path.startswith("/a2a/") or path == "/.well-known/agent-card.json")
                 if method == "GET" and path == "/api/session":
                     self.output({"csrf_token": csrf, "browser_memory_access": True, "workspace_id": workspace_id,
+                                 "owner": self.validated_memory_owner(self.headers.get("X-Memory-Key", "")),
                                  "temperature_note": "温度控制随机性，不是预测准确率或置信度；默认 0.2。"})
                     return
                 if method == "GET" and path == "/.well-known/agent-card.json":
@@ -253,8 +257,10 @@ def make_server(root, port=8767, master_key=None, market=None):
                     from .workflow_runtime import preview
                     from .workflow_wiring import issue
 
-                    if len(parts) >= 3 and parts[2] == "definitions":
+                    if parts[2:] not in (["catalog"], ["tools", "mcp"]):
                         require_mode(PROFESSIONAL, self.request_mode())
+
+                    if len(parts) >= 3 and parts[2] == "definitions":
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
                         route = parts[3:]
                         if not route and method == "GET":
@@ -347,7 +353,6 @@ def make_server(root, port=8767, master_key=None, market=None):
 
                         self.output(inspect(store, self.body().get("path")))
                     elif method == "POST" and parts[2:] == ["validate"]:
-                        require_mode(PROFESSIONAL, self.request_mode())
                         body = self.body()
                         try:
                             settings = engine.execution_settings(store.settings(), body.get("model_id"), body.get("tools"))
@@ -356,7 +361,6 @@ def make_server(root, port=8767, master_key=None, market=None):
                             issues = [issue(error.code, error.message)]
                         self.output({"issues": issues, "runnable": not any(item["severity"] == "error" for item in issues)})
                     elif method == "POST" and parts[2:] == ["preview"]:
-                        require_mode(PROFESSIONAL, self.request_mode())
                         body = self.body()
                         raw = body.get("request")
                         settings = store.settings()
@@ -371,7 +375,6 @@ def make_server(root, port=8767, master_key=None, market=None):
                             request = None
                         self.output(preview(spec, request, settings))
                     elif method == "GET" and parts[2:] == ["runs"]:
-                        require_mode(PROFESSIONAL, self.request_mode())
                         query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                         try:
                             before = int(query.get("before", [str(2**63 - 1)])[0])
@@ -411,7 +414,8 @@ def make_server(root, port=8767, master_key=None, market=None):
                     except ValueError:
                         raise ServiceError("INVALID_INPUT", "分页参数须为整数") from None
                     owner = engine.memory.owner(self.headers["X-Memory-Key"]) if self.headers.get("X-Memory-Key") else None
-                    self.output(forecast_listing(store, owner, before=before, limit=limit, state=query.get("state", ["all"])[0]))
+                    self.output(forecast_listing(store, owner, before=before, limit=limit,
+                                                 state=query.get("state", ["all"])[0], mode=self.request_mode()))
                     return
                 if kind == "knowledge":
                     owner = self.knowledge_owner()
@@ -540,13 +544,16 @@ def make_server(root, port=8767, master_key=None, market=None):
                 if kind in ("conversations", "memory"):
                     route = parts[2:]
                     if kind == "memory" and route == ["browser-access"] and method == "POST":
-                        key = self.browser_memory_access()
-                        self.output({"key": key}, browser_key=key)
+                        access, restored = self.browser_memory_access()
+                        self.output({**access, "restored": restored}, browser_key=access["key"])
                         return
                     if kind == "memory" and route == ["access"] and method == "POST":
                         self.output(engine.memory.create_owner(), 201)
                         return
                     owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                    if kind == "memory" and route == ["profile"] and method in ("GET", "PUT"):
+                        self.output(account_profile(engine.memory, owner, self.body() if method == "PUT" else None))
+                        return
                     mode = self.request_mode()
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                     paged_pending = kind == "memory" and route == ["pending"]
@@ -642,7 +649,7 @@ def make_server(root, port=8767, master_key=None, market=None):
                         workflow = payload.get("workflow")
                         graph = workflow.get("graph") if isinstance(workflow, dict) else None
                         token = self.headers.get("X-Memory-Key", "")
-                        scoped = payload.get("conversation_id") is not None or dataflow(graph) or (workflow is not None and token)
+                        scoped = bool(token) or payload.get("conversation_id") is not None or dataflow(graph)
                         owner = engine.memory.owner(token) if scoped else None
                         knowledge_graph = graph
                         if needs_knowledge(graph) and isinstance(workflow.get("debug"), str):

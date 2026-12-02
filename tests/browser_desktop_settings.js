@@ -9,7 +9,8 @@
   const prefix='桌面配置-'+Date.now();
   try {
     assert(innerWidth>760&&window.DesktopSettings,'Desktop settings not initialized');
-    document.querySelector('[data-view="settings"]').click();
+    $('account-toggle').click();
+    $('account-settings').click();
     await wait(()=>!document.querySelector('[data-view-pane="settings"]').hidden,'settings view');
     const defaultBefore=settings.default_model_id,modelsBefore=profiles.length;
     $('model-new').click();set('model-name',prefix);set('model-provider','mock','change');set('model-url','not-an-endpoint');

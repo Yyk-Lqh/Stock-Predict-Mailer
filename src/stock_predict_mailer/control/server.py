@@ -38,6 +38,8 @@ from .task_records import listing as task_records
 from .workflow_chat import WorkflowChat
 from .workflow_github import BODY_LIMIT as GITHUB_BODY_LIMIT
 from .workflow_github import GitHubIntegration
+from .workflow_report import render as render_workflow_report
+from .workflow_report import saved_result as saved_workflow_report_result
 from .workflow_schedule import WorkflowSchedule
 from .workflow_webhook import BODY_LIMIT as WEBHOOK_BODY_LIMIT
 from .workflow_webhook import WorkflowWebhook
@@ -674,16 +676,22 @@ def make_server(root, port=8767, master_key=None, market=None):
                         self.output(body)
                     elif method == "GET" and len(parts) == 4 and parts[3] in ("report", "analysis", "mail"):
                         task = store.task(parts[2])
+                        if parts[3] == "report" and task["status"]["state"] in ("failed", "canceled"):
+                            result = saved_workflow_report_result(store, task)
+                            self.output(render_workflow_report(store, task, result), content_type="text/html; charset=utf-8")
+                            return
                         if task["status"]["state"] != "completed" or not task["artifacts"]:
                             raise ServiceError("NOT_READY", "任务尚无正式报告")
                         result = task["artifacts"][0]["parts"][0]["data"]
                         if result.get("workflow_debug"):
                             raise ServiceError("NOT_READY", "单节点调试只提供运行记录")
-                        if "analysis" not in result and parts[3] != "mail":
-                            raise ServiceError("NOT_READY", "该任务只提供工作流输出和运行记录")
                         if parts[3] == "report":
-                            self.output(render(result["analysis"])[1].encode(), content_type="text/html; charset=utf-8")
+                            html = (render(result["analysis"])[1].encode() if "analysis" in result
+                                    else render_workflow_report(store, task, result))
+                            self.output(html, content_type="text/html; charset=utf-8")
                         elif parts[3] == "analysis":
+                            if "analysis" not in result:
+                                raise ServiceError("NOT_READY", "该任务只提供工作流输出和运行记录")
                             self.output(result["analysis"])
                         else:
                             mail = result.get("mail") or {"status": "not_requested"}

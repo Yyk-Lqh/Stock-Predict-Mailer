@@ -14,6 +14,7 @@ from .memory import LOCAL_KNOWLEDGE_OWNER
 from .modes import PROFESSIONAL, TASK_MODE_SQL
 from .workflow import STEP_ID, check_system_analysis, freeze, workflow_issues
 from .workflow_annotations import canvas_details
+from .workflow_report import SAVED_REPLY_SQL, report_kind
 from .workflow_values import bind_fields, dataflow, needs_knowledge, prepare
 from .workflow_wiring import WiringError, draft_graph, issue
 
@@ -385,7 +386,12 @@ class WorkflowChat:
                 SELECT graph_version FROM workflow_definitions WHERE owner=? GROUP BY graph_version
                 HAVING count(DISTINCT id)=1 AND min(id)=?""", (owner, flow_id))]
             rows = con.execute(f"""
-                SELECT t.rowid,t.body FROM tasks t LEFT JOIN memory_tasks m ON m.task=t.id
+                SELECT t.rowid,t.body,
+                    CASE WHEN json_extract(t.body,'$.status.state') IN ('failed','canceled')
+                        AND json_extract(t.body,'$.metadata.workflow.flow.id') IN ('stock-qa','stock-research')
+                    THEN EXISTS (SELECT 1 FROM task_events e WHERE e.task_id=t.id AND {SAVED_REPLY_SQL})
+                    ELSE 0 END
+                FROM tasks t LEFT JOIN memory_tasks m ON m.task=t.id
                 WHERE t.rowid<? AND (m.owner IS NULL OR m.owner=?) AND {TASK_MODE_SQL}='professional'
                   AND json_extract(t.body,'$.metadata.workflow.debug') IS NULL
                   AND json_extract(t.body,'$.contextId')=t.id
@@ -408,11 +414,11 @@ class WorkflowChat:
         if task_id:
             if not rows:
                 raise ServiceError("NOT_FOUND", "此流程没有对应运行")
-            return self.receipt(json.loads(rows[0][1]), detail=True)
-        return {"items": [self.receipt(json.loads(raw)) for _, raw in rows[:20]],
+            return self.receipt(json.loads(rows[0][1]), detail=True, saved_reply=bool(rows[0][2]))
+        return {"items": [self.receipt(json.loads(raw), saved_reply=bool(reply)) for _, raw, reply in rows[:20]],
                 "next_before": rows[19][0] if len(rows) > 20 else None}
 
-    def receipt(self, task, *, detail=False):
+    def receipt(self, task, *, detail=False, saved_reply=False):
         meta = task["metadata"]
         workflow, brief = meta["workflow"], meta.get("request", {})
         flow = workflow.get("flow") or {}
@@ -432,6 +438,8 @@ class WorkflowChat:
                   "started_at": workflow.get("started_at")}
         if "trigger" in flow:
             result["trigger"] = flow["trigger"]
+        if kind := report_kind(task, saved_reply=saved_reply):
+            result["report"] = kind
         if result["started_at"] and task["status"]["state"] in ("completed", "failed", "canceled"):
             started = datetime.fromisoformat(result["started_at"])
             result["duration_ms"] = max(0, round((datetime.fromisoformat(task["status"]["timestamp"]) - started).total_seconds() * 1000))

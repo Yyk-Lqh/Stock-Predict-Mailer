@@ -31,12 +31,12 @@ class StockWorkflowTests(unittest.TestCase):
         self.assertTrue(flow["builtin"] and flow["runnable"])
         self.assertEqual(flow["fields"], [])
         self.provider.actions = [json.dumps({"tool": "stock_daily_bars", "arguments": {"symbol": "600519.SH", "chart": True}}),
-                                 json.dumps({"final": "截至 2025-11-26，样例市场收盘价从 1480.5 升至 1490.0。"})]
+                                 json.dumps({"final": "截至 2025-11-26，样例市场收盘价从 1480.5 升至 1490.0。<script>reply</script>"})]
         candles = Mock(return_value=FIXTURE_BARS)
         adapter = SimpleNamespace(manifest=SimpleNamespace(label="样例市场", capabilities=["candles"]), candles=candles)
         resolve_plugin = registry.resolve
         with patch.object(registry, "resolve", side_effect=lambda name, kind: adapter if kind == "market_source" else resolve_plugin(name, kind)) as resolve:
-            task = self.run_flow(flow, "600519.SH 下一交易日怎么看？画图。")
+            task = self.run_flow(flow, "600519.SH 下一交易日怎么看？画图。<img src=x>")
             resolve.assert_any_call("market_tencent", "market_source")
         self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
         self.assertEqual(candles.call_args.args[0], "sh600519")
@@ -53,13 +53,30 @@ class StockWorkflowTests(unittest.TestCase):
         self.assertTrue(any(event.get("tool") == TOOL and event.get("status") == "completed" for event in events))
         receipt = self.client.get(f"{BASE}/{FLOW_ID}/runs/{task['id']}", headers=MODE).json()
         self.assertEqual(receipt["task"]["metadata"]["workflow"]["flow"]["revision"], flow["revision"])
+        report_path = f"/api/tasks/{task['id']}/report"
+        report = self.client.get(report_path, headers=MODE)
+        self.assertEqual(report.status_code, 200, report.text)
+        self.assertIn("text/html", report.headers["Content-Type"])
+        self.assertIn("1490.0", report.text)
+        self.assertIn("data:image/svg+xml", report.text)
+        self.assertIn("&lt;img src=x&gt;", report.text)
+        self.assertIn("&lt;script&gt;reply&lt;/script&gt;", report.text)
+        self.assertNotIn("<script>", report.text)
+        self.assertEqual(len(self.provider.requests), 2)
+        self.assertEqual(self.client.get(report_path, headers={"X-Analysis-Mode": "standard"}).status_code, 403)
+        self.access()
+        denied = self.client.get(report_path, headers=MODE)
+        self.assertEqual(denied.status_code, 403)
+        self.assertNotIn("1490.0", denied.text)
 
     def test_no_chart_without_request_and_no_market_access_for_invalid_symbols(self):
         profile = self.model("stock-qa")
         self.server.store.save_settings({**self.server.store.settings(), "default_model_id": profile["id"]})
         flow = self.flow()
-        for symbol, chart, result, called in (("bad-symbol", True, None, False), ("000001.SZ", True, {"status": "unavailable"}, True),
-                                               ("000001.SZ", False, {"status": "ok", "closes": FIXTURE_BARS}, True)):
+        for symbol, chart, result, called in (("bad-symbol", True, None, False),
+                ("000001.SZ", True, {"status": "unavailable", "reason": "样例无行情"}, True),
+                ("000001.SZ", False, {"status": "ok", "closes": FIXTURE_BARS,
+                                     "source": "样例行情源", "as_of": "2025-11-26"}, True)):
             with self.subTest(symbol=symbol):
                 self.provider.actions = [json.dumps({"tool": "stock_daily_bars", "arguments": {"symbol": symbol, "chart": chart}}),
                                          json.dumps({"final": "已读取本轮行情工具的回复。"})]
@@ -68,6 +85,15 @@ class StockWorkflowTests(unittest.TestCase):
                     self.assertEqual(market.called, called)
                 self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
                 self.assertFalse(any(event["kind"] == "chart" for event in self.events(task)))
+                report = self.client.get(f"/api/tasks/{task['id']}/report", headers=MODE)
+                self.assertEqual(report.status_code, 200, report.text)
+                self.assertIn("已读取本轮行情工具的回复", report.text)
+                self.assertNotIn("data:image/svg+xml", report.text)
+                if result:
+                    self.assertIn(symbol, report.text)
+                    self.assertIn(result.get("source") or result["reason"], report.text)
+                    if result.get("as_of"):
+                        self.assertIn(result["as_of"], report.text)
 
     def test_stream_displays_only_decoded_final_reply(self):
         profile = self.model("stock-reply-stream", capabilities=("stream",))

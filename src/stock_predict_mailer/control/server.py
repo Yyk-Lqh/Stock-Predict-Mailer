@@ -36,6 +36,7 @@ from .orchestrator import Orchestrator
 from .store import Store
 from .task_records import listing as task_records
 from .workflow_chat import WorkflowChat
+from .workflow_delivery import saved_receipt
 from .workflow_github import BODY_LIMIT as GITHUB_BODY_LIMIT
 from .workflow_github import GitHubIntegration
 from .workflow_report import render as render_workflow_report
@@ -694,7 +695,7 @@ def make_server(root, port=8767, master_key=None, market=None):
                                 raise ServiceError("NOT_READY", "该任务只提供工作流输出和运行记录")
                             self.output(result["analysis"])
                         else:
-                            mail = result.get("mail") or {"status": "not_requested"}
+                            mail = saved_receipt(result, task.get("metadata", {}).get("workflow")) or {"status": "not_requested"}
                             if mail.get("id"):
                                 service = MailService(store.root, store.settings()["mail"])
                                 try:
@@ -711,9 +712,10 @@ def make_server(root, port=8767, master_key=None, market=None):
                     elif method == "POST" and len(parts) == 5 and parts[3:] == ["mail", "resolve"]:
                         task = store.task(parts[2])
                         require_mode(task_mode(task), self.request_mode(write=True))
-                        if task["status"]["state"] != "completed":
+                        if task["status"]["state"] != "completed" or not task["artifacts"]:
                             raise ServiceError("NOT_READY", "任务尚未完成")
-                        mail = task["artifacts"][0]["parts"][0]["data"].get("mail") or {}
+                        result = task["artifacts"][0]["parts"][0]["data"]
+                        mail = saved_receipt(result, task.get("metadata", {}).get("workflow")) or {}
                         if not mail.get("id"):
                             raise ServiceError("NOT_FOUND", "任务无可管理邮件")
                         body = self.body()

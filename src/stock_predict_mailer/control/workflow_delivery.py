@@ -8,6 +8,15 @@ RECIPIENT = "mail_recipient"
 DIALOGS = (CONFIRM, RECIPIENT)
 
 
+def saved_receipt(result, workflow):
+    if result.get("mail"):
+        return result["mail"]
+    graph = (workflow or {}).get("graph") or {}
+    delivery_nodes = {node["id"] for node in graph.get("nodes", []) if node["data"].get("type") == "delivery"}
+    return next((item["receipt"] for item in result.get("workflow_outputs", [])
+                 if item.get("node") in delivery_nodes and isinstance(item.get("receipt"), dict)), None)
+
+
 def is_control(node):
     return node["type"] == "delivery" or node["type"] == "human" and node["config"].get("dialog") in DIALOGS
 

@@ -2699,12 +2699,16 @@ window.DesktopWorkbench = (() => {
   }
   async function openRecordedRun(flowId,id) {
     const scope=AnalysisMode.capture(), request=++recordRequest;
-    const matches=()=>request===recordRequest && AnalysisMode.current(scope) && definition?.id===flowId;
+    const matches=()=>request===recordRequest && AnalysisMode.current(scope) && definition?.id===flowId &&
+      document.body.dataset.view==='analysis' && document.body.classList.contains('workflow-mobile-canvas');
     try {
-      const run=await loadRun(id,scope);
-      if(matches() && run.value.metadata?.workflow?.flow?.id===flowId) {
-        showRun(run.value,run.events);
-        requestAnimationFrame(fitCanvas);
+      const endpoint='workflows/definitions/'+encodeURIComponent(flowId)+'/runs/'+encodeURIComponent(id);
+      const {task:value}=await api(endpoint,'GET',undefined,undefined,scope);
+      if(!matches())return;
+      const events=await loadRunEvents(id,scope);
+      if(matches()) {
+        showRun(value,events);
+        requestAnimationFrame(()=>{if(matches() && archivedId===id)fitCanvas();});
       }
     } catch(error){if(matches()) explainError(error);}
   }

@@ -12139,12 +12139,16 @@ window.DesktopWorkbench = (() => {
   }
   async function openRecordedRun(flowId,id) {
     const scope=AnalysisMode.capture(), request=++recordRequest;
-    const matches=()=>request===recordRequest && AnalysisMode.current(scope) && definition?.id===flowId;
+    const matches=()=>request===recordRequest && AnalysisMode.current(scope) && definition?.id===flowId &&
+      document.body.dataset.view==='analysis' && document.body.classList.contains('workflow-mobile-canvas');
     try {
-      const run=await loadRun(id,scope);
-      if(matches() && run.value.metadata?.workflow?.flow?.id===flowId) {
-        showRun(run.value,run.events);
-        requestAnimationFrame(fitCanvas);
+      const endpoint='workflows/definitions/'+encodeURIComponent(flowId)+'/runs/'+encodeURIComponent(id);
+      const {task:value}=await api(endpoint,'GET',undefined,undefined,scope);
+      if(!matches())return;
+      const events=await loadRunEvents(id,scope);
+      if(matches()) {
+        showRun(value,events);
+        requestAnimationFrame(()=>{if(matches() && archivedId===id)fitCanvas();});
       }
     } catch(error){if(matches()) explainError(error);}
   }
@@ -15101,10 +15105,7 @@ window.WorkflowChat = (() => {
       if (receipt.report === 'research' || hasResearchReport(task, entry.events)) actions.append(action('下载研究报告', () =>
         downloadResearchReport(id, scope(), () => matches(entry.flowId) && currentArticle.isConnected)));
       actions.append(button('查看执行版本', () => showDefinition({graph:task.metadata.workflow.graph, revision:receipt.version}, true)));
-      if (task.metadata.workflow.flow?.id === flow()?.id) actions.append(button('在画布查看本次运行',()=>{
-        const item=flow();
-        if(enterCanvas(item))window.DesktopWorkbench?.openRecordedRun(item.id,task.id);
-      }));
+      if (canOpenRunCanvas(entry)) actions.append(button('在画布查看本次运行', () => openRunCanvas(id)));
       if (!readonly && flow() && entry.input && !receipt.trigger && task.metadata.workflow.flow && ['failed','canceled'].includes(task.status.state)) {
         actions.append(button('重试此版本', () => send(entry)));
       }
@@ -15135,6 +15136,13 @@ window.WorkflowChat = (() => {
     else if (forceBottom || (!data.viewing && atEnd && !restore)) thread.scrollTop = thread.scrollHeight;
     else thread.scrollTop = restore ? (data.viewing ? 0 : thread.scrollHeight) : scroll;
     scheduleReplyFrame();
+  }
+  function canOpenRunCanvas({flowId, receipt}) {
+    return flow()?.id === flowId && (!receipt.flow_id || receipt.flow_id === flowId);
+  }
+  function openRunCanvas(id) {
+    const item = flow();
+    if (item && enterCanvas(item)) window.DesktopWorkbench?.openRecordedRun(item.id, id);
   }
   function renderHistory() {
     const data = state(), host = el('history'), ids = [...new Set([...data.ids.slice().reverse(), ...data.history])];

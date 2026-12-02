@@ -74,6 +74,7 @@ async function useMemoryKey(key) {
     $('conversation-id').value = '';
     sessionStorage.setItem('spm_memory_key', memoryKey);
     window.Workbench?.identityChanged();
+    window.WorkflowChat?.syncView();
   } catch (error) {
     memoryKey = previous;
     window.DesktopSessions?.identityChanged();

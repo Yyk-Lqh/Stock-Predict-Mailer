@@ -438,6 +438,8 @@ class WorkflowChat:
                   "started_at": workflow.get("started_at")}
         if "trigger" in flow:
             result["trigger"] = flow["trigger"]
+        if "entry" in flow:
+            result["entry"] = flow["entry"]
         if kind := report_kind(task, saved_reply=saved_reply):
             result["report"] = kind
         if result["started_at"] and task["status"]["state"] in ("completed", "failed", "canceled"):

@@ -75,6 +75,7 @@ async function useMemoryKey(key) {
     $('conversation-id').value = '';
     sessionStorage.setItem('spm_memory_key', memoryKey);
     window.Workbench?.identityChanged();
+    window.WorkflowChat?.syncView();
   } catch (error) {
     memoryKey = previous;
     window.DesktopSessions?.identityChanged();
@@ -8859,10 +8860,15 @@ window.WorkflowNodeUI = (() => {
     }
     return {read, loadFiles, issueAt};
   }
-  function humanAction(host, task, events, submit) {
+  function pendingInput(task, events) {
     if(task?.status.state!=='working')return;
     const request=events.findLast(event=>event.kind==='step' && event.status==='needs_input');
     if(!request || events.some(event=>event.seq>request.seq && event.kind==='step' && event.step===request.step))return;
+    return request;
+  }
+  function humanAction(host, task, events, submit) {
+    const request=pendingInput(task,events);
+    if(!request)return;
     const form=element('form','workflow-human-action');
     const dialog=request.dialog?element('dialog','plugin-dialog workflow-mail-dialog'):null;
     if(dialog)dialog.setAttribute('aria-label',request.label);
@@ -8922,7 +8928,7 @@ window.WorkflowNodeUI = (() => {
     queueMicrotask(()=>{if(dialog.isConnected && reopen.checkVisibility() && !dialog.open)dialog.showModal();});
   }
   return {groups, icon, modelChip, modelSettings, agentFeatures, llmOutputList, agentStrategies, toolBadge, label, appearance, isVariable, flowName, needsLibrary, knowledgeKinds, knowledgeCard, variableTypes, sourceTypes, branched, branchSummary, ports, inputPorts, outputs,
-    defaults, summary, settings, types, typeMatches, references, acceptsReference, upstream, edgeField, toolEvent, humanAction, runFields, scheduleDefaults, triggerLabel,
+    defaults, summary, settings, types, typeMatches, references, acceptsReference, upstream, edgeField, toolEvent, humanAction, pendingInput, runFields, scheduleDefaults, triggerLabel,
     entryKind, entryNames, githubEvents, startConfig, variableEditors, repeatKinds, requestKinds};
 })();
 
@@ -14111,7 +14117,8 @@ window.WorkflowChat = (() => {
   const directoryActive = () => directoryRoot && !directoryRoot.hidden;
   const flow = () => flows.get(current);
   const path = (id, suffix = '') => endpoint + '/' + encodeURIComponent(id) + suffix;
-  const matches = id => active() && id === current;
+  const readRun = (url, context) => api(url, 'GET', undefined, AbortSignal.timeout(8000), context);
+  const matches = id => active() && identity === memoryKey && id === current;
   const duration = ms => ms == null ? '' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒';
 
   function button(label, click, className = 'btn tiny') {
@@ -14716,13 +14723,14 @@ window.WorkflowChat = (() => {
   }
   function renderFeedback() {
     const item = flow(), data = state();
-    const running = data.ids.some(id => runs.get(id)?.task && !terminal(runs.get(id).task.status.state));
+    const running = hasActiveRun(data);
     el('feedback').textContent = data.error || failedCatalog || (data.pending
       ? '提交尚未确认。可用原提交标识恢复。' : !item ? '请选择一个流程。'
       : !canChat(item) ? '此版本由自动触发入口执行，可在画布测试和查看运行记录。'
-      : !item.runnable ? item.reason : running ? '此流程正在处理上一条需求。' : '');
-    el('feedback').classList.toggle('warn', Boolean(data.error || failedCatalog || (item && !item.runnable)));
-    el('send').disabled = !canChat(item) || !item.runnable || Boolean(catalogRequest || data.waiting || data.pending || running);
+      : !item.runnable ? item.reason : !data.historyChecked ? (data.historyError || '正在确认此流程的运行状态…')
+      : running ? '此流程正在处理上一条需求。' : '');
+    el('feedback').classList.toggle('warn', Boolean(data.error || failedCatalog || data.historyError || (item && !item.runnable)));
+    el('send').disabled = !canChat(item) || !item.runnable || Boolean(catalogRequest || data.waiting || data.pending || !data.historyChecked || running);
     el('message').disabled = !canChat(item);
     el('resume').hidden = !data.pending || data.waiting;
     el('edit').hidden = !item || (item.runnable && !data.issues?.length);
@@ -14737,6 +14745,13 @@ window.WorkflowChat = (() => {
     if (!runs.has(id)) runs.set(id, {id, flowId, events:new Map(), cursor:0, task:null, error:''});
     return runs.get(id);
   }
+  function hasActiveRun(data) {
+    return data.ids.some(id => {
+      const entry = runs.get(id);
+      return !entry?.unavailable && !terminal(entry?.receipt?.status.state);
+    });
+  }
+  const conversationRun = receipt => !receipt.trigger && receipt.entry !== 'canvas';
   function accept(receipt, flowId) {
     const entry = runState(receipt.id, flowId);
     if (entry.flowId !== flowId) return entry;
@@ -14752,12 +14767,13 @@ window.WorkflowChat = (() => {
   }
   function receiptOf(task) {
     const spec = task.metadata.workflow, info = spec.flow || {};
-    return {id:task.id, task, status:task.status, input:info.input, choices:info.choices, trigger:info.trigger, version:info.revision || spec.version,
+    return {id:task.id, task, status:task.status, input:info.input, choices:info.choices, trigger:info.trigger, entry:info.entry, flow_id:info.id, version:info.revision || spec.version,
       started_at:spec.started_at, summary:info.input?.message || task.metadata.request?.subject || '分析运行'};
   }
   async function send(retryEntry = null) {
     const id = current, item = flow(), data = state();
-    if (!canChat(item) || data.waiting || data.viewing || catalogRequest || (!data.pending && !item.runnable)) return;
+    if (!canChat(item) || data.waiting || data.viewing || catalogRequest ||
+        (!data.pending && (!item.runnable || !data.historyChecked || hasActiveRun(data)))) return;
     stopSpeech();
     if (!data.pending) {
       try {
@@ -14809,36 +14825,43 @@ window.WorkflowChat = (() => {
     }
   }
   async function loadHistory(id, append = false) {
+    if (!id) return;
     const data = state(id), context = scope();
     if (data.historyPending) return data.historyPending;
     const base = append ? '?before=' + data.cursor : '';
     data.historyPending = (async () => {
       try {
-        const page = await api(path(id, '/runs') + base, 'GET', undefined, undefined, context);
+        const page = await readRun(path(id, '/runs') + base, context);
         if (context.key !== memoryKey) return;
-        data.history = [...new Set([...(append ? data.history : []), ...page.items.map(item => item.id)])];
-        page.items.forEach(item => accept(item, id));
+        const items = page.items.filter(item => !deletedRecords.has(item.id));
+        data.history = [...new Set([...(append ? data.history : []), ...items.map(item => item.id)])];
+        items.forEach(item => accept(item, id));
+        const activeIds = items.filter(item => item.flow_id === id && conversationRun(item) &&
+          !terminal(runs.get(item.id).receipt.status.state)).map(item => item.id).reverse();
+        data.ids = [...new Set([...data.ids, ...activeIds])].slice(-20);
+        if (!append) data.historyChecked = true;
         data.cursor = page.next_before; data.historyError = '';
+        if (activeIds.length) persist(id);
       } catch (error) {
         if (context.key === memoryKey) data.historyError = error.message;
       }
     })();
     await data.historyPending;
     data.historyPending = null;
-    if (matches(id)) renderHistory();
+    if (matches(id)) { renderThread(); renderHistory(); renderFeedback(); schedule(0); }
   }
   async function loadRun(id, flowId) {
     const entry = runState(id, flowId), context = scope();
     if (entry.loading) return entry.loading;
     entry.loading = (async () => {
       try {
-        const receipt = await api(path(flowId, '/runs/' + encodeURIComponent(id)), 'GET', undefined, undefined, context);
-        if (context.key !== memoryKey || receipt.id !== id || (receipt.flow_id && receipt.flow_id !== flowId)) return;
+        const receipt = await readRun(path(flowId, '/runs/' + encodeURIComponent(id)), context);
+        if (context.key !== memoryKey || deletedRecords.has(id) || receipt.id !== id || (receipt.flow_id && receipt.flow_id !== flowId)) return;
         accept(receipt, flowId);
         let page;
         do {
-          page = await api('tasks/'+encodeURIComponent(id)+'/events?after='+entry.cursor, 'GET', undefined, undefined, context);
-          if (context.key !== memoryKey) return;
+          page = await readRun('tasks/'+encodeURIComponent(id)+'/events?after='+entry.cursor, context);
+          if (context.key !== memoryKey || deletedRecords.has(id)) return;
           for (const event of page.events) {
             entry.events.set(event.seq, event); entry.cursor = Math.max(event.seq, entry.cursor);
           }
@@ -14860,21 +14883,17 @@ window.WorkflowChat = (() => {
     return entry.loading;
   }
   async function watch() {
-    const id = current;
+    const id = current, key = memoryKey;
     if (!matches(id) || !id || document.hidden) return;
-    const data = state(id), ids = data.viewing ? [data.viewing] : data.ids;
-    const pending = ids.filter(tid => {
-      const entry = runs.get(tid);
-      return !entry?.unavailable && (!entry?.task || !terminal(entry.task.status.state) || !entry.drained);
-    });
-    await Promise.all(pending.map(tid => loadRun(tid, id)));
-    if (matches(id) && pending.some(tid => {
-      const entry = runs.get(tid);
-      return !entry?.unavailable && (!entry?.task || !terminal(entry.task.status.state) || !entry.drained);
-    })) {
-      const delay = pending.some(tid => runs.get(tid)?.task?.status.state !== 'needs_input') ? 300 : 650;
-      schedule(pending.some(tid => runs.get(tid)?.error) ? 2300 : delay);
-    }
+    const data = state(id), ids = new Set([...data.ids, ...(data.viewing ? [data.viewing] : [])]);
+    const needsRead = entry => !entry.unavailable && (!entry.task || !terminal(entry.task.status.state) || !entry.drained);
+    const entries = [...ids].map(tid => runState(tid, id)).filter(needsRead);
+    await Promise.all(entries.map(entry => loadRun(entry.id, id)));
+    if (!matches(id) || key !== memoryKey) return;
+    const pending = entries.filter(needsRead);
+    if (!pending.length) return;
+    const waiting = pending.every(entry => WorkflowNodeUI.pendingInput(entry.task, [...entry.events.values()]));
+    schedule(pending.some(entry => entry.error) ? 2300 : waiting ? 2000 : 300);
   }
   function schedule(delay = 650) { clearTimeout(timer); timer = setTimeout(watch, delay); }
   function resume(id) {
@@ -15086,7 +15105,10 @@ window.WorkflowChat = (() => {
       bubble.append(params);
     }
     currentArticle.append(bubble);
-    if (entry.error) text(currentArticle, 'p', '读取或操作中断 · ' + entry.error, 'warn');
+    if (entry.error) {
+      text(currentArticle, 'p', '读取或操作中断 · ' + entry.error, 'warn');
+      if (!entry.unavailable) currentArticle.append(button('重新读取进度', () => schedule(0)));
+    }
     if (!task) return currentArticle;
     entry.animateReplies ??= !readonly && !terminal(task.status.state);
     const version = receipt.version?.slice(0, 10) || '旧版本';
@@ -15096,15 +15118,20 @@ window.WorkflowChat = (() => {
     text(head, 'span', '版本 '+version, 'wfchat-version');
     if(receipt.trigger)text(head,'span',WorkflowNodeUI.triggerLabel(receipt.trigger),'wfchat-meta');
     text(head, 'time', shortTime(receipt.started_at || task.status.timestamp), 'wfchat-meta');
-    if (!readonly && !terminal(task.status.state)) {
+    const interactive = !terminal(task.status.state) && (!readonly || conversationRun(receipt));
+    if (interactive) {
       const stop = button('取消运行', () => cancel(entry)); stop.disabled = Boolean(entry.canceling); head.append(stop);
     }
     progress.append(head);
     const data = task.artifacts?.[0]?.parts?.[0]?.data;
     const analysis = data?.analysis, replies = collectReplies(entry, data);
     trace(entry, progress, opened, [...replies.values()].some(reply => reply.partial));
-    if(!readonly)WorkflowNodeUI.humanAction(progress,task,[...entry.events.values()].sort((a,b)=>a.seq-b.seq),
-      values=>api('tasks/'+encodeURIComponent(id)+'/continue','POST',values,undefined,scope()));
+    if(interactive)WorkflowNodeUI.humanAction(progress,task,[...entry.events.values()].sort((a,b)=>a.seq-b.seq),
+      async values=>{
+        const result = await api('tasks/'+encodeURIComponent(id)+'/continue','POST',values,undefined,scope());
+        if (matches(entry.flowId)) schedule(0);
+        return result;
+      });
     for (const [key, reply] of replies) renderReply(entry, progress, key, reply, readonly);
     if (!analysis) for (const event of entry.events.values()) {
       if (event.kind !== 'chart' || !event.svg) continue;
@@ -15242,7 +15269,8 @@ window.WorkflowChat = (() => {
       if (id === focusedId) (focused.dataset.run ? row : more).focus({preventScroll:true});
     }
     if (ids.length && data.historyError) text(host,'p',data.historyError,'warn wfchat-aside-note');
-    el('more').hidden = !data.cursor;
+    el('more').hidden = !data.cursor && !data.historyError;
+    el('more').textContent = data.historyError && !data.cursor ? '重新读取运行记录' : '加载更早的运行';
   }
   function render() { renderCurrentFlow(); renderForm(); renderThread({restore:true}); renderHistory(); }
 
@@ -15415,7 +15443,7 @@ window.WorkflowChat = (() => {
     el('choose').onclick = choose;
     el('edit').onclick = () => enterCanvas(flow());
     el('resume').onclick = () => send();
-    el('more').onclick = () => loadHistory(current, true);
+    el('more').onclick = () => loadHistory(current, Boolean(state().cursor));
     el('live').onclick = () => { state().viewing = ''; persist(); renderThread({restore:true}); renderFeedback(); renderHistory(); schedule(0); };
     el('message').oninput = () => { state().draft.message = el('message').value; persist(); };
     el('form').onsubmit = event => { event.preventDefault(); send(); };

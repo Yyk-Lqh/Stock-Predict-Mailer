@@ -444,6 +444,7 @@ function showView(name) {
   window.ConsoleNavigation?.viewChanged(name);
   if (name === 'overview') window.ConsoleGuide?.load();
   if (name === 'records') window.DesktopRecords?.view(previous !== name);
+  window.ProfilePage?.view(name === 'profile');
   window.ToolsCenter?.view(name);
 }
 function showPanel(id) {
@@ -454,7 +455,7 @@ const AccountMenu = (() => {
   const trigger = $('account-toggle'), menu = $('account-menu');
   const items = [...menu.querySelectorAll('[role="menuitem"]')];
   const editor = $('account-profile'), form = editor.querySelector('form');
-  const file = form.querySelector('input[type="file"]'), save = form.querySelector('[type="submit"]');
+  const name = $('account-display-name'), file = $('account-image'), save = form.querySelector('[type="submit"]');
   const remove = $('account-remove'), dismiss = $('account-profile-close'), status = $('account-profile-status');
   const preview = form.querySelector('.account-face');
   const opened = () => menu.matches(':popover-open');
@@ -545,25 +546,30 @@ const AccountMenu = (() => {
 
   const current = key => editor.open && key === memoryKey;
   const visibleAvatar = () => draft === undefined ? profile?.avatar : draft;
+  const nameChanged = () => name.value.trim() !== (profile?.custom_name || '');
   function renderEditor(message = '') {
-    draw(preview, profile?.name, visibleAvatar());
-    $('account-name').textContent = profile?.name || '本机用户';
+    const displayName = name.value.trim() || (profile?.custom_name ? '本机用户' : profile?.name) || '本机用户';
+    draw(preview, displayName, visibleAvatar());
+    $('account-name').textContent = displayName;
     status.textContent = message;
-    file.disabled = busy || !profile;
-    save.disabled = busy || draft === undefined;
+    name.disabled = file.disabled = busy || !profile;
+    save.disabled = busy || !profile || (draft === undefined && !nameChanged());
+    name.setCustomValidity([...name.value.trim()].length > 40 ? '显示名称最多 40 个字符。' : '');
     remove.disabled = busy || !visibleAvatar();
     dismiss.disabled = busy;
   }
-  async function showProfile() {
+  async function showProfileEditor() {
     const key = memoryKey, request = refresh();
-    draft = undefined; busy = !profile; file.value = '';
+    draft = undefined; busy = !profile; file.value = ''; name.value = profile?.custom_name || '';
     renderEditor(busy ? '正在读取个人资料…' : '');
     editor.showModal();
     await request;
     if (!current(key)) return;
+    if (busy) name.value = profile?.custom_name || '';
     busy = false;
     renderEditor(profile ? '' : fetchError || '当前工作区身份尚未就绪。');
   }
+  name.oninput = () => renderEditor();
   file.onchange = async () => {
     const image = file.files[0], key = memoryKey;
     if (!image) return;
@@ -584,7 +590,7 @@ const AccountMenu = (() => {
       const candidate = new Image(); candidate.src = url;
       await candidate.decode();
       if (current(key)) draft = {mime: image.type, data: url.split(',')[1]};
-      message = '已生成预览，请保存头像。';
+      message = '已生成预览，请保存资料。';
     } catch (_) { message = '无法读取这张图片，请换一张重试。'; }
     if (current(key)) { busy = false; renderEditor(message); }
   };
@@ -595,27 +601,31 @@ const AccountMenu = (() => {
   form.onsubmit = async event => {
     event.preventDefault();
     if (save.disabled) return;
-    const key = memoryKey;
-    busy = true; renderEditor('正在保存头像…');
+    const key = memoryKey, change = {};
+    if (nameChanged()) change.name = name.value;
+    if (draft !== undefined) change.avatar = draft;
+    busy = true; renderEditor('正在保存资料…');
     let message;
     try {
-      const value = await api('memory/profile', 'PUT', {avatar: draft}, AbortSignal.timeout(8000), {key});
+      const value = await api('memory/profile', 'PUT', change, AbortSignal.timeout(8000), {key});
       if (!current(key)) return;
-      profile = value; draft = undefined;
+      profile = value; draft = undefined; name.value = value.custom_name;
       draw(trigger, value.name, value.avatar);
-      message = value.avatar ? '头像已保存。' : '头像已移除。';
+      window.ProfilePage?.identity(value);
+      message = Object.hasOwn(change, 'name') ? '个人资料已保存。' : value.avatar ? '头像已保存。' : '头像已移除。';
     } catch (error) { message = '保存失败。' + error.message; }
     if (current(key)) { busy = false; renderEditor(message); }
   };
   dismiss.onclick = () => editor.close();
   editor.oncancel = event => { if (busy) event.preventDefault(); };
   const exit = $('account-exit');
-  editor.onclose = exit.onclose = () => window.ConsoleNavigation.focusEntry(trigger);
+  editor.onclose = () => { if ($('profile-edit').checkVisibility()) $('profile-edit').focus(); };
+  exit.onclose = () => window.ConsoleNavigation.focusEntry(trigger);
   const settingsPage = panel => window.ConsoleNavigation.navigate('settings', {panel, focus: true});
   const guidePage = () => window.ConsoleNavigation.navigate('overview', {focus: true});
-  const entries = [showProfile, () => settingsPage('models'), () => settingsPage('appearance'), guidePage, () => exit.showModal()];
+  const entries = [() => window.ConsoleNavigation.navigate('profile', {focus: true}), () => settingsPage('models'), () => settingsPage('appearance'), guidePage, () => exit.showModal()];
   items.forEach((item, index) => { item.onclick = () => { close(); entries[index](); }; });
-  return {close, refresh};
+  return {close, refresh, draw, showProfileEditor};
 })();
 
 function openToolsFallback(kind, cause) {

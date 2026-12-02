@@ -91,7 +91,7 @@
     <svg aria-hidden="true" viewBox="0 0 24 24"><path id="account-person" d="M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 20a8 6 0 0 1 16 0"/></svg>
   </button>
   <div id="account-menu" class="canvas-context-menu" popover="auto" role="menu" aria-label="账号菜单">
-    <button type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#account-person"/></svg>个人资料</button>
+    <button type="button" id="account-personal" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#account-person"/></svg>个人资料</button>
     <button type="button" id="account-settings" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h6m4 0h6M4 17h10m4 0h2M10 4v6m4 4v6"/></svg>设置</button>
     <button type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 15a8 8 0 1 1-11-11 7 7 0 0 0 11 11Z"/></svg>个性化</button>
     <button type="button" id="account-guide" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.2 1.8c-1 .8-1.7 1.2-1.7 2.7m0 3h.01"/></svg>使用指引</button>
@@ -104,16 +104,18 @@
 
 <dialog id="account-profile" class="plugin-dialog account-dialog" aria-labelledby="account-profile-title">
   <form class="stack">
-    <h2 id="account-profile-title">个人资料</h2>
+    <h2 id="account-profile-title">编辑个人资料</h2>
     <div class="actions">
       <span class="account-face" aria-hidden="true"><img alt="" hidden><span hidden></span><svg viewBox="0 0 24 24"><use href="#account-person"/></svg></span>
       <strong id="account-name">本机用户</strong>
     </div>
-    <label class="field"><span>选择头像图片</span><input type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="account-image-hint"></label>
+    <label class="field"><span>显示名称</span><input id="account-display-name" autocomplete="nickname" placeholder="留空使用本机默认名称" aria-describedby="account-name-hint"></label>
+    <small id="account-name-hint" class="hint">最多 40 个字符，普通模式和专业模式共享。</small>
+    <label class="field"><span>选择头像图片</span><input id="account-image" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="account-image-hint"></label>
     <small id="account-image-hint" class="hint">PNG、JPEG 或 WebP，最大 512 KiB。</small>
     <p id="account-profile-status" class="hint" role="status"></p>
     <div class="actions">
-      <button type="submit" class="btn primary" disabled>保存头像</button>
+      <button type="submit" class="btn primary" disabled>保存资料</button>
       <button type="button" id="account-remove" class="btn" disabled>移除头像</button>
       <button type="button" id="account-profile-close" class="btn">关闭</button>
     </div>
@@ -428,6 +430,44 @@
     </section>
   </section>
 
+  <section class="view profile-page" data-view-pane="profile" hidden aria-labelledby="profile-heading">
+    <div class="profile-top">
+      <h1 id="profile-heading" tabindex="-1">个人资料</h1>
+      <button type="button" class="btn" data-console-link="settings">打开设置</button>
+    </div>
+    <header class="profile-hero">
+      <span class="profile-avatar account-face" aria-hidden="true"><img alt="" hidden><span hidden></span><svg viewBox="0 0 24 24"><use href="#account-person"/></svg></span>
+      <div class="profile-identity">
+        <p class="profile-scope">本机工作区</p>
+        <h2 id="profile-display-name">本机用户</h2>
+        <p id="profile-identity-status" class="hint" role="status"></p>
+      </div>
+      <button type="button" id="profile-edit" class="btn primary" disabled>编辑资料</button>
+    </header>
+    <section class="profile-activity" aria-labelledby="profile-activity-heading">
+      <div class="profile-activity-head">
+        <div>
+          <h2 id="profile-activity-heading">任务活动</h2>
+          <p class="hint"><span id="profile-activity-mode"></span> · 最近 28 天 · 按任务更新时间（UTC）</p>
+        </div>
+        <button type="button" class="btn" data-console-link="records">查看任务记录</button>
+      </div>
+      <p class="hint" id="profile-activity-status" role="status"></p>
+      <div id="profile-activity-content" hidden>
+        <dl class="profile-metrics">
+          <div><dt>任务总数</dt><dd id="profile-task-total"></dd></div>
+          <div><dt>已完成</dt><dd id="profile-task-completed"></dd></div>
+          <div><dt>进行中</dt><dd id="profile-task-running"></dd></div>
+          <div><dt>活跃天数</dt><dd id="profile-task-days"></dd></div>
+        </dl>
+        <div class="profile-timeline" id="profile-timeline" hidden>
+          <ol id="profile-activity-days" role="list" aria-label="每日更新的任务数"></ol>
+          <div class="profile-timeline-dates hint"><time id="profile-activity-start"></time><time id="profile-activity-end"></time></div>
+        </div>
+      </div>
+    </section>
+  </section>
+
   <section class="view settings-page" data-view-pane="settings" hidden>
     <aside class="settings-side" aria-label="设置分类">
       <h1 id="settings-heading" tabindex="-1">设置</h1>
@@ -435,6 +475,7 @@
       <nav id="settings-nav" class="settings-nav" aria-label="设置分类">
         <div class="settings-nav-group">
           <p>账号与界面</p>
+          <button type="button" data-console-link="profile" data-keywords="账号 头像 名称 昵称 任务活动">个人资料</button>
           <button type="button" data-panel="appearance" data-summary="选择当前浏览器使用的主题。" data-keywords="个性化 界面 浅色 深色 主题">外观</button>
         </div>
         <div class="settings-nav-group">

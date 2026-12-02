@@ -3,7 +3,7 @@ window.ConsoleNavigation = (() => {
   const rail = $('sidebar'), drawer = $('sidebar-toggle'), main = $('main-content');
   const sessions = $('session-menu'), summary = sessions.querySelector('summary');
   const tooltip = $('rail-tooltip'), narrow = matchMedia('(max-width: 640px)');
-  const pages = new Set(['analysis', 'knowledge', 'records', 'memory', 'tools', 'settings', 'overview']);
+  const pages = new Set(['analysis', 'knowledge', 'records', 'memory', 'tools', 'settings', 'profile', 'overview']);
   const surfaces = {'workflow-chat': 'chat', 'workflow-catalog': 'directory', 'workflow-canvas': 'canvas'};
   const workflowRoutes = {chat: 'workflow-chat', directory: 'workflow-catalog', canvas: 'workflow-canvas'};
   const modes = {standard: 'hall', professional: 'focus', legacy: 'legacy'};
@@ -105,13 +105,14 @@ window.ConsoleNavigation = (() => {
       'workflow-catalog': $('workflow-canvas-nav'),
       'workflow-canvas': $('workflow-canvas-nav'),
       settings: $('account-settings'),
+      profile: $('account-personal'),
       overview: $('account-guide')
     }[route] || rail.querySelector(`[data-view="${route}"]`);
-    for (const item of rail.querySelectorAll('[data-view], #workflow-chat-nav, #workflow-canvas-nav, #account-settings, #account-guide')) {
+    for (const item of rail.querySelectorAll('[data-view], #workflow-chat-nav, #workflow-canvas-nav, #account-settings, #account-personal, #account-guide')) {
       if (item === selected) item.setAttribute('aria-current', 'page');
       else item.removeAttribute('aria-current');
     }
-    $('account-toggle').classList.toggle('account-page-active', route === 'settings' || route === 'overview');
+    $('account-toggle').classList.toggle('account-page-active', ['settings', 'profile', 'overview'].includes(route));
   }
   function commit(value, replace = false, panel = null) {
     const nextHash = '#' + value, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
@@ -128,6 +129,7 @@ window.ConsoleNavigation = (() => {
       'workflow-chat': $('workflow-chat-thread'),
       'workflow-catalog': document.querySelector('.workflow-catalog'),
       settings: $('settings-heading'),
+      profile: $('profile-heading'),
       overview: $('guide-heading')
     }[value] || main;
     target?.focus({preventScroll: true});

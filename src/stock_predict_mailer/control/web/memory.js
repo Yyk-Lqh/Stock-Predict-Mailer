@@ -4,7 +4,7 @@ window.ConsoleNavigation = (() => {
   const rail = $('sidebar'), drawer = $('sidebar-toggle'), main = $('main-content');
   const sessions = $('session-menu'), summary = sessions.querySelector('summary');
   const tooltip = $('rail-tooltip'), narrow = matchMedia('(max-width: 640px)');
-  const pages = new Set(['analysis', 'knowledge', 'records', 'memory', 'tools', 'settings', 'overview']);
+  const pages = new Set(['analysis', 'knowledge', 'records', 'memory', 'tools', 'settings', 'profile', 'overview']);
   const surfaces = {'workflow-chat': 'chat', 'workflow-catalog': 'directory', 'workflow-canvas': 'canvas'};
   const workflowRoutes = {chat: 'workflow-chat', directory: 'workflow-catalog', canvas: 'workflow-canvas'};
   const modes = {standard: 'hall', professional: 'focus', legacy: 'legacy'};
@@ -106,13 +106,14 @@ window.ConsoleNavigation = (() => {
       'workflow-catalog': $('workflow-canvas-nav'),
       'workflow-canvas': $('workflow-canvas-nav'),
       settings: $('account-settings'),
+      profile: $('account-personal'),
       overview: $('account-guide')
     }[route] || rail.querySelector(`[data-view="${route}"]`);
-    for (const item of rail.querySelectorAll('[data-view], #workflow-chat-nav, #workflow-canvas-nav, #account-settings, #account-guide')) {
+    for (const item of rail.querySelectorAll('[data-view], #workflow-chat-nav, #workflow-canvas-nav, #account-settings, #account-personal, #account-guide')) {
       if (item === selected) item.setAttribute('aria-current', 'page');
       else item.removeAttribute('aria-current');
     }
-    $('account-toggle').classList.toggle('account-page-active', route === 'settings' || route === 'overview');
+    $('account-toggle').classList.toggle('account-page-active', ['settings', 'profile', 'overview'].includes(route));
   }
   function commit(value, replace = false, panel = null) {
     const nextHash = '#' + value, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
@@ -129,6 +130,7 @@ window.ConsoleNavigation = (() => {
       'workflow-chat': $('workflow-chat-thread'),
       'workflow-catalog': document.querySelector('.workflow-catalog'),
       settings: $('settings-heading'),
+      profile: $('profile-heading'),
       overview: $('guide-heading')
     }[value] || main;
     target?.focus({preventScroll: true});
@@ -279,6 +281,69 @@ window.SettingsNavigation = (() => {
     if (group) show(group === 'defaults' ? 'settings' : group);
   }
   return {resolve, show, reveal, clearSearch};
+})();
+
+window.ProfilePage = (() => {
+  const modes = {standard: '普通模式', professional: '专业模式', legacy: '历史兼容模式'};
+  const face = document.querySelector('.profile-avatar'), edit = $('profile-edit');
+  const identityStatus = $('profile-identity-status'), activityStatus = $('profile-activity-status');
+  const content = $('profile-activity-content');
+  const chart = $('profile-activity-days');
+  let controller;
+
+  function identity(value, missing = '暂时无法读取个人资料。') {
+    AccountMenu.draw(face, value?.name, value?.avatar);
+    $('profile-display-name').textContent = value?.name || '本机用户';
+    identityStatus.textContent = value ? '资料仅在本机工作区显示' : missing;
+    edit.disabled = !value;
+  }
+  function render(value) {
+    const days = value.days;
+    const counts = days.map(day => day.count);
+    const total = counts.reduce((sum, count) => sum + count, 0);
+    const peak = Math.max(...counts, 1);
+    $('profile-task-total').textContent = total;
+    $('profile-task-completed').textContent = value.completed;
+    $('profile-task-running').textContent = value.running;
+    $('profile-task-days').textContent = counts.filter(Boolean).length;
+    chart.replaceChildren(...days.map(day => {
+      const label = `${day.date} · ${day.count} 个任务`;
+      const bar = document.createElement('li');
+      bar.title = label;
+      bar.setAttribute('aria-label', label);
+      bar.style.setProperty('--activity-height', `${Math.round(100 * day.count / peak)}%`);
+      bar.toggleAttribute('data-empty', day.count === 0);
+      return bar;
+    }));
+    for (const [id, day] of [['profile-activity-start', days[0]], ['profile-activity-end', days.at(-1)]]) {
+      $(id).dateTime = day.date;
+      $(id).textContent = day.date;
+    }
+    $('profile-timeline').hidden = !total;
+    content.hidden = false;
+    activityStatus.textContent = total ? '' : '这段时间暂无任务记录。';
+  }
+  function view(visible) {
+    controller?.abort();
+    if (!visible) return;
+    controller = new AbortController();
+    const scope = AnalysisMode.capture(), signal = controller.signal;
+    const current = () => !signal.aborted && AnalysisMode.current(scope);
+    identity(null, '正在读取个人资料…');
+    AccountMenu.refresh().then(value => { if (current()) identity(value); });
+    $('profile-activity-mode').textContent = modes[scope.mode];
+    content.hidden = true;
+    if (!scope.key) {
+      activityStatus.textContent = '工作区身份尚未就绪。';
+      return;
+    }
+    activityStatus.textContent = '正在读取任务活动…';
+    api('memory/profile/activity', 'GET', undefined, AbortSignal.any([signal, AbortSignal.timeout(8000)]), scope)
+      .then(value => { if (current()) render(value); })
+      .catch(() => { if (current()) activityStatus.textContent = '任务活动读取失败，重新打开此页可重试。'; });
+  }
+  edit.onclick = AccountMenu.showProfileEditor;
+  return {view, identity};
 })();
 
 async function refreshMemory() {
@@ -1335,7 +1400,7 @@ window.Workbench = (() => {
     else if (previous !== 'analysis' && AnalysisMode.read('ui')) restoreUI(AnalysisMode.read('ui'));
     else if (displayed && !document.body.classList.contains('report-dismissed') && !$('report-open').disabled) inspector(true);
     if (name === 'knowledge') window.KnowledgeUI?.load();
-    const titles = {records: '任务记录', settings: '设置', memory: '记忆', knowledge: '知识库', overview: '使用指引', tools: '工具中心'};
+    const titles = {records: '任务记录', settings: '设置', profile: '个人资料', memory: '记忆', knowledge: '知识库', overview: '使用指引', tools: '工具中心'};
     $('workspace-title').textContent = titles[name] || $('analysis-title').textContent;
   }
   function saveFile(value, filename) {

@@ -461,9 +461,22 @@
           <div><dt>活跃天数</dt><dd id="profile-task-days"></dd></div>
         </dl>
         <div class="profile-timeline" id="profile-timeline" hidden>
+          <label class="field profile-day-picker"><span>按日期查看任务</span><select id="profile-day-picker" aria-controls="profile-day-section"></select></label>
           <ol id="profile-activity-days" role="list" aria-label="每日更新的任务数"></ol>
           <div class="profile-timeline-dates hint"><time id="profile-activity-start"></time><time id="profile-activity-end"></time></div>
         </div>
+        <section class="profile-day-section" id="profile-day-section" aria-labelledby="profile-day-heading" hidden>
+          <div class="section-head">
+            <h3 id="profile-day-heading"></h3>
+            <span class="hint" id="profile-day-count" role="status"></span>
+          </div>
+          <p class="hint" id="profile-day-status" role="status"></p>
+          <div class="task-list" id="profile-day-list"></div>
+          <div class="actions">
+            <button type="button" class="btn" id="profile-day-retry" hidden>重试</button>
+            <button type="button" class="btn" id="profile-day-more" hidden>载入更多任务</button>
+          </div>
+        </section>
       </div>
     </section>
   </section>

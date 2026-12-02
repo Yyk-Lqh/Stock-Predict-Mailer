@@ -257,8 +257,10 @@ def make_server(root, port=8767, master_key=None, market=None):
                     from .workflow_runtime import preview
                     from .workflow_wiring import issue
 
-                    if len(parts) >= 3 and parts[2] == "definitions":
+                    if parts[2:] not in (["catalog"], ["tools", "mcp"]):
                         require_mode(PROFESSIONAL, self.request_mode())
+
+                    if len(parts) >= 3 and parts[2] == "definitions":
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
                         route = parts[3:]
                         if not route and method == "GET":
@@ -351,7 +353,6 @@ def make_server(root, port=8767, master_key=None, market=None):
 
                         self.output(inspect(store, self.body().get("path")))
                     elif method == "POST" and parts[2:] == ["validate"]:
-                        require_mode(PROFESSIONAL, self.request_mode())
                         body = self.body()
                         try:
                             settings = engine.execution_settings(store.settings(), body.get("model_id"), body.get("tools"))
@@ -360,7 +361,6 @@ def make_server(root, port=8767, master_key=None, market=None):
                             issues = [issue(error.code, error.message)]
                         self.output({"issues": issues, "runnable": not any(item["severity"] == "error" for item in issues)})
                     elif method == "POST" and parts[2:] == ["preview"]:
-                        require_mode(PROFESSIONAL, self.request_mode())
                         body = self.body()
                         raw = body.get("request")
                         settings = store.settings()
@@ -375,7 +375,6 @@ def make_server(root, port=8767, master_key=None, market=None):
                             request = None
                         self.output(preview(spec, request, settings))
                     elif method == "GET" and parts[2:] == ["runs"]:
-                        require_mode(PROFESSIONAL, self.request_mode())
                         query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                         try:
                             before = int(query.get("before", [str(2**63 - 1)])[0])

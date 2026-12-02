@@ -686,6 +686,10 @@ class ConsoleAPITests(unittest.TestCase):
         self.assertIsNone(profile["avatar"])
         data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEYQAAAAASUVORK5CYII="
         avatar = {"mime": "image/png", "data": data}
+        with self.server.store.db() as con:
+            con.execute("INSERT INTO state VALUES (?,?)", ("account_profile:" + first["owner"],
+                        self.server.engine.memory.seal(avatar).decode()))
+        self.assertEqual(self.client.get(path, headers=owner).json(), {**profile, "avatar": avatar})
         refused = self.client.put(path, headers={**owner, "X-CSRF-Token": ""}, json={"avatar": avatar})
         self.assertEqual(refused.status_code, 403)
         saved = self.client.put(path, headers=owner, json={"avatar": avatar})
@@ -698,13 +702,18 @@ class ConsoleAPITests(unittest.TestCase):
                         {"mime": [], "data": data},
                         {"mime": "image/png", "data": b64encode(b"x" * (512 * 1024 + 1)).decode()}):
             self.assertEqual(self.client.put(path, headers=owner, json={"avatar": invalid}).status_code, 400)
-        self.assertEqual(self.client.put(path, headers=owner, json={"name": "another name"}).status_code, 400)
+        for invalid in (None, "line\nbreak", "股" * 41):
+            self.assertEqual(self.client.put(path, headers=owner, json={"name": invalid}).status_code, 400)
+        updated = self.client.put(path, headers=owner, json={"name": "  研究员  "}).json()
+        self.assertEqual(updated, {**saved.json(), "name": "研究员", "custom_name": "研究员"})
+        self.assertEqual(self.client.get(path, headers={**owner, "X-Analysis-Mode": "professional"}).json(), updated)
         other = self.client.post("/api/memory/access").json()["key"]
         separate = self.client.get(path, headers={"X-Memory-Key": other}).json()
         self.assertNotEqual(separate["name"], profile["name"])
         self.assertIsNone(separate["avatar"])
-        self.assertEqual(self.client.get(path, headers=owner).json(), saved.json())
-        self.assertEqual(self.client.put(path, headers=owner, json={"avatar": None}).json(), profile)
+        self.assertEqual(self.client.get(path, headers=owner).json(), updated)
+        self.assertEqual(self.client.put(path, headers=owner, json={"avatar": None}).json(), {**updated, "avatar": None})
+        self.assertEqual(self.client.put(path, headers=owner, json={"name": ""}).json(), profile)
         self.assertEqual(self.client.get(path, headers=owner).json(), profile)
 
     def test_disconnected_client_response_closes_without_second_response(self):

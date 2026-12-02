@@ -107,8 +107,8 @@ class WorkflowChat:
                     PRIMARY KEY(owner, flow));
             """)
 
-    def system(self):
-        spec = freeze({"mode": "system", "key": "system"}, self.engine, self.store.settings())
+    def system(self, settings=None):
+        spec = freeze({"mode": "system", "key": "system"}, self.engine, self.store.settings() if settings is None else settings)
         return {"id": "system", "mode": "system", "name": "系统分析流程", "description": "校验预测与事实，汇集分析依据并生成报告。",
                 "revision": spec["version"], "graph_version": spec["version"], "graph": spec["graph"], "inputs": DEFAULT_INPUTS}
 
@@ -142,7 +142,14 @@ class WorkflowChat:
             enabled = dict(con.execute("SELECT flow,revision FROM workflow_schedules WHERE owner=? AND next_at IS NOT NULL", (owner,)))
             hooks = dict(con.execute("SELECT flow,revision FROM workflow_webhooks WHERE owner=? AND enabled=1", (owner,)))
             subscriptions = dict(con.execute("SELECT flow,revision FROM workflow_integrations WHERE owner=? AND enabled=1", (owner,)))
-        flows = [self.system(), *(json.loads(row[0]) for row in rows), *(build() for build in BUILTIN_DEFINITIONS.values())]
+        settings = self.store.settings()
+        flows = [self.system(settings), *(json.loads(row[0]) for row in rows), *(build() for build in BUILTIN_DEFINITIONS.values())]
+        try:
+            settings = self.engine.execution_settings(settings, model, tools)
+        except ServiceError as error:
+            choice_error = error.message
+        else:
+            choice_error = None
         for flow in flows:
             flow["chat_start"] = workflow_entry.kind(flow["graph"]) == "manual"
             if flow["id"] in enabled:
@@ -154,7 +161,9 @@ class WorkflowChat:
             try:
                 if flow.get("draft_edits"):
                     raise WiringError([issue("NODE_DRAFT", "请先保存节点参数", node=node) for node, _ in flow["draft_edits"]])
-                settings = self.engine.execution_settings(self.store.settings(), model, tools)
+                if choice_error:
+                    flow.update(runnable=False, reason=choice_error)
+                    continue
                 if flow["mode"] == "system":
                     check_system_analysis(self.engine, settings)
                 else:

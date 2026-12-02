@@ -48,6 +48,16 @@ class WorkflowChatTests(unittest.TestCase):
     def history(self, flow):
         return self.client.get(f"{BASE}/{flow['id']}/runs", headers=MODE).json()["items"]
 
+    def test_catalog_shares_one_settings_snapshot_between_definitions(self):
+        self.access()
+        for index in range(5):
+            self.save(f"目录测试 {index}")
+        with patch.object(self.server.store, "settings", wraps=self.server.store.settings) as settings:
+            response = self.client.get(BASE, headers=MODE)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(response.json()["items"]), 8)
+        self.assertEqual(settings.call_count, 1)
+
     def test_standalone_professional_run_binds_supplied_owner(self):
         request = {"prediction": MockPredictionAdapter().fetch(),
                    "workflow": {"mode": "custom", "key": "standalone-owner", "graph": graph()}}

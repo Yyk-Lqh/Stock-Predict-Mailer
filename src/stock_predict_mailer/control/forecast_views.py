@@ -2,6 +2,7 @@
 from ..agent_service.contracts import ServiceError, decode, utcnow
 from ..agent_service.forecast_archive import KEY, MAX_READ, ForecastArchive
 from ..agent_service.input_evidence import canonical
+from .modes import TASK_MODE_SQL
 
 MAX_BODY = 2 * 1024 * 1024
 MAX_RESPONSE = 2 * 1024 * 1024
@@ -73,15 +74,17 @@ def bounded(value):
     return value
 
 
-def listing(store, owner=None, *, before=2**63 - 1, limit=20, state="all"):
+def listing(store, owner=None, *, before=2**63 - 1, limit=20, state="all", mode=None):
     if (type(before) is not int or not 0 <= before <= 2**63 - 1 or type(limit) is not int or not 1 <= limit <= 50
             or state not in ("all", "pending", "due", "evaluated")):
         fail("INVALID_INPUT", "预测列表分页或状态无效")
     reader, items, seen = Reader(store), [], set()
     with store.db() as con:
-        rows = con.execute("SELECT t.rowid,t.id FROM tasks t LEFT JOIN memory_tasks m ON m.task=t.id "
-                           "WHERE t.rowid<? AND (m.owner IS NULL OR m.owner=?) ORDER BY t.rowid DESC LIMIT ?",
-                           (before, owner, limit + 1)).fetchall()
+        rows = con.execute(f"""SELECT t.rowid,t.id FROM tasks t LEFT JOIN memory_tasks m ON m.task=t.id
+                           WHERE t.rowid<? AND (m.owner IS NULL OR m.owner=?)
+                           AND (? IS NULL OR {TASK_MODE_SQL}=?)
+                           ORDER BY t.rowid DESC LIMIT ?""",
+                           (before, owner, mode, mode, limit + 1)).fetchall()
         for _, tid in rows[:limit]:
             key = reader.key(con, tid)
             if key is None or key in seen:

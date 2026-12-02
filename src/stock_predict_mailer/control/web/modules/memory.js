@@ -61,28 +61,31 @@ async function refreshMemory() {
   window.Workbench?.sessions().catch(error => notice(error.message, true));
 }
 
-async function useMemoryKey(key) {
-  window.DesktopPoll?.stop();
-  window.DesktopSessions?.identityChanged();
-  window.ForecastUI?.identityChanged();
-  window.DesktopRecords?.identityChanged();
-  const previous = memoryKey;
-  memoryKey = key;
-  try {
-    await refreshMemory();
-    currentTask = null;
-    $('conversation-id').value = '';
-    sessionStorage.setItem('spm_memory_key', memoryKey);
-    window.Workbench?.identityChanged();
-    window.WorkflowChat?.syncView();
-  } catch (error) {
-    memoryKey = previous;
-    window.DesktopSessions?.identityChanged();
-    window.DesktopRecords?.identityChanged();
-    await refreshMemory();
-    window.DesktopPoll?.resume();
-    throw error;
+async function useMemoryKey(key, {owner, adoptLegacy = false} = {}) {
+  const outgoing = AnalysisMode.capture();
+  const changing = key !== memoryKey;
+  if (key && !owner) {
+    const session = await api('session', 'GET', undefined, undefined, {...outgoing, key, mode:undefined});
+    if (session.owner === null) throw new Error('需要有效的记忆访问密钥');
+    if (!session.owner) await api('memory/settings', 'GET', undefined, undefined, {...outgoing, key});
+    owner = session.owner;
   }
+  if (!AnalysisMode.sameOwner(outgoing)) return;
+  if (changing) {
+    window.Workbench?.saveIdentityState();
+    window.DesktopWorkbench?.saveIdentityState?.();
+    window.MailRecipients?.close();
+  }
+  window.DesktopPoll?.stop();
+  memoryKey = key;
+  if (!await AnalysisMode.setIdentity(key, {owner, adoptLegacy})) return;
+  sessionStorage.setItem('spm_memory_key', memoryKey);
+  window.DesktopWorkbench?.restoreWorkspace({reset:changing});
+  if (changing) await window.Workbench?.identityChanged();
+  AccountMenu.refresh();
+  await refreshMemory();
+  window.WorkflowChat?.syncView();
+  if (changing && AnalysisMode.capture().key === key) window.ConsoleNavigation?.identityChanged();
 }
 
 let browserMemoryReady;
@@ -103,19 +106,18 @@ function ensureBrowserMemory() {
       const session = await api('session');
       csrf = session.csrf_token;
       AnalysisMode.configure(session.workspace_id);
-      window.DesktopWorkbench?.restoreWorkspace();
       if (!session.browser_memory_access) {
         // Older servers read static files from disk but need restarting to add new API routes.
         if (!memoryKey) throw new Error(memoryRestartHint);
-        await refreshMemory();
+        await useMemoryKey(memoryKey, {owner:session.owner, adoptLegacy:true});
         showMemoryStatus('已打开当前标签页的记忆。重启控制台后，新标签页也能自动恢复。', true);
         return;
       }
       const restore = () => api('memory/browser-access', 'POST');
       // Coordinate the first visit if the same workspace opens in several tabs.
       const access = await (navigator.locks ? navigator.locks.request('spm-browser-memory', restore) : restore());
-      if (access.key === memoryKey) await refreshMemory();
-      else await useMemoryKey(access.key);
+      const adoptLegacy = access.key === memoryKey || access.restored === true;
+      await useMemoryKey(access.key, {owner:access.owner, adoptLegacy});
       showMemoryStatus('');
     })().catch(error => {
       browserMemoryReady = null;

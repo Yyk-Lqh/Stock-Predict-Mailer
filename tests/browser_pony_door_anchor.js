@@ -2,7 +2,7 @@
 (async()=>{
   if(location.port!=='8768')throw Error('Use the disposable fixture');
   window.__doorAnchorCheck={state:'running'};
-  document.querySelector('.nav [data-view="analysis"]').click();
+  document.querySelector('.rail-nav [data-view="analysis"]').click();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   PonyOffice.reset('door-anchor-check',false);
   PonyOffice.sync({id:'door-anchor-check',status:{state:'working'}},[{seq:1,kind:'step',step:'prediction',status:'running',label:'门口位置验收 · 模拟任务'}]);

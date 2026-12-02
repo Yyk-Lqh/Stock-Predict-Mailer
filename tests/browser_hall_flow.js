@@ -3,7 +3,7 @@
   const assert=(ok,label)=>{if(!ok)throw Error(label);};
   assert(location.port==='8768','Use disposable fixture');window.__hallFlow={state:'running'};
   const wait=async fn=>{for(let i=0;i<220;i++){if(await fn())return;await new Promise(resolve=>setTimeout(resolve,100));}throw Error('Timed out');};
-  await wait(()=>window.PonyOffice?.hall&&window.AnalysisInput);document.querySelector('.nav [data-view=analysis]').click();
+  await wait(()=>window.PonyOffice?.hall&&window.AnalysisInput);document.querySelector('.rail-nav [data-view=analysis]').click();
   const hall=PonyOffice.hall;
   assert(hall.data.market.demo&&document.querySelector('.market-mode').textContent.includes('演示'),'unconnected wall identifies demo');
   document.querySelector('.market-ticker-toggle').click();assert(document.querySelector('.market-wall').classList.contains('ticker-paused'),'ticker pause');

@@ -69,19 +69,37 @@ window.DesktopWorkbench = (() => {
   };
 
   let root = null, focus = null, feedback = null, task = null, pane = 'progress';
-  let navFocus = null, navHall = null, modeSwitch = null, navCollapse = null, origin = null, mode = 'focus', expiry = null, expiresAt = 0;
+  const modeSwitch = $('rail-modes');
+  let origin = null, mode = 'focus', expiry = null, expiresAt = 0;
   let disconnected = false, sampling = false, selected = 'prediction', graph = defaultGraph(), savedGraph = clone(graph), dirty = false;
   let history = [], redoHistory = [], message = '', canvasPan = defaultCanvasPan(), canvasZoom = .72, canvasDrag = null, composerParent = null;
   const runtime = {taskId: null, states: new Map(), details: new Map(), events: []};
   let archivedId = null, debugNode = null;
   let definition = null, lastRun = null, lastRunRequest = 0, lastRunTimer, recordRequest = 0, blankCanvas = false;
   let workspaceLoaded = false, hasViewport = false;
-  const read = key => AnalysisMode.read(key, professional);
-  const write = (key, value) => AnalysisMode.write(key, value, professional);
+  const read = (key, scope = professional) => AnalysisMode.read(key, scope);
+  const write = (key, value, scope = professional) => AnalysisMode.write(key, value, scope);
   const canvasKey = key => definition ? [key, definition.id, definition.revision].join('.') : blankCanvas ? key+'.blank' : key;
   const nodeRunKey = () => definition ? 'node-run-ids.'+definition.id : canvasKey('node-run-ids');
-  function restoreWorkspace() {
-    if (workspaceLoaded) return;
+  const canvasVisible = () => AnalysisMode.active() === professional && document.body.dataset.view === 'analysis' &&
+    document.body.classList.contains('workflow-mobile-canvas');
+  const submissions = new Map();
+  function saveIdentityState() {
+    if (!workspaceLoaded) return;
+    canvasUI?.flush();
+    persistDraft(); persistUI(); closeDialogs();
+  }
+  function restoreWorkspace({reset = false} = {}) {
+    if (workspaceLoaded && !reset) return;
+    if (reset) {
+      closeDialogs(); closeNodePicker(); canvasUI?.reset();
+      clearArchive(); clearTimeout(validationTimer); ++validationRequest;
+      task=null; disconnected=false; runtime.taskId=null; runtime.events=[];
+      runtime.states.clear(); runtime.details.clear();
+      runtimeStamp=null; checkedGraph=null; diagnostics=[];
+      submitKey=submitBody=null; submissions.clear();
+      databaseFiles=mcpTools=null; databaseScan={scope:'common',directory:''};
+    }
     workspaceLoaded = true;
     AnalysisMode.importLegacy('active-mode', 'shared', 'stock_predict_mailer.desktop.view.v1', value => value === 'hall' ? 'standard' : professional);
     AnalysisMode.importLegacy('workflow', professional, legacyWorkflowKey);
@@ -94,7 +112,7 @@ window.DesktopWorkbench = (() => {
     restoreCanvas();
     const initial = AnalysisMode.read('active-mode', 'shared') || (desktop.matches ? professional : 'standard');
     AnalysisMode.activate(initial);
-    setMode(initial === professional ? 'focus' : 'hall', {boot:true});
+    setMode(initial === professional ? 'focus' : 'hall', {boot:true,read:false});
     if (focus) { updateWorkspaceTabs(); update(); }
   }
 
@@ -130,9 +148,6 @@ window.DesktopWorkbench = (() => {
       }
     } catch (_) { /* Invalid or unavailable local storage keeps system defaults. */ }
   }
-
-  const NAV_ICONS = {'new-analysis': '+', analysis: '⌂', knowledge: '▦', records: '▤', overview: '?', settings: '⚙', tools: '✦', memory: '◌'};
-  const navCollapsed = () => { try { return localStorage.getItem('stock_predict_mailer.desktop.nav.collapsed.v1') === '1'; } catch (_) { return false; } };
 
   const put = (id, value) => { const node = $(id); if (node && node.textContent !== value) node.textContent = value; };
   const safeProfiles = () => { try { return profiles; } catch (_) { return []; } };
@@ -715,7 +730,7 @@ window.DesktopWorkbench = (() => {
     return {definition, graph:safeGraph(customCopy()), edits:safeDraftEdits(),source:graph};
   }
   function useDefinition(value, {empty=false} = {}) {
-    if (!focus) return false;
+    if (!focus || AnalysisMode.active() !== professional) return false;
     canvasUI?.reset();closeNodePicker();
     persistDraft(); persistUI(); clearArchive();
     definition = value;blankCanvas=empty;lastRun=null;++lastRunRequest;
@@ -747,9 +762,9 @@ window.DesktopWorkbench = (() => {
     write(canvasKey('workflow'), savedGraph);
     dirty=changed || JSON.stringify(safeDraftEdits())!==JSON.stringify(snapshot.edits);
     persistDraft(); persistUI(); saveCanvasViewport();
-    setMessage((value.draft?'已保存流程草稿 · ':'已保存可运行版本 · ')+value.revision.slice(0,8)
-      +(dirty?' · 当前编辑含后续改动':''));
-    update();
+    message=(value.draft?'已保存流程草稿 · ':'已保存可运行版本 · ')+value.revision.slice(0,8)
+      +(dirty?' · 当前编辑含后续改动':'');
+    if (canvasVisible()) {setMessage(message);update();}
     return !dirty;
   }
   function restoreDefault() {
@@ -1608,6 +1623,7 @@ window.DesktopWorkbench = (() => {
     let task=created;
     while(['submitted','working'].includes(task.status.state) && Date.now()<until && AnalysisMode.current(scope)) {
       await new Promise(resolve=>setTimeout(resolve,450));
+      if (!AnalysisMode.current(scope)) break;
       task=await api('tasks/'+encodeURIComponent(created.id),'GET',undefined,undefined,scope);
     }
     const result=task.artifacts?.[0]?.parts?.[0]?.data?.workflow_outputs?.[0]?.value;
@@ -2224,7 +2240,7 @@ window.DesktopWorkbench = (() => {
     const archive=showingRun(), value=shownTask();
     const latest=lastRun?.node===node?.id && lastRun?.kind===node?.data.type?lastRun:null;
     const record=archive && value?{value,events:archived?archivedEvents:runtime.events}:latest?.record;
-    const stamp=[archive,node?.id,record?.value?.id,record?.value?.status?.state,record?.events.at(-1)?.seq,!record&&latest?.pending,latest?.error].join('|');
+    const stamp=[archive,canvasVisible(),node?.id,record?.value?.id,record?.value?.status?.state,record?.events.at(-1)?.seq,!record&&latest?.pending,latest?.error].join('|');
     const variant=$('desktop-workflow-inspector').dataset.variant;
     const modelRun=['agent','classifier'].includes(variant);
     const logicRun=variant==='branch', knowledgeRun=variant==='knowledge', reviewRun=['human','output','template','code','data','repeat','request','list'].includes(variant);
@@ -2261,8 +2277,15 @@ window.DesktopWorkbench = (() => {
     const result=output?.summary ?? info.output;
     const usedModel=events.findLast(event=>event.kind==='model' && event.model_id);
     const search=events.findLast(event=>event.kind==='knowledge_search');
-    NodeUI.humanAction(host,record.value,events,values=>api('tasks/'+encodeURIComponent(record.value.id)+'/continue',
-      'POST',values,undefined,AnalysisMode.capture()));
+    if (canvasVisible()) {
+      const scope=AnalysisMode.capture(), runId=record.value.id;
+      NodeUI.humanAction(host,record.value,events,values=>{
+        if(!AnalysisMode.current(scope) || !canvasVisible() || !host.isConnected ||
+           (showingRun()?shownTask()?.id:lastRun?.record?.value?.id)!==runId)
+          throw Error('请重新打开本次运行后确认。');
+        return api('tasks/'+encodeURIComponent(runId)+'/continue','POST',values,undefined,scope);
+      });
+    }
     if(compactRun) {
       const final=events.findLast(event=>event.kind==='agent_iteration' && event.action==='final');
       const attempt=events.findLast(event=>event.kind==='model_attempt' && event.usage);
@@ -2502,7 +2525,7 @@ window.DesktopWorkbench = (() => {
   }
   function runVariableCanvas() {
     if (document.querySelector('[data-workflow-run-form][open]')) return;
-    const snapshot=canvasSnapshot(), scope=AnalysisMode.capture(), runKey=nodeRunKey();
+    const snapshot=canvasSnapshot(), scope=AnalysisMode.capture(), runKey=nodeRunKey(), receiptKey=canvasKey('submitted-run');
     const start=snapshot.graph.nodes.find(node=>node.data.type==='input');
     const saved=definition?.fields && !dirty ? definition : null;
     const draftKey=canvasKey('run-input'), draft=read(draftKey) || {};
@@ -2523,7 +2546,7 @@ window.DesktopWorkbench = (() => {
     });
     knowledge.onchange=()=>inputs.loadFiles(true);
     function persist() {
-      write(draftKey,{message:form.elements.message.value,knowledge:knowledge.value,values});
+      write(draftKey,{message:form.elements.message.value,knowledge:knowledge.value,values},scope);
     }
     form.oninput=persist;
     dialog.querySelector('[data-close]').onclick=()=>dialog.close();
@@ -2532,9 +2555,9 @@ window.DesktopWorkbench = (() => {
     form.onsubmit=async event=>{
       event.preventDefault();
       const submit=form.querySelector('[type=submit]');submit.disabled=true;
-      const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition &&
-        document.body.classList.contains('workflow-mobile-canvas');
+      const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition && canvasVisible();
       try {
+        if (!dialog.open || !ownsCanvas()) return;
         const parameters=inputs.read();
         const choices={model_id:AnalysisMode.read('model'),...(AnalysisMode.read('tools')?{tools:AnalysisMode.tools()}: {})};
         const request={message:form.elements.message.value.trim(),parameters,...choices};
@@ -2544,13 +2567,18 @@ window.DesktopWorkbench = (() => {
         const payload=saved?{...request,key,revision:saved.revision,conversation:false}:{...request,workflow:{mode:'custom',key,graph:snapshot.graph}};
         status.textContent='正在提交…';
         const context={...scope,knowledgeScope:knowledge.value};
+        const submission=Symbol();
+        submissions.set(receiptKey,submission);
         const created=await api(endpoint,'POST',payload,undefined,context);
-        if (!saved && scope.key===memoryKey) rememberRun(created.id,runKey);
-        if (!ownsCanvas())return;
+        if (!AnalysisMode.sameOwner(scope) || taskMode(created)!==professional) return;
+        rememberRun(created.id,runKey,scope);
+        if (submissions.get(receiptKey)!==submission) return;
+        submissions.delete(receiptKey);
+        if (!ownsCanvas()) { queueSubmittedRun(created.id,receiptKey,scope); return; }
         dialog.close();
         showRun(created,[]);
         setMessage('本次结果与进度见右侧面板');
-        requestAnimationFrame(()=>{if(archivedId===created.id)fitCanvas();});
+        requestAnimationFrame(()=>{if(ownsCanvas() && archivedId===created.id)fitCanvas();});
         scheduleArchive(0);
       } catch(error){
         status.textContent=error.message;
@@ -2569,7 +2597,7 @@ window.DesktopWorkbench = (() => {
   function workflowPayload(request) {
     if(AnalysisMode.active()!==professional) return {};
     if(pendingIssues().length){showIssues();throw Error('请提交节点参数后再运行');}
-    const serialized=JSON.stringify([request,graph,request.knowledge_query && window.KnowledgeUI?.scope()]);
+    const serialized=JSON.stringify([request,graph,request.knowledge_query && window.KnowledgeUI?.taskScope()]);
     if(submitBody!==serialized){submitBody=serialized;submitKey=crypto.randomUUID();}
     return {workflow:graphSubmission(submitKey)};
   }
@@ -2646,7 +2674,7 @@ window.DesktopWorkbench = (() => {
   async function loadRunEvents(id, scope, previousEvents=[]) {
     const events=[];
     let after=previousEvents.at(-1)?.seq ?? 0;
-    for(;;) {
+    while (AnalysisMode.current(scope)) {
       const page=await api(`tasks/${encodeURIComponent(id)}/events?after=${after}`,'GET',undefined,undefined,scope);
       events.push(...page.events);
       if(page.events.length<100) break;
@@ -2654,7 +2682,13 @@ window.DesktopWorkbench = (() => {
     }
     return events.length ? previousEvents.concat(events) : previousEvents;
   }
-  const rememberRun=(id,key)=>write(key,[id,...(read(key)||[]).filter(value=>value!==id)].slice(0,24));
+  function rememberRun(id,key,scope = professional) {
+    write(key,[id,...(read(key,scope)||[]).filter(value=>value!==id)].slice(0,24),scope);
+  }
+  function queueSubmittedRun(id,key,scope,nodeId) {
+    write(key,{id,nodeId},scope);
+    if (canvasVisible() && canvasKey('submitted-run')===key) resumeWorkspace();
+  }
   async function loadLastRun({refresh=false} = {}) {
     const node=nodeById(selected);
     if (!node || showingRun() || !inspectorOpen || inspectorTab!=='runtime' || AnalysisMode.active()!==professional) return;
@@ -2743,9 +2777,9 @@ window.DesktopWorkbench = (() => {
   function scheduleArchive(delay = 700) {
     clearTimeout(archiveTimer);
     const id = archivedId, scope = AnalysisMode.capture();
-    if (!id || scope.mode !== professional || workSurface !== 'run') return;
+    if (!id || !canvasVisible() || workSurface !== 'run') return;
     const poll = setTimeout(async () => {
-      const matching=()=>poll===archiveTimer && AnalysisMode.current(scope) && archivedId===id && workSurface==='run';
+      const matching=()=>poll===archiveTimer && AnalysisMode.current(scope) && canvasVisible() && archivedId===id && workSurface==='run';
       if(!matching())return;
       try {
         const run = await loadRun(id,scope,archivedEvents);
@@ -2837,9 +2871,9 @@ window.DesktopWorkbench = (() => {
     try {form.elements.request.value=JSON.stringify(NodeUI.isVariable(graph) ?
       {message:'',parameters:{},model_id:AnalysisMode.read('model')} : currentTestInput(),null,2);
     } catch(_){form.elements.request.value='{}';}
-    const inputKey = canvasKey('debug-input.' + node.id), runKey=nodeRunKey(), debugGraph=graph;
+    const inputKey = canvasKey('debug-input.' + node.id), runKey=nodeRunKey(), debugGraph=graph, receiptKey=canvasKey('submitted-run');
     form.elements.request.value = read(inputKey) ?? form.elements.request.value;
-    form.elements.request.oninput = () => write(inputKey, form.elements.request.value);
+    form.elements.request.oninput = () => write(inputKey, form.elements.request.value,scope);
     debugNode = node.id;
     let currentId=null, frozenKey=null, previous=null;
     const ownsDebug=()=>AnalysisMode.current(scope) && dialog.open && graph===debugGraph && archivedId===currentId && showingRun();
@@ -2852,13 +2886,21 @@ window.DesktopWorkbench = (() => {
     form.onsubmit=async event=>{
       event.preventDefault();const submit=form.querySelector('[type=submit]');submit.disabled=true;
       try {
-        if(graph!==debugGraph || !AnalysisMode.current(scope))throw Error('画布或工作区已切换，请重新打开单节点调试。');
+        if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open || !canvasVisible())
+          throw Error('画布或工作区已切换，请重新打开单节点调试。');
         const raw=JSON.parse(form.elements.request.value), text=form.elements.request.value;
         if(previous!==text){previous=text;frozenKey=crypto.randomUUID();}
+        const submission=Symbol();
+        submissions.set(receiptKey,submission);
         const created=await api('tasks','POST',{...raw,workflow:graphSubmission(frozenKey,node.id)},undefined,scope);
-        if (scope.key !== memoryKey) return;
-        rememberRun(created.id,runKey);
-        if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open)return;
+        if (!AnalysisMode.sameOwner(scope) || taskMode(created)!==professional) return;
+        rememberRun(created.id,runKey,scope);
+        if (submissions.get(receiptKey)!==submission) return;
+        submissions.delete(receiptKey);
+        if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open || !canvasVisible()) {
+          queueSubmittedRun(created.id,receiptKey,scope,node.id);
+          return;
+        }
         clearArchive();
         currentId=archivedId=created.id;enterRunSurface();debugNode=null;persistUI();
         cancel.disabled=false;status.textContent='调试执行中';
@@ -2876,7 +2918,7 @@ window.DesktopWorkbench = (() => {
       finally{submit.disabled=false;cancel.disabled=true;}
     };
     dialog.onclose=()=>{
-      write(inputKey, form.elements.request.value);
+      write(inputKey, form.elements.request.value,scope);
       if (AnalysisMode.current(scope)) debugNode=null;
       if (currentId && archivedId===currentId && AnalysisMode.active() === professional && !archived) scheduleArchive(0);
       dialog.remove();
@@ -3550,39 +3592,22 @@ window.DesktopWorkbench = (() => {
     if (inCanvas && dock.parentElement !== focus) { focus.append(dock); dock.classList.add('desktop-canvas-composer'); }
     if (!inCanvas && dock.parentElement === focus) { composerParent.parent.insertBefore(dock, composerParent.next && composerParent.next.parentElement === composerParent.parent ? composerParent.next : null); dock.classList.remove('desktop-canvas-composer'); }
   }
-  function installNavIcons() {
-    for (const button of document.querySelectorAll('.nav button')) {
-      const glyph = button === navFocus ? '◇' : button === navHall ? '▣' : NAV_ICONS[button.dataset.view || button.id];
-      if (!glyph) continue;
-      const label = button.textContent.trim();
-      button.title ||= label;
-      if (!button.hasAttribute('aria-label')) button.setAttribute('aria-label', label);
-      const icon = document.createElement('span');
-      icon.className = 'desktop-nav-icon';
-      icon.setAttribute('aria-hidden', 'true');
-      icon.textContent = glyph;
-      button.prepend(icon);
-    }
-  }
-
-  function setNavCollapsed(value) {
-    value = Boolean(value);
-    document.body.classList.toggle('desktop-nav-collapsed', value);
-    if (navCollapse) navCollapse.textContent = value ? '›' : '‹';
-    navCollapse?.setAttribute('aria-expanded', String(!value));
-    navCollapse?.setAttribute('aria-label', value ? '展开导航栏' : '折叠导航栏');
-    navCollapse?.setAttribute('title', value ? '展开导航栏' : '折叠导航栏');
-    try { localStorage.setItem('stock_predict_mailer.desktop.nav.collapsed.v1', value ? '1' : '0'); } catch (_) {}
-    window.AnalysisInput.resize();
-  }
-
   function closeDialogs() {
-    for (const dialog of document.querySelectorAll('.workflow-run-dialog[open], .report-page-preview[open]')) dialog.close();
+    for (const dialog of document.querySelectorAll('.workflow-run-dialog[open], .report-page-preview[open], .workflow-mail-dialog[open]')) dialog.close();
+    runtimeStamp=null;
   }
   function resumeWorkspace() {
-    if (!focus || !workspaceLoaded || AnalysisMode.active() !== professional) return;
+    if (!focus || !workspaceLoaded || !canvasVisible()) return;
+    const key=canvasKey('submitted-run'), queued=read(key);
+    if (queued) {
+      write(key,null);
+      clearArchive(); enterRunSurface(); archivedId=queued.id; debugNode=null;
+      selected=queued.nodeId || selected;
+      inspectorOpen=true; inspectorTab='runtime';
+      persistUI();
+    }
     setMessage(message || '选择节点查看详情。');
-    updateWorkspaceTabs();
+    updateWorkspaceTabs();renderInspector();
     if(!archived || isActiveRun(archived))scheduleArchive(0);
     if(inspectorTab==='runtime'&&!showingRun())loadLastRun();
     if (debugNode && workSurface === 'debug' && !debugDialog?.open) {
@@ -3616,6 +3641,7 @@ window.DesktopWorkbench = (() => {
     if (workspaceLoaded && target !== 'legacy') AnalysisMode.write('active-mode', target, 'shared');
     const switching = window.Workbench?.switchMode(target, options);
     window.WorkflowChat?.syncView();
+    window.ConsoleNavigation?.modeChanged();
     if (!options?.boot) resumeWorkspace();
     return switching;
   }
@@ -3623,28 +3649,12 @@ window.DesktopWorkbench = (() => {
   function returnFocus() { if (!desktop.matches || !root) return; const candidates = [origin, $('analysis-data-open'), $('desktop-data'), $('desktop-focus-data')]; candidates.find(target => target?.isConnected && target.getClientRects().length)?.focus(); }
   function historyPanel(open = $('analysis-composer').classList.contains('desktop-history-open')) { if (!root || !desktop.matches) return; const count = $('conversation-turns').childElementCount, expanded = Boolean(open && count); $('desktop-history').hidden = !count; put('desktop-history', `会话记录 · ${count} 轮`); $('desktop-history').setAttribute('aria-expanded', String(expanded)); $('analysis-composer').classList.toggle('desktop-history-open', expanded); }
 
-  function update() { if (!root || (!desktop.matches && mode !== 'focus')) return; deriveRuntime(task); if (navFocus) { navFocus.hidden = document.body.dataset.view !== 'analysis'; navFocus.setAttribute('aria-pressed', String(mode === 'focus')); } if (navHall) { navHall.hidden = document.body.dataset.view !== 'analysis'; navHall.setAttribute('aria-pressed', String(mode === 'hall')); } const input = inputState(), model = safeProfiles().find(item => item.enabled && item.id === AnalysisMode.model()), prediction = input.prediction, until = Date.parse(prediction?.valid_until) || 0; if (until !== expiresAt) { clearTimeout(expiry); expiresAt = until; if (until > Date.now()) expiry = setTimeout(() => { expiresAt = 0; update(); }, Math.min(until - Date.now() + 50, 2147483647)); } const viewTask = window.Workbench?.result(); const active = ['submitted', 'working'].includes(viewTask?.status.state), result = viewTask?.artifacts?.[0]?.parts?.[0]?.data, failed = viewTask?.status.state === 'failed', canceled = viewTask?.status.state === 'canceled'; updateDefinitionVisual(); put('desktop-title', definition?.name || (prediction?.subject ? `${prediction.subject} · 专业分析` : '专业分析工作流')); put('desktop-subtitle', failed ? '任务失败，画布保留真实失败节点和修正入口。' : active && disconnected ? '进度暂未更新，任务可能仍在服务端执行。' : active ? '正在读取真实任务事件，节点状态会随事件更新。' : '可编辑流程结构，提交时仍使用现有分析任务接口。'); for (const id of ['desktop-model', 'desktop-data', 'desktop-focus-data']) $(id).disabled = false; $('desktop-sample').disabled = sampling; put('desktop-model-value', model?.name || '选择模型'); $('desktop-model').dataset.state = model ? 'ready' : 'empty'; $('desktop-model').title = model ? `工作台默认模型：${model.name}` : '先添加或选择一个默认模型。'; put('desktop-data-value', input.label); $('desktop-data').dataset.state = input.state; $('desktop-data').title = input.detail; $('desktop-result').disabled = !viewTask; put('desktop-result-value', active ? '查看工作进度' : failed ? '查看失败原因' : canceled ? '查看已取消任务' : result ? '查看报告与证据' : '等待分析报告'); $('desktop-result').dataset.state = failed ? 'invalid' : result ? 'ready' : active ? 'working' : 'empty'; put('desktop-focus-title', prediction?.subject || '准备你的第一份分析'); put('desktop-focus-copy', prediction ? input.detail : '导入上游预测，或填写标的与周期。画布会把真实任务链路映射为可核对的节点。'); put('desktop-summary-model', model ? `${model.name}${model.provider === 'mock' ? ' · 离线模拟' : ''}` : '尚未选择默认模型'); put('desktop-summary-prediction', prediction ? `${horizonText(prediction.horizon)} · ${prediction.synthetic ? '合成数据' : '上游声明数据'}` : '尚未提供预测'); put('desktop-summary-facts', input.facts ? `${input.facts} 条来源声明` : '本轮未附新增事实'); put('desktop-summary-mail', $('task-notify').checked ? '本轮启用邮件 · 仍需核对授权收件人' : '仅分析 · 本轮不发送邮件'); $('desktop-sample').hidden = Boolean(viewTask); focus.querySelector('.desktop-sample-note').hidden = Boolean(viewTask); historyPanel(); let feedbackText = active ? '分析进行中，工作流状态来自实际任务事件。' : !model ? '先选择分析模型，或准备一个离线示例。' : input.state !== 'ready' ? input.detail : failed ? '上一轮分析失败，请查看失败节点和任务详情。' : canceled ? '上一轮任务已取消，可核对资料后重新发送。' : result ? `上一轮报告已生成${result.analysis?.status === 'degraded' ? '，分析存在降级' : ''}。` : input.detail; if (!active && input.state === 'ready' && $('task-notify').checked && !$('task-recipient').value.trim()) feedbackText = '本轮启用了邮件，请先填写授权收件地址。'; if (active && disconnected) feedbackText = '进度读取中断，任务可能仍在服务端运行。'; put('desktop-feedback-text', feedbackText); feedback.dataset.state = failed || (active && disconnected) || ['invalid', 'expired'].includes(input.state) ? 'invalid' : active ? 'working' : 'normal'; put('desktop-feedback-action', active ? '查看进度' : failed ? '查看原因' : result ? '查看报告' : !model ? '选择模型' : '检查资料'); $('desktop-feedback-action').disabled = false; $('desktop-feedback-action').onclick = active || failed || result ? openResult : !model ? chooseModel : openData; for (const button of document.querySelectorAll('.nav [data-view]')) { if (button.dataset.view === document.body.dataset.view) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current'); } renderCanvas(); renderInspector(); }
+  function update() { if (!root || (!desktop.matches && mode !== 'focus')) return; deriveRuntime(task); const input = inputState(), model = safeProfiles().find(item => item.enabled && item.id === AnalysisMode.model()), prediction = input.prediction, until = Date.parse(prediction?.valid_until) || 0; if (until !== expiresAt) { clearTimeout(expiry); expiresAt = until; if (until > Date.now()) expiry = setTimeout(() => { expiresAt = 0; update(); }, Math.min(until - Date.now() + 50, 2147483647)); } const viewTask = window.Workbench?.result(); const active = ['submitted', 'working'].includes(viewTask?.status.state), result = viewTask?.artifacts?.[0]?.parts?.[0]?.data, failed = viewTask?.status.state === 'failed', canceled = viewTask?.status.state === 'canceled'; updateDefinitionVisual(); put('desktop-title', definition?.name || (prediction?.subject ? `${prediction.subject} · 专业分析` : '专业分析工作流')); put('desktop-subtitle', failed ? '任务失败，画布保留真实失败节点和修正入口。' : active && disconnected ? '进度暂未更新，任务可能仍在服务端执行。' : active ? '正在读取真实任务事件，节点状态会随事件更新。' : '可编辑流程结构，提交时仍使用现有分析任务接口。'); for (const id of ['desktop-model', 'desktop-data', 'desktop-focus-data']) $(id).disabled = false; $('desktop-sample').disabled = sampling; put('desktop-model-value', model?.name || '选择模型'); $('desktop-model').dataset.state = model ? 'ready' : 'empty'; $('desktop-model').title = model ? `工作台默认模型：${model.name}` : '先添加或选择一个默认模型。'; put('desktop-data-value', input.label); $('desktop-data').dataset.state = input.state; $('desktop-data').title = input.detail; $('desktop-result').disabled = !viewTask; put('desktop-result-value', active ? '查看工作进度' : failed ? '查看失败原因' : canceled ? '查看已取消任务' : result ? '查看报告与证据' : '等待分析报告'); $('desktop-result').dataset.state = failed ? 'invalid' : result ? 'ready' : active ? 'working' : 'empty'; put('desktop-focus-title', prediction?.subject || '准备你的第一份分析'); put('desktop-focus-copy', prediction ? input.detail : '导入上游预测，或填写标的与周期。画布会把真实任务链路映射为可核对的节点。'); put('desktop-summary-model', model ? `${model.name}${model.provider === 'mock' ? ' · 离线模拟' : ''}` : '尚未选择默认模型'); put('desktop-summary-prediction', prediction ? `${horizonText(prediction.horizon)} · ${prediction.synthetic ? '合成数据' : '上游声明数据'}` : '尚未提供预测'); put('desktop-summary-facts', input.facts ? `${input.facts} 条来源声明` : '本轮未附新增事实'); put('desktop-summary-mail', $('task-notify').checked ? '本轮启用邮件 · 仍需核对授权收件人' : '仅分析 · 本轮不发送邮件'); $('desktop-sample').hidden = Boolean(viewTask); focus.querySelector('.desktop-sample-note').hidden = Boolean(viewTask); historyPanel(); let feedbackText = active ? '分析进行中，工作流状态来自实际任务事件。' : !model ? '先选择分析模型，或准备一个离线示例。' : input.state !== 'ready' ? input.detail : failed ? '上一轮分析失败，请查看失败节点和任务详情。' : canceled ? '上一轮任务已取消，可核对资料后重新发送。' : result ? `上一轮报告已生成${result.analysis?.status === 'degraded' ? '，分析存在降级' : ''}。` : input.detail; if (!active && input.state === 'ready' && $('task-notify').checked && !$('task-recipient').value.trim()) feedbackText = '本轮启用了邮件，请先填写授权收件地址。'; if (active && disconnected) feedbackText = '进度读取中断，任务可能仍在服务端运行。'; put('desktop-feedback-text', feedbackText); feedback.dataset.state = failed || (active && disconnected) || ['invalid', 'expired'].includes(input.state) ? 'invalid' : active ? 'working' : 'normal'; put('desktop-feedback-action', active ? '查看进度' : failed ? '查看原因' : result ? '查看报告' : !model ? '选择模型' : '检查资料'); $('desktop-feedback-action').disabled = false; $('desktop-feedback-action').onclick = active || failed || result ? openResult : !model ? chooseModel : openData; renderCanvas(); renderInspector(); }
 
-  function installModeSwitch() {
-    if (modeSwitch) return;
-    modeSwitch = document.createElement('div');
-    modeSwitch.className = 'desktop-mode-switch';
-    modeSwitch.setAttribute('role', 'group');
-    modeSwitch.setAttribute('aria-label', '界面模式');
-    for (const [value, label] of [['hall', '普通'], ['focus', '专业']]) {
-      const button = document.createElement('button');
-      button.type = 'button'; button.textContent = label; button.dataset.desktopMode = value;
-      button.setAttribute('aria-pressed', String(mode === value));
-      button.onclick = () => setMode(value);
-      modeSwitch.append(button);
-    }
-    document.querySelector('.nav')?.append(modeSwitch);
-  }
-
-  function install() { installModeSwitch(); if (!root) { root = document.createElement('section'); root.id = 'desktop-workflow'; root.setAttribute('aria-label', '分析流程'); root.innerHTML = `<div class="desktop-workflow-heading"><div><h1 id="desktop-title"></h1><p id="desktop-subtitle"></p></div></div><div class="desktop-workflow-actions"><button type="button" id="desktop-model"><span class="desktop-step">1 · 模型</span><strong id="desktop-model-value"></strong></button><button type="button" id="desktop-data"><span class="desktop-step">2 · 资料</span><strong id="desktop-data-value"></strong></button><button type="button" id="desktop-result"><span class="desktop-step">3 · 结果</span><strong id="desktop-result-value"></strong></button></div>`; focus = document.createElement('section'); focus.id = 'desktop-focus'; focus.setAttribute('aria-label', '可编辑分析工作流'); focus.innerHTML = `<div class="desktop-focus-intro"><p class="eyebrow">本轮分析工作流</p><h2 id="desktop-focus-title"></h2><p id="desktop-focus-copy"></p><div class="desktop-focus-actions"><button type="button" id="desktop-focus-data" class="btn primary">填写 / 修改资料</button><button type="button" id="desktop-sample" class="btn">准备离线示例</button></div><p class="hint desktop-sample-note">离线示例会将默认模型设为 Mock 并填入 synthetic 资料，准备后仍需手动发送。</p></div><div class="desktop-flow-toolbar"><div class="desktop-flow-toolbar-status"><strong>可视化流程</strong><span id="desktop-workflow-message" role="status" aria-live="polite">选择节点查看详情。</span></div><div class="desktop-flow-toolbar-actions"><span id="desktop-workflow-validation"></span><button type="button" data-workflow-action="add">新增节点</button><button type="button" data-workflow-action="undo" id="desktop-workflow-undo">撤销</button><button type="button" data-workflow-action="save" id="desktop-workflow-save">保存流程</button><button type="button" data-workflow-action="restore">恢复默认</button><button type="button" data-workflow-action="import">导入</button><button type="button" data-workflow-action="export">导出</button><div class="desktop-flow-viewport-tools" role="group" aria-label="画布视图控制"><button type="button" data-viewport-action="zoom-out" aria-label="缩小画布">−</button><span id="desktop-workflow-zoom">72%</span><button type="button" data-viewport-action="zoom-in" aria-label="放大画布">+</button><button type="button" data-viewport-action="fit" aria-label="适配画布">适配</button></div><input id="desktop-workflow-file" type="file" accept="application/json,.json" hidden></div></div><div class="desktop-flow-layout"><div class="desktop-flow-canvas" id="desktop-workflow-canvas" role="application" aria-label="分析工作流画布"><svg id="desktop-workflow-edges" aria-label="工作流连线"><defs><marker id="desktop-flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/></marker></defs><g id="desktop-workflow-edge-paths"></g></svg><div class="desktop-flow-surface" id="desktop-workflow-surface"><div id="desktop-workflow-nodes"></div></div></div><aside class="desktop-flow-inspector" id="desktop-workflow-inspector" aria-label="节点详情"></aside></div><dl class="desktop-summary"><div><dt>分析模型</dt><dd id="desktop-summary-model"></dd></div><div><dt>预测周期</dt><dd id="desktop-summary-prediction"></dd></div><div><dt>客观事实</dt><dd id="desktop-summary-facts"></dd></div><div><dt>本轮通知</dt><dd id="desktop-summary-mail"></dd></div></dl>`; const intro = focus.querySelector('.desktop-focus-intro'); if (intro) intro.hidden = true; const focusData = focus.querySelector('#desktop-focus-data'); if (focusData) focus.querySelector('.desktop-flow-toolbar')?.prepend(focusData); const summary = focus.querySelector('.desktop-summary'); if (summary) summary.hidden = true; feedback = document.createElement('div'); feedback.id = 'desktop-feedback'; feedback.innerHTML = '<span id="desktop-feedback-text" role="status" aria-live="polite"></span><button type="button" id="desktop-feedback-action"></button><button type="button" id="desktop-history" aria-controls="conversation-thread" aria-expanded="false" hidden></button>'; office.prepend(root, focus); if (!focus.querySelector('.desktop-flow-palette')) { const palette = document.createElement('aside'); palette.className = 'desktop-flow-palette'; palette.setAttribute('aria-label', '节点库'); const heading = document.createElement('p'); heading.className = 'eyebrow'; heading.textContent = '节点库'; palette.append(heading); focus.querySelector('.desktop-flow-layout')?.prepend(palette); } navCollapse = document.createElement('button'); navCollapse.type = 'button'; navCollapse.className = 'desktop-nav-collapse'; navCollapse.onclick = () => setNavCollapsed(!document.body.classList.contains('desktop-nav-collapsed')); document.querySelector('.topbar')?.insertBefore(navCollapse, document.querySelector('.nav')); installNavIcons(); setNavCollapsed(navCollapsed()); $('analysis-composer').prepend(feedback); $('desktop-data').onclick = $('desktop-focus-data').onclick = openData; $('desktop-model').onclick = chooseModel; $('desktop-result').onclick = openResult; $('desktop-sample').onclick = sample; $('desktop-history').onclick = () => historyPanel(!$('analysis-composer').classList.contains('desktop-history-open')); root.querySelectorAll('[data-desktop-mode]').forEach(button => { button.onclick = () => setMode(button.dataset.desktopMode); }); focus.querySelectorAll('[data-workflow-action]').forEach(button => { button.onclick = () => ({add: addNode, undo, save: saveWorkflow, restore: restoreDefault, import: () => $('desktop-workflow-file').click(), export: exportWorkflow}[button.dataset.workflowAction])(); }); focus.querySelectorAll('[data-viewport-action]').forEach(button => { button.onclick = () => button.dataset.viewportAction === 'fit' ? fitCanvas() : canvasZoomBy(button.dataset.viewportAction === 'zoom-in' ? 1.15 : 1 / 1.15); }); installCanvasInteractions(); workflowControls(); $('desktop-workflow-file').addEventListener('change', importWorkflow); $('report-close').addEventListener('click', returnFocus); new MutationObserver(() => historyPanel()).observe($('conversation-turns'), {childList: true}); document.addEventListener('pointerdown', event => { if (desktop.matches && !event.target.closest?.('[data-desktop-mode]') && !$('analysis-composer').contains(event.target)) historyPanel(false); }); document.addEventListener('keydown', event => { if (window.DesktopInteractions?.active?.()) return; if (desktop.matches && event.key === 'Escape' && $('analysis-composer').classList.contains('desktop-history-open')) { event.preventDefault(); event.stopImmediatePropagation(); historyPanel(false); $('desktop-history').focus(); } }, true); $('task-form').addEventListener('submit', () => historyPanel(false));  const toolbar = focus.querySelector('.desktop-flow-toolbar'); const resize = new ResizeObserver(() => { focus.style.setProperty('--desktop-flow-toolbar-height', toolbar.offsetHeight + 'px'); if (!desktop.matches) return; const height = root.offsetHeight + 'px'; if (office.style.getPropertyValue('--desktop-workflow-height') !== height) { office.style.setProperty('--desktop-workflow-height', height); document.documentElement.style.setProperty('--desktop-workflow-height', height); window.AnalysisInput.layout(); } renderEdges(); }); resize.observe(root); resize.observe(toolbar); window.addEventListener('pagehide', () => { if (workspaceLoaded) { persistDraft(); persistUI(); } }); } if (navCollapse) navCollapse.hidden = !desktop.matches; root.hidden = feedback.hidden = !desktop.matches; focus.hidden = false; if (navFocus) { navFocus.hidden = document.body.dataset.view !== 'analysis'; navFocus.setAttribute('aria-pressed', String(mode === 'focus')); } if (navHall) { navHall.hidden = document.body.dataset.view !== 'analysis'; navHall.setAttribute('aria-pressed', String(mode === 'hall')); } if (desktop.matches) $('analysis-pane-progress').prepend($('task-status'));
+  function install() { if (!root) { root = document.createElement('section'); root.id = 'desktop-workflow'; root.setAttribute('aria-label', '分析流程'); root.innerHTML = `<div class="desktop-workflow-heading"><div><h1 id="desktop-title"></h1><p id="desktop-subtitle"></p></div></div><div class="desktop-workflow-actions"><button type="button" id="desktop-model"><span class="desktop-step">1 · 模型</span><strong id="desktop-model-value"></strong></button><button type="button" id="desktop-data"><span class="desktop-step">2 · 资料</span><strong id="desktop-data-value"></strong></button><button type="button" id="desktop-result"><span class="desktop-step">3 · 结果</span><strong id="desktop-result-value"></strong></button></div>`; focus = document.createElement('section'); focus.id = 'desktop-focus'; focus.setAttribute('aria-label', '可编辑分析工作流'); focus.innerHTML = `<div class="desktop-focus-intro"><p class="eyebrow">本轮分析工作流</p><h2 id="desktop-focus-title"></h2><p id="desktop-focus-copy"></p><div class="desktop-focus-actions"><button type="button" id="desktop-focus-data" class="btn primary">填写 / 修改资料</button><button type="button" id="desktop-sample" class="btn">准备离线示例</button></div><p class="hint desktop-sample-note">离线示例会将默认模型设为 Mock 并填入 synthetic 资料，准备后仍需手动发送。</p></div><div class="desktop-flow-toolbar"><div class="desktop-flow-toolbar-status"><strong>可视化流程</strong><span id="desktop-workflow-message" role="status" aria-live="polite">选择节点查看详情。</span></div><div class="desktop-flow-toolbar-actions"><span id="desktop-workflow-validation"></span><button type="button" data-workflow-action="add">新增节点</button><button type="button" data-workflow-action="undo" id="desktop-workflow-undo">撤销</button><button type="button" data-workflow-action="save" id="desktop-workflow-save">保存流程</button><button type="button" data-workflow-action="restore">恢复默认</button><button type="button" data-workflow-action="import">导入</button><button type="button" data-workflow-action="export">导出</button><div class="desktop-flow-viewport-tools" role="group" aria-label="画布视图控制"><button type="button" data-viewport-action="zoom-out" aria-label="缩小画布">−</button><span id="desktop-workflow-zoom">72%</span><button type="button" data-viewport-action="zoom-in" aria-label="放大画布">+</button><button type="button" data-viewport-action="fit" aria-label="适配画布">适配</button></div><input id="desktop-workflow-file" type="file" accept="application/json,.json" hidden></div></div><div class="desktop-flow-layout"><div class="desktop-flow-canvas" id="desktop-workflow-canvas" role="application" aria-label="分析工作流画布"><svg id="desktop-workflow-edges" aria-label="工作流连线"><defs><marker id="desktop-flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/></marker></defs><g id="desktop-workflow-edge-paths"></g></svg><div class="desktop-flow-surface" id="desktop-workflow-surface"><div id="desktop-workflow-nodes"></div></div></div><aside class="desktop-flow-inspector" id="desktop-workflow-inspector" aria-label="节点详情"></aside></div><dl class="desktop-summary"><div><dt>分析模型</dt><dd id="desktop-summary-model"></dd></div><div><dt>预测周期</dt><dd id="desktop-summary-prediction"></dd></div><div><dt>客观事实</dt><dd id="desktop-summary-facts"></dd></div><div><dt>本轮通知</dt><dd id="desktop-summary-mail"></dd></div></dl>`; const intro = focus.querySelector('.desktop-focus-intro'); if (intro) intro.hidden = true; const focusData = focus.querySelector('#desktop-focus-data'); if (focusData) focus.querySelector('.desktop-flow-toolbar')?.prepend(focusData); const summary = focus.querySelector('.desktop-summary'); if (summary) summary.hidden = true; feedback = document.createElement('div'); feedback.id = 'desktop-feedback'; feedback.innerHTML = '<span id="desktop-feedback-text" role="status" aria-live="polite"></span><button type="button" id="desktop-feedback-action"></button><button type="button" id="desktop-history" aria-controls="conversation-thread" aria-expanded="false" hidden></button>'; office.prepend(root, focus); if (!focus.querySelector('.desktop-flow-palette')) { const palette = document.createElement('aside'); palette.className = 'desktop-flow-palette'; palette.setAttribute('aria-label', '节点库'); const heading = document.createElement('p'); heading.className = 'eyebrow'; heading.textContent = '节点库'; palette.append(heading); focus.querySelector('.desktop-flow-layout')?.prepend(palette); } $('analysis-composer').prepend(feedback); $('desktop-data').onclick = $('desktop-focus-data').onclick = openData; $('desktop-model').onclick = chooseModel; $('desktop-result').onclick = openResult; $('desktop-sample').onclick = sample; $('desktop-history').onclick = () => historyPanel(!$('analysis-composer').classList.contains('desktop-history-open')); root.querySelectorAll('[data-desktop-mode]').forEach(button => { button.onclick = () => setMode(button.dataset.desktopMode); }); focus.querySelectorAll('[data-workflow-action]').forEach(button => { button.onclick = () => ({add: addNode, undo, save: saveWorkflow, restore: restoreDefault, import: () => $('desktop-workflow-file').click(), export: exportWorkflow}[button.dataset.workflowAction])(); }); focus.querySelectorAll('[data-viewport-action]').forEach(button => { button.onclick = () => button.dataset.viewportAction === 'fit' ? fitCanvas() : canvasZoomBy(button.dataset.viewportAction === 'zoom-in' ? 1.15 : 1 / 1.15); }); installCanvasInteractions(); workflowControls(); $('desktop-workflow-file').addEventListener('change', importWorkflow); $('report-close').addEventListener('click', returnFocus); new MutationObserver(() => historyPanel()).observe($('conversation-turns'), {childList: true}); document.addEventListener('pointerdown', event => { if (desktop.matches && !event.target.closest?.('[data-desktop-mode]') && !$('analysis-composer').contains(event.target)) historyPanel(false); }); document.addEventListener('keydown', event => { if (window.DesktopInteractions?.active?.()) return; if (desktop.matches && event.key === 'Escape' && $('analysis-composer').classList.contains('desktop-history-open')) { event.preventDefault(); event.stopImmediatePropagation(); historyPanel(false); $('desktop-history').focus(); } }, true); $('task-form').addEventListener('submit', () => historyPanel(false));  const toolbar = focus.querySelector('.desktop-flow-toolbar'); const resize = new ResizeObserver(() => { focus.style.setProperty('--desktop-flow-toolbar-height', toolbar.offsetHeight + 'px'); if (!desktop.matches) return; const height = root.offsetHeight + 'px'; if (office.style.getPropertyValue('--desktop-workflow-height') !== height) { office.style.setProperty('--desktop-workflow-height', height); document.documentElement.style.setProperty('--desktop-workflow-height', height); window.AnalysisInput.layout(); } renderEdges(); }); resize.observe(root); resize.observe(toolbar); window.addEventListener('pagehide', () => { if (workspaceLoaded) { persistDraft(); persistUI(); } }); } root.hidden = feedback.hidden = !desktop.matches; focus.hidden = false; if (desktop.matches) $('analysis-pane-progress').prepend($('task-status'));
     else {
       moveComposer(false);
-      document.body.classList.remove('desktop-nav-collapsed','desktop-focus-view','dify-professional-view');
+      document.body.classList.remove('desktop-focus-view','dify-professional-view');
       office.querySelector('.office-stage').inert = false;
       office.querySelector('.market-wall')?.removeAttribute('inert');
       statusParent.insertBefore($('task-status'), statusNext);
@@ -3658,18 +3668,13 @@ window.DesktopWorkbench = (() => {
     task = null; disconnected = false; runtime.taskId = null; runtime.events=[];
     runtime.states.clear(); runtime.details.clear(); update();
   }
-  function queueWorkflow() {
-    clearArchive();
-    enterRunSurface();
-    persistUI();
-    if (focus) updateWorkspaceTabs();
-  }
-  return {update, panel, setMode, restoreWorkspace, resumeWorkspace, closeDialogs, clearRuntime, historyOpen: historyPanel,
+  return {update, panel, setMode, restoreWorkspace, saveIdentityState, resumeWorkspace, closeDialogs, clearRuntime, historyOpen: historyPanel,
     useDefinition, savedDefinition, canvasSnapshot, openRecordedRun, fitCanvas, legacyDefinitions() {
       const current=read('workflow'), library=read('workflow-library') || [];
       return [...library, ...(current?.mode==='custom' ? [{label:'本机已保存流程', graph:current, key:'saved-canvas'}] : [])];
     },
-    addBuiltinTool, useRenderer, checkWorkflow, showWorkflowIssues:showIssues, workflowPayload, acceptWorkflow, queueWorkflow, explainError, mode: () => mode,
+    addBuiltinTool, useRenderer, checkWorkflow, showWorkflowIssues:showIssues, workflowPayload, acceptWorkflow,
+    queueWorkflow:queueSubmittedRun, submissionPosition:()=>canvasKey('submitted-run'), explainError, mode: () => mode,
     modelCatalogChanged() { inspectedSettings=undefined;renderInspector();checkedGraph=null;scheduleValidation(); },
     observeProgressTask(value) { if (AnalysisMode.active() === professional && taskMode(value) === professional) { task=value;deriveRuntime(task); } },
     observe(value) { if (AnalysisMode.active() === professional && taskMode(value) === professional) task=value; update(); },

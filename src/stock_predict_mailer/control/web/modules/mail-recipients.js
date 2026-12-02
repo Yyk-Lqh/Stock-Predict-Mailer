@@ -29,11 +29,14 @@ window.MailRecipients=(()=>{
       if(!allowNew){$('mail-recipients-error').textContent='以下邮箱尚未授权：'+missing.join('、')+'。可点击下方按钮授权并保存，不会立即发送邮件。';authorize.hidden=false;return;}
       saving=true;const controls=[...dialog.querySelectorAll('input,button')];controls.forEach(node=>{node.disabled=true;});
       try{
-        const latest=await api('settings');
+        const latest=await api('settings','GET',undefined,undefined,scope);
+        if (!AnalysisMode.current(scope) || !dialog.open) return;
         latest.mail.recipient_allowlist=[...new Set([...latest.mail.recipient_allowlist,...emails])];
-        settings=await api('settings','PUT',latest);
+        const updated=await api('settings','PUT',latest,undefined,scope);
+        if (!AnalysisMode.sameOwner(scope)) return;
+        settings=updated;
         $('mail-allowlist').value=settings.mail.recipient_allowlist.join('\n');
-      }catch(error){$('mail-recipients-error').textContent='授权未完成：'+error.message+'。已填写邮箱仍保留，请重试。';return;}
+      }catch(error){if(AnalysisMode.current(scope) && dialog.open)$('mail-recipients-error').textContent='授权未完成：'+error.message+'。已填写邮箱仍保留，请重试。';return;}
       finally{saving=false;controls.forEach(node=>{node.disabled=false;});$('mail-recipients-add').disabled=list.children.length>=50;}
     }
     if (!AnalysisMode.current(scope)) return;

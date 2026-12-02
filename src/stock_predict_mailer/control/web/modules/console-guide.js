@@ -15,12 +15,7 @@ window.ConsoleGuide = (() => {
     } else route('settings','models');
   }
   function records(tab='tasks') { showView('records');window.DesktopRecords.selectTab(tab); }
-  async function professional(chat) {
-    await window.DesktopWorkbench.setMode('focus',{read:false});
-    if(!guideVisible()||AnalysisMode.active()!=='professional')return;
-    showView('analysis');
-    if(chat)$('workflow-chat-nav').click();else window.WorkflowChat.showDirectory();
-  }
+  const professional = chat => window.ConsoleNavigation.navigate(chat ? 'workflow-chat' : 'workflow-catalog');
   function draftReady() {
     const active=AnalysisMode.active()==='standard';
     const cid=active?$('conversation-id').value:AnalysisMode.read('position','standard')?.conversation;

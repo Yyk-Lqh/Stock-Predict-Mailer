@@ -4,8 +4,20 @@ window.ForecastUI = (() => {
   const names = {target_at:'target', timezone:'timezone', metric:'metric', unit:'unit', flat_tolerance:'tolerance'};
   const labels = {pending:'待到期', due:'已到期，待观测', evaluated:'已评估'};
   let base = {}, rows = new Map(), cursor = null, epoch = 0, detailEpoch = 0, busy = false;
-  let pages = 0, listState, listScroll = 0, returnFocus;
+  let pages = 0, listState, listScroll = 0, returnFocus, selected = null, detailScroll = 0;
+  let listRequest, detailRequest;
   const archive = $('forecast-records'), count = () => window.DesktopRecords?.forecastCount(pages ? `${rows.size} 条归档` : '尚未读取归档');
+  const scopeContext = () => window.DesktopRecords?.context() || AnalysisMode.capture();
+  const storageKey = () => 'forecast-view.' + scopeContext().mode;
+  function persistView() {
+    AnalysisMode.write(storageKey(), {state:$('forecast-state').value, task:selected, detailScroll, listScroll});
+  }
+  function remember() {
+    if (archive.hidden || document.body.dataset.view!=='records') return;
+    if (selected) detailScroll = scrollY;
+    else listScroll = scrollY;
+    persistView();
+  }
   const input = () => JSON.parse($('task-data').value || '{}');
   const put = value => { $('task-data').value = JSON.stringify(value, null, 2); draftSchedule(); };
   const value = id => $('evaluation-' + id).value.trim();
@@ -72,23 +84,28 @@ window.ForecastUI = (() => {
   $('evaluation-import').onchange = async event => {
     const field = event.currentTarget, file = field.files[0];
     if (!file) return;
+    const scope = AnalysisMode.capture();
     try {
       const cid = $('conversation-id').value, prediction = JSON.stringify(input().prediction);
       if (file.size > 1024 * 1024) throw Error('评价定义文件须小于 1 MiB。');
       const d = JSON.parse(await file.text());
-      if (cid !== $('conversation-id').value || prediction !== JSON.stringify(input().prediction)) return;
+      if (!AnalysisMode.current(scope) || cid !== $('conversation-id').value || prediction !== JSON.stringify(input().prediction)) return;
       if (!d || d.schema_version !== '1' || !d.reference || Array.isArray(d)) throw Error('请选择完整的 v1 评价定义文件。');
       const payload = {...input(), evaluation_definition:d}; put(payload); restore(payload);
       notice('评价定义已导入，仅用于本轮归档。');
-    } catch (error) { notice(error.message, true); } finally { field.value = ''; }
+    } catch (error) { if (AnalysisMode.current(scope)) notice(error.message, true); } finally { field.value = ''; }
   };
   $('task-data').addEventListener('change', () => { try { restore(input()); } catch (_) { /* raw editor owns error */ } });
   function clearList() {
     window.ObservationPreview?.clear();
+    listRequest?.abort(); detailRequest?.abort();
     ++epoch; ++detailEpoch; rows.clear(); cursor = null; busy = false; pages = 0; listState = undefined;
-    listScroll = 0; returnFocus = null; delete archive.dataset.detail;
+    const stored = AnalysisMode.read(storageKey()) || {};
+    $('forecast-state').value = ['pending','due','evaluated'].includes(stored.state) ? stored.state : 'all';
+    listScroll = stored.listScroll || 0; detailScroll = stored.detailScroll || 0;
+    selected = stored.task || null; returnFocus = null; delete archive.dataset.detail;
     $('forecast-list').replaceChildren(); $('forecast-detail').replaceChildren(); $('forecast-detail').hidden = true;
-    $('forecast-more').hidden = true; $('forecast-refresh').disabled = false;
+    $('forecast-more').hidden = true; $('forecast-refresh').disabled = $('forecast-more').disabled = false;
     $('forecast-list-status').textContent = '尚未读取，请刷新预测。';
     window.DesktopLibrary?.forecasts(null); window.DesktopLibrary?.forecastClosed();
   }
@@ -110,38 +127,51 @@ window.ForecastUI = (() => {
       listState = filter; pages = 0; rows.clear(); cursor = null; renderRows();
       $('forecast-more').hidden = true;
     }
-    const current = ++epoch, key = memoryKey; busy = true;
+    listRequest?.abort();
+    const controller = listRequest = new AbortController();
+    const current = ++epoch, scope = AnalysisMode.capture(), context = scopeContext();
+    const live = () => current === epoch && AnalysisMode.current(scope) && context.mode === scopeContext().mode;
+    busy = true;
     $('forecast-refresh').disabled = true; $('forecast-more').disabled = true; $('forecast-list-status').textContent = '正在读取可访问任务的预测…';
     try {
       const updated = resetPage ? new Map() : new Map(rows);
       let next = resetPage ? null : cursor, read = 0, asOf;
       const pageCount = resetPage ? Math.max(1, pages) : 1;
       do {
-        const page = await api(`forecasts?limit=20&state=${filter}${next == null ? '' : '&before=' + next}`, 'GET', undefined, undefined, {key});
-        if (current !== epoch || key !== memoryKey) return;
+        const page = await api(`forecasts?limit=20&state=${filter}${next == null ? '' : '&before=' + next}`, 'GET', undefined, controller.signal, context);
+        if (!live()) return;
         for (const item of page.items) if (!updated.has(item.forecast_id)) updated.set(item.forecast_id, item);
         next = page.next_before; asOf = page.as_of; ++read;
       } while (next != null && read < pageCount);
       rows = updated; cursor = next; pages = resetPage ? read : pages + read;
       renderRows(); count(); $('forecast-more').hidden = cursor == null;
       $('forecast-list-status').textContent = rows.size ? `已载入 ${rows.size} 条预测 · 最近读取 ${fmt(asOf)}` : cursor != null ? '当前已载入范围没有匹配，可继续载入更早任务。' : '没有符合条件的预测。可在分析资料中启用本轮归档，或切换状态筛选。';
+      if (!archive.hidden && !selected && listScroll) scrollTo(0,listScroll);
     } catch (error) {
-      if (current === epoch && key === memoryKey) { $('forecast-list-status').textContent = `读取失败：${error.message}。请刷新重试。`; $('forecast-more').hidden = cursor == null; }
-    } finally { if (current === epoch) { busy = false; $('forecast-refresh').disabled = false; $('forecast-more').disabled = false; } }
+      if (live()) { $('forecast-list-status').textContent = `读取失败：${error.message}。请刷新重试。`; $('forecast-more').hidden = cursor == null; }
+    } finally {
+      if (listRequest===controller) listRequest=null;
+      if (live()) { busy = false; $('forecast-refresh').disabled = false; $('forecast-more').disabled = false; }
+    }
   }
-  async function openTask(tid, navigate = true) {
+  async function openTask(tid, navigate = true, mode, restore = false) {
+    if (mode && mode !== scopeContext().mode && !window.DesktopRecords?.useRange(mode)) return;
     if (navigate) showView('records');
     window.DesktopRecords?.selectTab('forecasts', false);
     window.ObservationPreview?.clear();
     window.DesktopLibrary?.forecastClosed();
-    const current = ++detailEpoch, key = memoryKey, host = $('forecast-detail');
-    if (host.hidden) {listScroll = scrollY; returnFocus = document.activeElement;}
+    detailRequest?.abort();
+    const controller = detailRequest = new AbortController();
+    const current = ++detailEpoch, scope = AnalysisMode.capture(), context = scopeContext(), host = $('forecast-detail');
+    const live = () => current === detailEpoch && AnalysisMode.current(scope) && context.mode === scopeContext().mode;
+    if (host.hidden && !restore) {listScroll = scrollY; detailScroll=0; returnFocus = document.activeElement;}
+    selected=tid; persistView();
     archive.dataset.detail = 'true';
     host.hidden = false; host.replaceChildren(); host.append(action('返回预测列表', close));
     text(host, 'p', '正在读取预测详情…', 'hint');
     try {
-      const view = await api(`tasks/${encodeURIComponent(tid)}/forecast`);
-      if (current !== detailEpoch || key !== memoryKey) return;
+      const view = await api(`tasks/${encodeURIComponent(tid)}/forecast`, 'GET', undefined, controller.signal, context);
+      if (!live() || view.mode !== context.mode) return;
       host.replaceChildren(action('返回预测列表', close)); const r = view.record, d = r.definition, p = r.prediction;
       text(host, 'h3', `${p.subject} · ${labels[view.state]}`);
       text(host, 'p', p.synthetic ? '合成数据，仅用于演示' : '真实数据，来源为上游声明', 'hint');
@@ -163,19 +193,32 @@ window.ForecastUI = (() => {
         text(section, 'p', `观测可用：${receipt.observation.available_at}；评价截止：${receipt.as_of}`, 'hint');
       }
       text(host, 'p', '已保存的档案与回执只读。来源与日历未独立认证，摘要仅用于核对一致性。', 'hint mt-14');
-      window.ObservationPreview?.mount(host, tid, view, () => current === detailEpoch && key === memoryKey && !host.hidden && !archive.hidden,
-        async () => { await openTask(tid, false); await load(true); });
+      window.ObservationPreview?.mount(host, tid, view, () => live() && !host.hidden && !archive.hidden,
+        async () => { await openTask(tid, false, context.mode); if (AnalysisMode.current(scope)) await load(true); });
       window.DesktopLibrary?.forecastDetail(tid, view);
-      host.focus(); host.scrollIntoView({block:'nearest'});
-    } catch (error) { if (current === detailEpoch && key === memoryKey) { host.replaceChildren(action('返回预测列表', close)); text(host, 'p', `读取失败：${error.message}`, 'hint'); host.append(action('重试详情', () => openTask(tid, false))); } }
+      if (restore) scrollTo(0,detailScroll);
+      else {host.focus(); host.scrollIntoView({block:'nearest'});}
+    } catch (error) {
+      if (live()) {
+        host.replaceChildren(action('返回预测列表', close));
+        text(host, 'p', `读取失败：${error.message}`, 'hint');
+        host.append(action('重试详情', () => openTask(tid, false, context.mode)));
+      }
+    } finally { if (detailRequest===controller) detailRequest=null; }
   }
   function close() {
+    detailRequest?.abort();
     ++detailEpoch; window.ObservationPreview?.clear(); $('forecast-detail').hidden = true; delete archive.dataset.detail;
+    selected=null; detailScroll=0; persistView();
     window.DesktopLibrary?.forecastClosed(); returnFocus?.focus({preventScroll:true}); scrollTo(0,listScroll);
   }
   $('forecast-refresh').onclick = () => load(true); $('forecast-more').onclick = () => load();
-  $('forecast-state').onchange = () => { if (archive.dataset.detail) close(); load(true); };
+  $('forecast-state').onchange = () => { if (archive.dataset.detail) close(); persistView(); load(true); };
   restore(input());
-  return {restore, reset, validate, load, openTask, close, identityChanged:clearList,
-    enter(){count();if(!pages&&!busy)load(true);},refresh:()=>load(true)};
+  return {restore, reset, validate, load, openTask, close, remember, identityChanged:clearList,
+    enter({restoreDetail=true}={}){
+      count();
+      if(!pages&&!busy)load(true);
+      if(restoreDetail && selected && !archive.dataset.detail)openTask(selected,false,undefined,true);
+    },refresh:()=>load(true)};
 })();

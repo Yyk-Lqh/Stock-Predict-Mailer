@@ -1,6 +1,6 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const c=vm.createContext({});
-for(const name of ['pony-door','pony-model','pony-screen'])vm.runInContext(fs.readFileSync(`src/stock_predict_mailer/control/web/modules/${name}.js`,'utf8'),c);
+for(const name of ['pony-door','pony-model','pony-screen-games','pony-screen-market','pony-screen'])vm.runInContext(fs.readFileSync(`src/stock_predict_mailer/control/web/modules/${name}.js`,'utf8'),c);
 const {Floor,roles,furniture:g,radius,distance}=c.PonyFloor;
 const stations=roles.filter(r=>r.station);
 assert.equal(stations.length,6);

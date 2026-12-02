@@ -132,12 +132,93 @@ globalThis.PonyScreenMarket = (() => {
     return `<g class="office-market-volume">${markup}</g>`;
   }
 
+  function seriesCaption(snapshot, text) {
+    const quote = snapshot.quotes[0];
+    return right(text(92, 8, (quote.name || quote.symbol).slice(0, 6), hint, 5));
+  }
+
+  function recentCloses(snapshot, limit) {
+    return snapshot.history.length
+      ? snapshot.history.slice(-limit).map(row => row.value)
+      : snapshot.candles.slice(-limit).map(row => row.close);
+  }
+
+  function priceRange({snapshot, rect, text}) {
+    const candles = snapshot.candles.slice(-20);
+    if (!candles.length) return text(5, 30, '暂无日线区间', hint, 7);
+    const low = Math.min(...candles.map(row => row.low));
+    const high = Math.max(...candles.map(row => row.high));
+    const close = candles.at(-1).close;
+    const marker = high === low ? 48 : 6 + 84 * (close - low) / (high - low);
+    const mark = rect(marker - 1, 24, 2, 11, '#f9d28b')
+      .replace('<rect ', '<rect class="office-market-range-marker" ');
+    return `<g class="office-market-range">` +
+      seriesCaption(snapshot, text) +
+      text(5, 20, `收 ${price(close)}`, '#f9d28b', 6) +
+      right(text(92, 20, `近${candles.length}日`, hint, 5.6)) +
+      rect(5, 27, 86, 5, '#5d829a') + mark +
+      text(5, 44, `低 ${price(low)}`, ink, 5.6) +
+      right(text(92, 44, `高 ${price(high)}`, ink, 5.6)) + '</g>';
+  }
+
+  function periodReturns({snapshot, palette, text}) {
+    const closes = recentCloses(snapshot, 21);
+    if (!closes.length) return text(5, 30, '暂无收盘数据', hint, 7);
+    const rows = [5, 10, 20].map((period, index) => {
+      const reference = closes.at(-period - 1);
+      const change = reference > 0 ? (closes.at(-1) / reference - 1) * 100 : null;
+      const available = Number.isFinite(change);
+      const y = 20 + index * 11;
+      return text(5, y, `${period}日`, ink, 6) +
+        right(text(91, y, available ? percentage(change) : '—', available ? movement(change, palette) : hint, 6));
+    });
+    return `<g class="office-market-returns">${seriesCaption(snapshot, text)}${rows.join('')}</g>`;
+  }
+
+  function movingAverages({snapshot, rect, text}) {
+    // Include up to nine earlier closes so averages can start at the first plotted day.
+    const closes = recentCloses(snapshot, 29);
+    if (closes.length < 5) return text(5, 30, '收盘样本不足5日', hint, 7);
+    const start = Math.max(0, closes.length - 20);
+    const close = closes.slice(start);
+    const average = period => close.map((_, index) => {
+      const end = start + index + 1;
+      if (end < period) return null;
+      return closes.slice(end - period, end).reduce((sum, value) => sum + value, 0) / period;
+    });
+    const series = [
+      {id:'close', label:'收盘', values:close, color:'#9ec7e1'},
+      {id:'ma5', label:'5日', values:average(5), color:'#ffc780'},
+      {id:'ma10', label:'10日', values:average(10), color:'#d3b4f1'},
+    ];
+    const values = series.flatMap(line => line.values).filter(Number.isFinite);
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    const x = index => +(6 + 84 * index / (close.length - 1)).toFixed(1);
+    const y = value => +(high === low ? 27 : 40 - 26 * (value - low) / (high - low)).toFixed(1);
+    let markup = seriesCaption(snapshot, text) + rect(5, 41, 86, 0.7, '#577083');
+    series.forEach(({id, label, values:points, color}, index) => {
+      const coordinates = points.flatMap((value, i) => Number.isFinite(value) ? [[x(i), y(value)]] : []);
+      if (coordinates.length) {
+        const [firstX, firstY] = coordinates[0];
+        const line = coordinates.length === 1 ? rect(firstX - 0.8, firstY - 0.8, 1.6, 1.6, color) :
+          `<polyline points="${coordinates.join(' ')}" fill="none" stroke="${color}" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>`;
+        markup += `<g data-series="${id}">${line}</g>`;
+      }
+      markup += text(5 + 29 * index, 49, coordinates.length ? label : `${label} —`, coordinates.length ? color : hint, 5.3);
+    });
+    return `<g class="office-market-averages">${markup}</g>`;
+  }
+
   const views = new Map([
     ['行情速览', watchlist],
     ['历史走势', chart],
     ['涨跌排行', movers],
+    ['价格区间', priceRange],
     ['涨跌分布', breadth],
+    ['区间表现', periodReturns],
     ['成交量走势', volume],
+    ['收盘均线', movingAverages],
   ]);
 
   function render(mode, time, seed, market, helpers) {

@@ -140,6 +140,63 @@ feed.receive({...snapshot,candles:[candles[3]]});
 assert.match(marketScreen().markup,/暂无成交量数据/);
 assert.equal(volumeBars(marketScreen().markup).length,0);
 
+const closeHistory = Array.from({length:30}, (_, index) => ({
+  at:new Date(Date.UTC(2026,9,index+1)).toISOString(), value:100+index,
+}));
+const rangeCandles = closeHistory.map(({at,value}, index) => ({
+  at, open:value-1, close:index===29 ? 128 : value,
+  low:index===9 ? 10 : value-3, high:index===9 ? 500 : value+5,
+}));
+feed.receive({...snapshot,history:closeHistory,candles:rangeCandles});
+
+actor.activity=activities.indexOf('价格区间');
+const priceRange=marketScreen();
+assert.equal(priceRange.mode,'价格区间');
+assert.match(priceRange.markup,/贵州茅台.*收 128\.00.*近20日.*低 107\.00.*高 134\.00/);
+const rangeMarker = markup => markup.match(/<rect\b[^>]*class="office-market-range-marker"[^>]*>/)?.[0];
+const marker=rangeMarker(priceRange.markup);
+assert.ok(marker);
+const markerCenter = tag => attribute(tag,'x') + attribute(tag,'width') / 2;
+assert.ok(markerCenter(marker)>48&&markerCenter(marker)<90,'the latest candle close lies above the range midpoint');
+feed.receive({...snapshot,candles:[{at:rangeCandles[0].at,open:20,high:20,low:20,close:20}]});
+assert.match(marketScreen().markup,/收 20\.00.*近1日.*低 20\.00.*高 20\.00/);
+assert.equal(markerCenter(rangeMarker(marketScreen().markup)),48,'a flat range centers the close marker');
+feed.receive({...snapshot,candles:[]});
+assert.match(marketScreen().markup,/暂无日线区间/);
+
+actor.activity=activities.indexOf('区间表现');
+feed.receive({...snapshot,history:closeHistory,candles:rangeCandles});
+assert.match(marketScreen().markup,/>5日<.*>\+4\.03%<.*>10日<.*>\+8\.40%<.*>20日<.*>\+18\.35%</);
+feed.disconnect();
+assert.match(marketScreen().markup,/>\+18\.35%<.*离线/);
+feed.receive({...snapshot,history:[],candles:rangeCandles.slice(0,6)});
+assert.match(marketScreen().markup,/>5日<.*>\+5\.00%<.*>10日<.*>—<.*>20日<.*>—</);
+feed.receive({...snapshot,history:[{...closeHistory[0],value:0},...closeHistory.slice(1,6)],candles:[]});
+assert.match(marketScreen().markup,/>5日<[^%]*>—</,'a zero reference close leaves the return unavailable');
+feed.receive({...snapshot,history:[],candles:[]});
+assert.match(marketScreen().markup,/暂无收盘数据/);
+
+actor.activity=activities.indexOf('收盘均线');
+feed.receive({...snapshot,history:closeHistory,candles:rangeCandles});
+const averages=marketScreen();
+assert.equal(averages.mode,'收盘均线');
+const plotPoints = series => new RegExp(`data-series="${series}"><polyline points="([^"]+)"`).exec(averages.markup)[1]
+  .split(' ').map(point => point.split(',').map(Number));
+const [closeLine,ma5,ma10]=['close','ma5','ma10'].map(plotPoints);
+for(const line of [closeLine,ma5,ma10]){
+  assert.equal(line.length,20,'earlier closes warm up both moving averages before the visible window');
+  assert.ok(line.every(([x,y])=>x>=0&&x<=96&&y>=0&&y<=58));
+}
+const closeY=closeLine.at(-1)[1], ma5Y=ma5.at(-1)[1], ma10Y=ma10.at(-1)[1];
+assert.ok(ma5Y>closeY&&ma10Y>ma5Y);
+assert.ok(Math.abs((ma10Y-closeY)/(ma5Y-closeY)-2.25)<0.06,'5-day and 10-day averages lag a linear close series by 2 and 4.5 values');
+feed.receive({...snapshot,history:[],candles:rangeCandles.slice(0,5)});
+assert.match(marketScreen().markup,/data-series="ma5"><rect\b/);
+assert.match(marketScreen().markup,/10日 —/);
+assert.doesNotMatch(marketScreen().markup,/data-series="ma10"/);
+feed.receive({...snapshot,history:closeHistory.slice(0,4),candles:[]});
+assert.match(marketScreen().markup,/收盘样本不足5日/);
+
 actor.state='running'; actor.taskLabel='财报分析';
 assert.equal(marketScreen().mode,'task'); assert.match(marketScreen().markup,/财报分析/);
 actor.last='风险分析正在执行'; actor.completedSteps=1; actor.totalSteps=4; actor.progressPercent=25; actor.elapsed=42;

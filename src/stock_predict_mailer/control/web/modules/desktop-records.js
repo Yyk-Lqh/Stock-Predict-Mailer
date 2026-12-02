@@ -159,6 +159,8 @@ window.DesktopRecords = (() => {
     if(task.metadata?.error){text(detailHost,'h3','失败原因');text(detailHost,'p',[task.metadata.error.code,task.metadata.error.message].filter(Boolean).join(' · '),'warn');}
     const operations=document.createElement('div');operations.className='actions mt-16';detailHost.append(operations);
     if(result?.analysis)operations.append(action('查看报告与证据',()=>window.WorkflowChat?.showTaskReport(task.id,entry.ctx,()=>owns(entry)&&viewing())));
+    if(window.WorkflowChat?.hasResearchReport(task,entry.events))operations.append(action('下载研究报告',()=>
+      window.WorkflowChat.downloadResearchReport(task.id,entry.ctx,()=>owns(entry)&&viewing())));
     if(result?.analysis?.forecast_evidence)operations.append(action('查看预测归档',()=>window.ForecastUI?.openTask(task.id)));
     if(flow?.id||info.conversation_id||workflow||result?.analysis)
       operations.append(action(flow?.id?'打开流程运行':info.conversation_id?'打开分析会话':workflow?'打开画布运行':'打开分析记录',()=>openRecord(task)));

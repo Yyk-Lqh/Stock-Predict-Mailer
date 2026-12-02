@@ -13849,6 +13849,8 @@ window.DesktopRecords = (() => {
     if(task.metadata?.error){text(detailHost,'h3','失败原因');text(detailHost,'p',[task.metadata.error.code,task.metadata.error.message].filter(Boolean).join(' · '),'warn');}
     const operations=document.createElement('div');operations.className='actions mt-16';detailHost.append(operations);
     if(result?.analysis)operations.append(action('查看报告与证据',()=>window.WorkflowChat?.showTaskReport(task.id,entry.ctx,()=>owns(entry)&&viewing())));
+    if(window.WorkflowChat?.hasResearchReport(task,entry.events))operations.append(action('下载研究报告',()=>
+      window.WorkflowChat.downloadResearchReport(task.id,entry.ctx,()=>owns(entry)&&viewing())));
     if(result?.analysis?.forecast_evidence)operations.append(action('查看预测归档',()=>window.ForecastUI?.openTask(task.id)));
     if(flow?.id||info.conversation_id||workflow||result?.analysis)
       operations.append(action(flow?.id?'打开流程运行':info.conversation_id?'打开分析会话':workflow?'打开画布运行':'打开分析记录',()=>openRecord(task)));
@@ -14974,25 +14976,42 @@ window.WorkflowChat = (() => {
     result.append(body);
     host.append(result);
   }
+  function hasResearchReport(task, events) {
+    const workflow = task.metadata?.workflow, status = task.status.state;
+    if (workflow?.debug || !['stock-qa', 'stock-research'].includes(workflow?.flow?.id)) return false;
+    const replies = task.artifacts?.[0]?.parts?.[0]?.data?.workflow_replies;
+    const valid = reply => reply.node === 'reply' && typeof reply.value === 'string' && reply.value.trim();
+    if (status === 'completed') return replies?.some(valid);
+    return terminal(status) && events && [...events.values()].some(reply => reply.kind === 'workflow_reply' && valid(reply));
+  }
+  async function reportHtml(id, context) {
+    const response = await fetch('/api/tasks/'+encodeURIComponent(id)+'/report',
+      {headers:{'X-Memory-Key':context.key, 'X-Analysis-Mode':context.mode}});
+    if (!response.ok) throw Error('无法读取此运行的报告。');
+    return response.text();
+  }
+  function saveReport(html, filename) {
+    const url = URL.createObjectURL(new Blob([html], {type:'text/html;charset=utf-8'}));
+    const link = mk('a'); link.href = url; link.download = filename; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  async function downloadResearchReport(id, context, current) {
+    const view = AnalysisMode.capture();
+    const html = await reportHtml(id, context);
+    if (current() && AnalysisMode.current(view)) saveReport(html, 'stock-research-'+id+'.html');
+  }
   async function showTaskReport(id, context, current) {
     const {layer, body} = dialog('分析报告');
     text(body, 'p', '正在读取报告…', 'hint');
     try {
-      const response = await fetch('/api/tasks/'+encodeURIComponent(id)+'/report',
-        {headers:{'X-Memory-Key':context.key, 'X-Analysis-Mode':context.mode}});
-      if (!response.ok) throw Error('无法读取此运行的报告。');
-      const html = await response.text();
+      const html = await reportHtml(id, context);
       if (!layer.open || !current() || context.key !== memoryKey) return;
       const frame = mk('iframe', 'wfchat-report');
       const preview = new DOMParser().parseFromString(html, 'text/html');
       preview.querySelectorAll('script').forEach(script => script.remove());
       frame.title = '本次分析报告'; frame.setAttribute('sandbox','');
       frame.srcdoc = '<!doctype html>' + preview.documentElement.outerHTML;
-      const download = button('下载原报告', () => {
-        const url = URL.createObjectURL(new Blob([html], {type:'text/html;charset=utf-8'}));
-        const link = mk('a'); link.href = url; link.download = 'analysis-'+id+'.html'; link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      });
+      const download = button('下载原报告', () => saveReport(html, 'analysis-'+id+'.html'));
       body.replaceChildren(frame, download);
     } catch (error) { if (layer.open) body.textContent = error.message; }
   }
@@ -15055,6 +15074,8 @@ window.WorkflowChat = (() => {
     }
     if (terminal(task.status.state)) {
       const actions = mk('div', 'actions wfchat-run-actions');
+      if (receipt.report === 'research' || hasResearchReport(task, entry.events)) actions.append(action('下载研究报告', () =>
+        downloadResearchReport(id, scope(), () => matches(entry.flowId) && currentArticle.isConnected)));
       actions.append(button('查看执行版本', () => showDefinition({graph:task.metadata.workflow.graph, revision:receipt.version}, true)));
       if (task.metadata.workflow.flow?.id === flow()?.id) actions.append(button('在画布查看本次运行',()=>{
         const item=flow();
@@ -15311,7 +15332,8 @@ window.WorkflowChat = (() => {
     window.addEventListener('pagehide', () => { if (active()) persist(); });
     syncView();
   }
-  return {init, syncView, saveCanvas, openTask, openDefinition, showTaskReport, showCanvas:() => {setSurface('canvas');window.DesktopWorkbench?.checkWorkflow();}, showDirectory};
+  return {init, syncView, saveCanvas, openTask, openDefinition, showTaskReport, hasResearchReport, downloadResearchReport,
+    showCanvas:() => {setSurface('canvas');window.DesktopWorkbench?.checkWorkflow();}, showDirectory};
 })();
 
 /* The guide shows the same configuration, tasks and entry points as the console. */

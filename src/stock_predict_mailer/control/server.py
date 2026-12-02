@@ -25,8 +25,8 @@ from ..operations.components import Component
 from ..plugins.errors import PluginError
 from ..private_knowledge.parsing import FORMATS as KNOWLEDGE_FORMATS
 from ..private_knowledge.sources import MAX_CONTENT, KnowledgeSources, segment_preview
+from . import account_profile
 from .a2a import SESSION_COOKIE, A2AService, card
-from .account_profile import profile as account_profile
 from .forecast_preview import evaluate as forecast_evaluate
 from .forecast_preview import preview as forecast_preview
 from .forecast_views import detail as forecast_detail
@@ -552,9 +552,12 @@ def make_server(root, port=8767, master_key=None, market=None):
                         return
                     owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
                     if kind == "memory" and route == ["profile"] and method in ("GET", "PUT"):
-                        self.output(account_profile(engine.memory, owner, self.body() if method == "PUT" else None))
+                        self.output(account_profile.profile(engine.memory, owner, self.body() if method == "PUT" else None))
                         return
                     mode = self.request_mode()
+                    if kind == "memory" and route == ["profile", "activity"] and method == "GET":
+                        self.output(account_profile.activity(store, owner, mode or STANDARD))
+                        return
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                     paged_pending = kind == "memory" and route == ["pending"]
                     if (not route or paged_pending) and method == "GET" and query:

@@ -11,6 +11,7 @@ import time
 import unittest
 from base64 import b64encode
 from copy import deepcopy
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -19,11 +20,11 @@ import httpx
 from cryptography.fernet import Fernet
 
 from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
-from stock_predict_mailer.agent_service.contracts import ServiceError
+from stock_predict_mailer.agent_service.contracts import ServiceError, utcnow
 from stock_predict_mailer.control.a2a import A2AClient, A2AService, message
 from stock_predict_mailer.control.mcp_layer import MCPLayer, schema_check
 from stock_predict_mailer.control.models import Budget, ModelAdapter, effective_temperature
-from stock_predict_mailer.control.orchestrator import Orchestrator
+from stock_predict_mailer.control.orchestrator import Orchestrator, a2a_task
 from stock_predict_mailer.control.schemas import Settings
 from stock_predict_mailer.control.server import make_server
 from stock_predict_mailer.control.store import Store
@@ -716,6 +717,38 @@ class ConsoleAPITests(unittest.TestCase):
         self.assertEqual(self.client.put(path, headers=owner, json={"name": ""}).json(), profile)
         self.assertEqual(self.client.get(path, headers=owner).json(), profile)
 
+    def test_profile_activity_is_private_mode_scoped_and_limited_to_recent_parent_tasks(self):
+        path = "/api/memory/profile/activity"
+        self.assertEqual(self.client.get(path).status_code, 403)
+        first = self.server.engine.memory.create_owner()
+        second = self.server.engine.memory.create_owner()
+        now = utcnow()
+        for tid, mode, status, owner, age, parent, workflow in (
+            ("complete", "standard", "completed", first, 0, None, None),
+            ("older", "standard", "failed", first, 27, None, None),
+            ("expired", "standard", "completed", first, 28, None, None),
+            ("paused", "professional", "input-required", first, 0, None, None),
+            ("child", "standard", "completed", first, 0, "complete", None),
+            ("debug", "professional", "completed", first, 0, None, {"debug": {"node": "n"}}),
+            ("other", "standard", "working", second, 0, None, None),
+            ("public", "standard", "completed", None, 0, None, None),
+        ):
+            task = a2a_task(tid, status, context_id=parent, workflow=workflow, mode=mode)
+            task["status"]["timestamp"] = (now - timedelta(days=age)).isoformat()
+            self.server.store.task(tid, task)
+            if owner:
+                with self.server.store.db() as con:
+                    con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, owner["owner"], "fixture"))
+
+        headers = {"X-Memory-Key": first["key"]}
+        standard = self.client.get(path, headers=headers).json()
+        self.assertEqual((standard["mode"], standard["completed"], standard["running"]), ("standard", 1, 0))
+        self.assertEqual([day["count"] for day in standard["days"]], [1] + [0] * 26 + [1])
+        professional = self.client.get(path, headers={**headers, "X-Analysis-Mode": "professional"}).json()
+        self.assertEqual((professional["mode"], professional["completed"], professional["running"]), ("professional", 0, 1))
+        self.assertEqual(sum(day["count"] for day in professional["days"]), 1)
+        self.assertEqual(self.client.get(path, headers={**headers, "X-Analysis-Mode": "all"}).status_code, 400)
+
     def test_disconnected_client_response_closes_without_second_response(self):
         for error in (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             for phase in ("headers", "body"):
@@ -861,8 +894,6 @@ class ConsoleAPITests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/tasks?order=desc&limit=1").json()["items"][0]["id"], "recent-34")
 
     def test_task_records_counts_and_search_respect_owner_mode_and_run_type(self):
-        from stock_predict_mailer.control.orchestrator import a2a_task
-
         owner = self.server.engine.memory.create_owner()
         other = self.server.engine.memory.create_owner()
         for tid, parent, debug, private in (("hidden", None, False, True), ("child", "hidden", False, False),

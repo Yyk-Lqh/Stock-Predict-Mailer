@@ -16613,6 +16613,10 @@ window.RelativePicker = (() => {
     const field = $(id); field.dispatchEvent(new Event('input', {bubbles: true})); field.dispatchEvent(new Event('change', {bubbles: true}));
   }
   function pick(item, direction) {
+    if (numericPrediction) {
+      notice('当前资料含已导入的数值预测。请新建分析后再从名单选择标的。', true);
+      return;
+    }
     $('p-subject').value = item.code;
     const radio = document.querySelector(`#p-direction input[value="${direction}"]`); if (radio) radio.checked = true;
     if (!$('p-model-version').value.trim()) $('p-model-version').value = 'relative-weekly@' + (box.dataset.asOf || 'latest');

@@ -253,22 +253,22 @@ const ERROR_HELP = {
   BUDGET_EXHAUSTED: {
     title: '触到费用上限',
     why: '这次任务的预估费用超过了设置里的预算上限，系统按约定中止，没有继续花钱。',
-    fix: [{label: '去调整预算', view: 'settings', panel: 'settings'}]
+    fix: [{label: '去调整预算', view: 'settings', panel: 'limits'}]
   },
   DEPTH_LIMIT: {
     title: '触到分支深度上限',
     why: '子角色还想继续往下拆，但设置里限制了深度。减少拆解层级即可。',
-    fix: [{label: '去调整限制', view: 'settings', panel: 'settings'}]
+    fix: [{label: '去调整限制', view: 'settings', panel: 'limits'}]
   },
   STEP_LIMIT: {
     title: '触到步数上限',
     why: '任务调用外部工具的次数超过了上限，通常是工具反复失败导致的循环。',
-    fix: [{label: '去调整限制', view: 'settings', panel: 'settings'}]
+    fix: [{label: '去调整限制', view: 'settings', panel: 'limits'}]
   },
   PERMISSION_DENIED: {
     title: '这一步没有权限',
     why: '可能是收件人不在授权清单里，或当前设置不允许合成数据投递。这不影响报告本身，只影响发送。',
-    fix: [{label: '去检查授权', view: 'settings', panel: 'settings'}]
+    fix: [{label: '去检查授权', view: 'settings', panel: 'delivery'}]
   },
   SECRET_CONFIG: {
     title: '模型的密钥没配好',

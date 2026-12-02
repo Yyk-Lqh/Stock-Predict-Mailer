@@ -5900,7 +5900,7 @@ window.ComposerControls = (() => {
       ['mode','分析模式',host=>fieldChoices(host,'task-complexity')],
       ['expert','模型与专家',host=>{
         modelChoices(host);
-        row('专家协作设置',()=>settingsPage('settings'),false,host);
+        row('专家协作设置',()=>settingsPage('roles'),false,host);
       }],
       ['skills','分析技能',host=>{
         fieldChoices(host,'task-goal');

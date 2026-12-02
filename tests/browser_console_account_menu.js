@@ -255,6 +255,18 @@
     history.back();
     await wait(() => location.hash === '#settings' && panel('settings').getAttribute('aria-current') === 'location' && !panel('settings').hidden,
       'Back navigation did not restore the category after leaving search');
+    for (const [code, category, field] of [
+      ['BUDGET_EXHAUSTED', 'limits', 'limit-budget_usd'],
+      ['DEPTH_LIMIT', 'limits', 'limit-max_depth'],
+      ['STEP_LIMIT', 'limits', 'limit-max_calls'],
+      ['PERMISSION_DENIED', 'delivery', 'mail-allowlist']
+    ]) {
+      showView('analysis');
+      renderReport({status: {state: 'failed'}, metadata: {error: {code, message: 'Fixture failure'}}});
+      $('report').querySelector('button').click();
+      assert(location.hash === '#settings' && panel(category).getAttribute('aria-current') === 'location' &&
+        $(field).checkVisibility(), `Recovery shortcut for ${code} did not open the matching field`);
+    }
     choose(3);
     assert(!opened() && location.hash === '#overview' && $('guide-heading') === document.activeElement, 'Guide target did not receive focus');
     await wait(() => $('guide-readiness').textContent.includes('默认模型'), 'Guide content did not load');

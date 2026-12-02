@@ -51,19 +51,26 @@ window.RelativePicker = (() => {
   async function load() {
     status.textContent = '正在读取最近一期名单…';
     try {
-      const response = await fetch('/api/relative?side=both&top=35', {headers: {Accept: 'application/json'}});
+      const response = await fetch('/api/relative?side=both&top=35', {
+        headers: {Accept: 'application/json'}, signal: AbortSignal.timeout(8000)
+      });
       const data = await response.json();
-      if (!response.ok) throw new Error(response.status === 403 ? '会话已失效，请刷新页面后重试' : '名单接口返回 ' + response.status);
-      if (data.ok === false) throw Object.assign(new Error(data.error?.message || '名单读取失败'), {code: data.error?.code});
+      if (data.error?.code === 'ARTIFACT_MISSING') {
+        started = false;
+        status.textContent = '缺少名单文件或预测缓存。请先在数据面运行 周频跌涨模型.py，再运行 出名单.py。';
+        return;
+      }
+      if (!response.ok || data.ok === false) {
+        throw new Error(data.error?.message || (response.status === 403 ? '会话已失效，请刷新页面后重试' : '名单接口返回 ' + response.status));
+      }
       box.dataset.asOf = data.as_of || '';
       box.dataset.source = data.source || '';
       column(buy, `买入候选 · 概率最高的 ${data.buy?.items?.length || 0} 只`, data.buy?.items || [], 'up');
       column(avoid, `回避候选 · 概率最低的 ${data.avoid?.items?.length || 0} 只`, data.avoid?.items || [], 'down');
       status.textContent = `名单 ${data.as_of}，共 ${data.total} 只。相对强弱口径（下周跑赢截面前 30% 的概率），不是绝对涨跌预测。`;
     } catch (error) {
-      status.textContent = error.code === 'ARTIFACT_MISSING'
-        ? '还没有名单文件：先在数据面跑 周频跌涨模型.py，再跑 出名单.py。'
-        : '读取名单失败：' + error.message;
+      started = false;
+      status.textContent = '读取名单失败：' + error.message;
     }
   }
   let started = false;

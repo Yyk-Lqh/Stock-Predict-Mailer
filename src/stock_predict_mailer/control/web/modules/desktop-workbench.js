@@ -77,12 +77,29 @@ window.DesktopWorkbench = (() => {
   let archivedId = null, debugNode = null;
   let definition = null, lastRun = null, lastRunRequest = 0, lastRunTimer, recordRequest = 0, blankCanvas = false;
   let workspaceLoaded = false, hasViewport = false;
-  const read = key => AnalysisMode.read(key, professional);
-  const write = (key, value) => AnalysisMode.write(key, value, professional);
+  const read = (key, scope = professional) => AnalysisMode.read(key, scope);
+  const write = (key, value, scope = professional) => AnalysisMode.write(key, value, scope);
   const canvasKey = key => definition ? [key, definition.id, definition.revision].join('.') : blankCanvas ? key+'.blank' : key;
   const nodeRunKey = () => definition ? 'node-run-ids.'+definition.id : canvasKey('node-run-ids');
-  function restoreWorkspace() {
-    if (workspaceLoaded) return;
+  const canvasVisible = () => AnalysisMode.active() === professional && document.body.dataset.view === 'analysis' &&
+    document.body.classList.contains('workflow-mobile-canvas');
+  const submissions = new Map();
+  function saveIdentityState() {
+    if (!workspaceLoaded) return;
+    canvasUI?.flush();
+    persistDraft(); persistUI(); closeDialogs();
+  }
+  function restoreWorkspace({reset = false} = {}) {
+    if (workspaceLoaded && !reset) return;
+    if (reset) {
+      closeDialogs(); closeNodePicker(); canvasUI?.reset();
+      clearArchive(); clearTimeout(validationTimer); ++validationRequest;
+      task=null; disconnected=false; runtime.taskId=null; runtime.events=[];
+      runtime.states.clear(); runtime.details.clear();
+      runtimeStamp=null; checkedGraph=null; diagnostics=[];
+      submitKey=submitBody=null; submissions.clear();
+      databaseFiles=mcpTools=null; databaseScan={scope:'common',directory:''};
+    }
     workspaceLoaded = true;
     AnalysisMode.importLegacy('active-mode', 'shared', 'stock_predict_mailer.desktop.view.v1', value => value === 'hall' ? 'standard' : professional);
     AnalysisMode.importLegacy('workflow', professional, legacyWorkflowKey);
@@ -95,7 +112,7 @@ window.DesktopWorkbench = (() => {
     restoreCanvas();
     const initial = AnalysisMode.read('active-mode', 'shared') || (desktop.matches ? professional : 'standard');
     AnalysisMode.activate(initial);
-    setMode(initial === professional ? 'focus' : 'hall', {boot:true});
+    setMode(initial === professional ? 'focus' : 'hall', {boot:true,read:false});
     if (focus) { updateWorkspaceTabs(); update(); }
   }
 
@@ -713,7 +730,7 @@ window.DesktopWorkbench = (() => {
     return {definition, graph:safeGraph(customCopy()), edits:safeDraftEdits(),source:graph};
   }
   function useDefinition(value, {empty=false} = {}) {
-    if (!focus) return false;
+    if (!focus || AnalysisMode.active() !== professional) return false;
     canvasUI?.reset();closeNodePicker();
     persistDraft(); persistUI(); clearArchive();
     definition = value;blankCanvas=empty;lastRun=null;++lastRunRequest;
@@ -745,9 +762,9 @@ window.DesktopWorkbench = (() => {
     write(canvasKey('workflow'), savedGraph);
     dirty=changed || JSON.stringify(safeDraftEdits())!==JSON.stringify(snapshot.edits);
     persistDraft(); persistUI(); saveCanvasViewport();
-    setMessage((value.draft?'已保存流程草稿 · ':'已保存可运行版本 · ')+value.revision.slice(0,8)
-      +(dirty?' · 当前编辑含后续改动':''));
-    update();
+    message=(value.draft?'已保存流程草稿 · ':'已保存可运行版本 · ')+value.revision.slice(0,8)
+      +(dirty?' · 当前编辑含后续改动':'');
+    if (canvasVisible()) {setMessage(message);update();}
     return !dirty;
   }
   function restoreDefault() {
@@ -1606,6 +1623,7 @@ window.DesktopWorkbench = (() => {
     let task=created;
     while(['submitted','working'].includes(task.status.state) && Date.now()<until && AnalysisMode.current(scope)) {
       await new Promise(resolve=>setTimeout(resolve,450));
+      if (!AnalysisMode.current(scope)) break;
       task=await api('tasks/'+encodeURIComponent(created.id),'GET',undefined,undefined,scope);
     }
     const result=task.artifacts?.[0]?.parts?.[0]?.data?.workflow_outputs?.[0]?.value;
@@ -2222,7 +2240,7 @@ window.DesktopWorkbench = (() => {
     const archive=showingRun(), value=shownTask();
     const latest=lastRun?.node===node?.id && lastRun?.kind===node?.data.type?lastRun:null;
     const record=archive && value?{value,events:archived?archivedEvents:runtime.events}:latest?.record;
-    const stamp=[archive,node?.id,record?.value?.id,record?.value?.status?.state,record?.events.at(-1)?.seq,!record&&latest?.pending,latest?.error].join('|');
+    const stamp=[archive,canvasVisible(),node?.id,record?.value?.id,record?.value?.status?.state,record?.events.at(-1)?.seq,!record&&latest?.pending,latest?.error].join('|');
     const variant=$('desktop-workflow-inspector').dataset.variant;
     const modelRun=['agent','classifier'].includes(variant);
     const logicRun=variant==='branch', knowledgeRun=variant==='knowledge', reviewRun=['human','output','template','code','data','repeat','request','list'].includes(variant);
@@ -2259,8 +2277,15 @@ window.DesktopWorkbench = (() => {
     const result=output?.summary ?? info.output;
     const usedModel=events.findLast(event=>event.kind==='model' && event.model_id);
     const search=events.findLast(event=>event.kind==='knowledge_search');
-    NodeUI.humanAction(host,record.value,events,values=>api('tasks/'+encodeURIComponent(record.value.id)+'/continue',
-      'POST',values,undefined,AnalysisMode.capture()));
+    if (canvasVisible()) {
+      const scope=AnalysisMode.capture(), runId=record.value.id;
+      NodeUI.humanAction(host,record.value,events,values=>{
+        if(!AnalysisMode.current(scope) || !canvasVisible() || !host.isConnected ||
+           (showingRun()?shownTask()?.id:lastRun?.record?.value?.id)!==runId)
+          throw Error('请重新打开本次运行后确认。');
+        return api('tasks/'+encodeURIComponent(runId)+'/continue','POST',values,undefined,scope);
+      });
+    }
     if(compactRun) {
       const final=events.findLast(event=>event.kind==='agent_iteration' && event.action==='final');
       const attempt=events.findLast(event=>event.kind==='model_attempt' && event.usage);
@@ -2500,7 +2525,7 @@ window.DesktopWorkbench = (() => {
   }
   function runVariableCanvas() {
     if (document.querySelector('[data-workflow-run-form][open]')) return;
-    const snapshot=canvasSnapshot(), scope=AnalysisMode.capture(), runKey=nodeRunKey();
+    const snapshot=canvasSnapshot(), scope=AnalysisMode.capture(), runKey=nodeRunKey(), receiptKey=canvasKey('submitted-run');
     const start=snapshot.graph.nodes.find(node=>node.data.type==='input');
     const saved=definition?.fields && !dirty ? definition : null;
     const draftKey=canvasKey('run-input'), draft=read(draftKey) || {};
@@ -2521,7 +2546,7 @@ window.DesktopWorkbench = (() => {
     });
     knowledge.onchange=()=>inputs.loadFiles(true);
     function persist() {
-      write(draftKey,{message:form.elements.message.value,knowledge:knowledge.value,values});
+      write(draftKey,{message:form.elements.message.value,knowledge:knowledge.value,values},scope);
     }
     form.oninput=persist;
     dialog.querySelector('[data-close]').onclick=()=>dialog.close();
@@ -2530,9 +2555,9 @@ window.DesktopWorkbench = (() => {
     form.onsubmit=async event=>{
       event.preventDefault();
       const submit=form.querySelector('[type=submit]');submit.disabled=true;
-      const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition &&
-        document.body.classList.contains('workflow-mobile-canvas');
+      const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition && canvasVisible();
       try {
+        if (!dialog.open || !ownsCanvas()) return;
         const parameters=inputs.read();
         const choices={model_id:AnalysisMode.read('model'),...(AnalysisMode.read('tools')?{tools:AnalysisMode.tools()}: {})};
         const request={message:form.elements.message.value.trim(),parameters,...choices};
@@ -2542,13 +2567,18 @@ window.DesktopWorkbench = (() => {
         const payload=saved?{...request,key,revision:saved.revision,conversation:false}:{...request,workflow:{mode:'custom',key,graph:snapshot.graph}};
         status.textContent='正在提交…';
         const context={...scope,knowledgeScope:knowledge.value};
+        const submission=Symbol();
+        submissions.set(receiptKey,submission);
         const created=await api(endpoint,'POST',payload,undefined,context);
-        if (!saved && scope.key===memoryKey) rememberRun(created.id,runKey);
-        if (!ownsCanvas())return;
+        if (!AnalysisMode.sameOwner(scope) || taskMode(created)!==professional) return;
+        rememberRun(created.id,runKey,scope);
+        if (submissions.get(receiptKey)!==submission) return;
+        submissions.delete(receiptKey);
+        if (!ownsCanvas()) { queueSubmittedRun(created.id,receiptKey,scope); return; }
         dialog.close();
         showRun(created,[]);
         setMessage('本次结果与进度见右侧面板');
-        requestAnimationFrame(()=>{if(archivedId===created.id)fitCanvas();});
+        requestAnimationFrame(()=>{if(ownsCanvas() && archivedId===created.id)fitCanvas();});
         scheduleArchive(0);
       } catch(error){
         status.textContent=error.message;
@@ -2567,7 +2597,7 @@ window.DesktopWorkbench = (() => {
   function workflowPayload(request) {
     if(AnalysisMode.active()!==professional) return {};
     if(pendingIssues().length){showIssues();throw Error('请提交节点参数后再运行');}
-    const serialized=JSON.stringify([request,graph,request.knowledge_query && window.KnowledgeUI?.scope()]);
+    const serialized=JSON.stringify([request,graph,request.knowledge_query && window.KnowledgeUI?.taskScope()]);
     if(submitBody!==serialized){submitBody=serialized;submitKey=crypto.randomUUID();}
     return {workflow:graphSubmission(submitKey)};
   }
@@ -2644,7 +2674,7 @@ window.DesktopWorkbench = (() => {
   async function loadRunEvents(id, scope, previousEvents=[]) {
     const events=[];
     let after=previousEvents.at(-1)?.seq ?? 0;
-    for(;;) {
+    while (AnalysisMode.current(scope)) {
       const page=await api(`tasks/${encodeURIComponent(id)}/events?after=${after}`,'GET',undefined,undefined,scope);
       events.push(...page.events);
       if(page.events.length<100) break;
@@ -2652,7 +2682,13 @@ window.DesktopWorkbench = (() => {
     }
     return events.length ? previousEvents.concat(events) : previousEvents;
   }
-  const rememberRun=(id,key)=>write(key,[id,...(read(key)||[]).filter(value=>value!==id)].slice(0,24));
+  function rememberRun(id,key,scope = professional) {
+    write(key,[id,...(read(key,scope)||[]).filter(value=>value!==id)].slice(0,24),scope);
+  }
+  function queueSubmittedRun(id,key,scope,nodeId) {
+    write(key,{id,nodeId},scope);
+    if (canvasVisible() && canvasKey('submitted-run')===key) resumeWorkspace();
+  }
   async function loadLastRun({refresh=false} = {}) {
     const node=nodeById(selected);
     if (!node || showingRun() || !inspectorOpen || inspectorTab!=='runtime' || AnalysisMode.active()!==professional) return;
@@ -2741,9 +2777,9 @@ window.DesktopWorkbench = (() => {
   function scheduleArchive(delay = 700) {
     clearTimeout(archiveTimer);
     const id = archivedId, scope = AnalysisMode.capture();
-    if (!id || scope.mode !== professional || workSurface !== 'run') return;
+    if (!id || !canvasVisible() || workSurface !== 'run') return;
     const poll = setTimeout(async () => {
-      const matching=()=>poll===archiveTimer && AnalysisMode.current(scope) && archivedId===id && workSurface==='run';
+      const matching=()=>poll===archiveTimer && AnalysisMode.current(scope) && canvasVisible() && archivedId===id && workSurface==='run';
       if(!matching())return;
       try {
         const run = await loadRun(id,scope,archivedEvents);
@@ -2835,9 +2871,9 @@ window.DesktopWorkbench = (() => {
     try {form.elements.request.value=JSON.stringify(NodeUI.isVariable(graph) ?
       {message:'',parameters:{},model_id:AnalysisMode.read('model')} : currentTestInput(),null,2);
     } catch(_){form.elements.request.value='{}';}
-    const inputKey = canvasKey('debug-input.' + node.id), runKey=nodeRunKey(), debugGraph=graph;
+    const inputKey = canvasKey('debug-input.' + node.id), runKey=nodeRunKey(), debugGraph=graph, receiptKey=canvasKey('submitted-run');
     form.elements.request.value = read(inputKey) ?? form.elements.request.value;
-    form.elements.request.oninput = () => write(inputKey, form.elements.request.value);
+    form.elements.request.oninput = () => write(inputKey, form.elements.request.value,scope);
     debugNode = node.id;
     let currentId=null, frozenKey=null, previous=null;
     const ownsDebug=()=>AnalysisMode.current(scope) && dialog.open && graph===debugGraph && archivedId===currentId && showingRun();
@@ -2850,13 +2886,21 @@ window.DesktopWorkbench = (() => {
     form.onsubmit=async event=>{
       event.preventDefault();const submit=form.querySelector('[type=submit]');submit.disabled=true;
       try {
-        if(graph!==debugGraph || !AnalysisMode.current(scope))throw Error('画布或工作区已切换，请重新打开单节点调试。');
+        if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open || !canvasVisible())
+          throw Error('画布或工作区已切换，请重新打开单节点调试。');
         const raw=JSON.parse(form.elements.request.value), text=form.elements.request.value;
         if(previous!==text){previous=text;frozenKey=crypto.randomUUID();}
+        const submission=Symbol();
+        submissions.set(receiptKey,submission);
         const created=await api('tasks','POST',{...raw,workflow:graphSubmission(frozenKey,node.id)},undefined,scope);
-        if (scope.key !== memoryKey) return;
-        rememberRun(created.id,runKey);
-        if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open)return;
+        if (!AnalysisMode.sameOwner(scope) || taskMode(created)!==professional) return;
+        rememberRun(created.id,runKey,scope);
+        if (submissions.get(receiptKey)!==submission) return;
+        submissions.delete(receiptKey);
+        if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open || !canvasVisible()) {
+          queueSubmittedRun(created.id,receiptKey,scope,node.id);
+          return;
+        }
         clearArchive();
         currentId=archivedId=created.id;enterRunSurface();debugNode=null;persistUI();
         cancel.disabled=false;status.textContent='调试执行中';
@@ -2874,7 +2918,7 @@ window.DesktopWorkbench = (() => {
       finally{submit.disabled=false;cancel.disabled=true;}
     };
     dialog.onclose=()=>{
-      write(inputKey, form.elements.request.value);
+      write(inputKey, form.elements.request.value,scope);
       if (AnalysisMode.current(scope)) debugNode=null;
       if (currentId && archivedId===currentId && AnalysisMode.active() === professional && !archived) scheduleArchive(0);
       dialog.remove();
@@ -3549,12 +3593,21 @@ window.DesktopWorkbench = (() => {
     if (!inCanvas && dock.parentElement === focus) { composerParent.parent.insertBefore(dock, composerParent.next && composerParent.next.parentElement === composerParent.parent ? composerParent.next : null); dock.classList.remove('desktop-canvas-composer'); }
   }
   function closeDialogs() {
-    for (const dialog of document.querySelectorAll('.workflow-run-dialog[open], .report-page-preview[open]')) dialog.close();
+    for (const dialog of document.querySelectorAll('.workflow-run-dialog[open], .report-page-preview[open], .workflow-mail-dialog[open]')) dialog.close();
+    runtimeStamp=null;
   }
   function resumeWorkspace() {
-    if (!focus || !workspaceLoaded || AnalysisMode.active() !== professional) return;
+    if (!focus || !workspaceLoaded || !canvasVisible()) return;
+    const key=canvasKey('submitted-run'), queued=read(key);
+    if (queued) {
+      write(key,null);
+      clearArchive(); enterRunSurface(); archivedId=queued.id; debugNode=null;
+      selected=queued.nodeId || selected;
+      inspectorOpen=true; inspectorTab='runtime';
+      persistUI();
+    }
     setMessage(message || '选择节点查看详情。');
-    updateWorkspaceTabs();
+    updateWorkspaceTabs();renderInspector();
     if(!archived || isActiveRun(archived))scheduleArchive(0);
     if(inspectorTab==='runtime'&&!showingRun())loadLastRun();
     if (debugNode && workSurface === 'debug' && !debugDialog?.open) {
@@ -3615,18 +3668,13 @@ window.DesktopWorkbench = (() => {
     task = null; disconnected = false; runtime.taskId = null; runtime.events=[];
     runtime.states.clear(); runtime.details.clear(); update();
   }
-  function queueWorkflow() {
-    clearArchive();
-    enterRunSurface();
-    persistUI();
-    if (focus) updateWorkspaceTabs();
-  }
-  return {update, panel, setMode, restoreWorkspace, resumeWorkspace, closeDialogs, clearRuntime, historyOpen: historyPanel,
+  return {update, panel, setMode, restoreWorkspace, saveIdentityState, resumeWorkspace, closeDialogs, clearRuntime, historyOpen: historyPanel,
     useDefinition, savedDefinition, canvasSnapshot, openRecordedRun, fitCanvas, legacyDefinitions() {
       const current=read('workflow'), library=read('workflow-library') || [];
       return [...library, ...(current?.mode==='custom' ? [{label:'本机已保存流程', graph:current, key:'saved-canvas'}] : [])];
     },
-    addBuiltinTool, useRenderer, checkWorkflow, showWorkflowIssues:showIssues, workflowPayload, acceptWorkflow, queueWorkflow, explainError, mode: () => mode,
+    addBuiltinTool, useRenderer, checkWorkflow, showWorkflowIssues:showIssues, workflowPayload, acceptWorkflow,
+    queueWorkflow:queueSubmittedRun, submissionPosition:()=>canvasKey('submitted-run'), explainError, mode: () => mode,
     modelCatalogChanged() { inspectedSettings=undefined;renderInspector();checkedGraph=null;scheduleValidation(); },
     observeProgressTask(value) { if (AnalysisMode.active() === professional && taskMode(value) === professional) { task=value;deriveRuntime(task); } },
     observe(value) { if (AnalysisMode.active() === professional && taskMode(value) === professional) task=value; update(); },

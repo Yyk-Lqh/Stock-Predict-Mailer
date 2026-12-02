@@ -128,16 +128,24 @@ let taskControlsDirty = false;
 let memoryKey = sessionStorage.getItem('spm_memory_key') || '';
 const AnalysisMode = (() => {
   const storage = 'stock_predict_mailer.workspace.';
-  let workspace = '', mode = 'standard', epoch = 0, legacy = false;
-  const key = (name, scope = mode) => storage + workspace + '.' + scope + '.' + name;
+  let workspace = '', owner = '', mode = 'standard', epoch = 0, legacy = false;
+  const namespace = () => owner ? storage + workspace + '.owner.' + owner + '.' : '';
+  const sameOwner = token => Boolean(token && token.workspace === workspace && token.owner === owner && token.key === memoryKey);
+  const key = (name, scope) => {
+    const prefix = namespace();
+    if (!prefix || typeof scope === 'object' && !sameOwner(scope)) return '';
+    return prefix + (typeof scope === 'string' ? scope : scope.mode) + '.' + name;
+  };
   function read(name, scope = mode) {
-    try { return workspace ? JSON.parse(localStorage.getItem(key(name, scope))) : null; } catch (_) { return null; }
+    const item = key(name, scope);
+    try { return item ? JSON.parse(localStorage.getItem(item)) : null; } catch (_) { return null; }
   }
   function write(name, value, scope = mode) {
-    if (!workspace) return;
+    const item = key(name, scope);
+    if (!item) return;
     try {
-      if (value == null) localStorage.removeItem(key(name, scope));
-      else localStorage.setItem(key(name, scope), JSON.stringify(value));
+      if (value == null) localStorage.removeItem(item);
+      else localStorage.setItem(item, JSON.stringify(value));
     } catch (_) { /* Local storage is optional. */ }
   }
   function importLegacy(name, scope, oldKeys, parse = JSON.parse) {
@@ -149,27 +157,64 @@ const AnalysisMode = (() => {
     } catch (_) { /* An invalid old draft can be ignored. */ }
   }
   function configure(id) {
-    workspace = id || 'console';
+    const next = id || 'console';
+    if (workspace === next) return;
+    workspace = next;
+    owner = '';
+    legacy = false;
+    ++epoch;
+  }
+  async function setIdentity(token, {owner: verifiedOwner, adoptLegacy = false} = {}) {
+    const initialWorkspace = workspace;
+    let next = token && verifiedOwner || '';
+    if (token && !next) {
+      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+      next = [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+    if (workspace !== initialWorkspace || (token || '') !== memoryKey) return false;
+    if (next !== owner) { owner = next; ++epoch; }
+    legacy = false;
+    if (!owner) return true;
     try {
-      const claim = storage + 'legacy-workspace';
-      if (!localStorage.getItem(claim)) localStorage.setItem(claim, workspace);
-      legacy = localStorage.getItem(claim) === workspace;
+      const prior = storage + workspace + '.', claim = prior + 'legacy-owner';
+      const claimed = localStorage.getItem(claim);
+      if (!claimed && adoptLegacy) {
+        const prefix = namespace();
+        for (const item of Object.keys(localStorage)) {
+          if (!item.startsWith(prior)) continue;
+          const tail = item.slice(prior.length);
+          if (!/^(standard|professional|legacy|shared)\./.test(tail)) continue;
+          if (localStorage.getItem(prefix + tail) == null) localStorage.setItem(prefix + tail, localStorage.getItem(item));
+        }
+        localStorage.setItem(claim, owner);
+      }
+      const defaultWorkspace = storage + 'legacy-workspace';
+      if (localStorage.getItem(claim) === owner) {
+        if (!localStorage.getItem(defaultWorkspace)) localStorage.setItem(defaultWorkspace, workspace);
+        legacy = localStorage.getItem(defaultWorkspace) === workspace;
+      }
     } catch (_) { /* Storage can be unavailable. */ }
+    return true;
   }
   function activate(value) { mode = value; ++epoch; }
-  function capture() { return {mode, epoch, key: memoryKey, knowledgeScope: window.KnowledgeUI?.taskScope() || 'local'}; }
-  const current = token => token.mode === mode && token.epoch === epoch && token.key === memoryKey;
+  function capture() { return {workspace, owner, mode, epoch, key:memoryKey, knowledgeScope:window.KnowledgeUI?.taskScope() || 'local'}; }
+  const current = token => sameOwner(token) && token.mode === mode && token.epoch === epoch;
   const model = () => read('model') || settings?.agents?.main?.model_id || settings?.default_model_id;
   const tools = () => {
     const allowed = settings?.agents?.main?.tools || [];
     return (read('tools') || allowed).filter(tool => allowed.includes(tool));
   };
-  return {read, write, configure, importLegacy, activate, capture, current, model, tools,
+  return {read, write, configure, setIdentity, importLegacy, activate, capture, sameOwner, current, model, tools,
     active: () => mode, workspaceId: () => workspace, canImportLegacy: () => legacy};
 })();
-const taskMode = task => task.metadata?.mode || (task.metadata?.workflow ? 'professional' : task.metadata?.request ? 'standard' : 'legacy');
+function taskMode(task) {
+  const {mode, workflow, request} = task.metadata || {};
+  if (['standard', 'professional', 'legacy'].includes(mode)) return mode;
+  const object = value => value && typeof value === 'object' && !Array.isArray(value);
+  return object(workflow) ? 'professional' : object(request) ? 'standard' : 'legacy';
+}
 const displayedTaskMode = () => window.Workbench?.resultMode() || AnalysisMode.active();
-const pendingSubmissions = new Set();
+const pendingSubmissions = new Map();
 const submitErrors = new Map();
 const roles = {main: '主 Agent', prediction: '预测分析', risk: '风险分析', advice: '建议生成'};
 const TASK_STATE = {submitted: '已提交', working: '运行中', completed: '已完成', failed: '失败', canceled: '已取消'};
@@ -1968,9 +2013,9 @@ $('task-form').onsubmit = async event => {
   const revision = window.Workbench?.revision(start.mode);
   const sameSelection = () => revision === window.Workbench?.revision(start.mode);
   submitErrors.delete(start.mode);
-  pendingSubmissions.add(start.mode);
+  pendingSubmissions.set(start.mode, start);
   button.disabled = true;
-  let extension, pendingRun;
+  let extension, canvasReceipt, pendingRun, receiptScope = start;
   try {
     window.AnalysisInput?.validate();
     window.ForecastUI?.validate();
@@ -1995,54 +2040,58 @@ $('task-form').onsubmit = async event => {
     const recipients=window.MailRecipients?.values();
     const payload = {...request, notify: $('task-notify').checked, recipient: recipients?.[0] || $('task-recipient').value || null, ...(recipients?.length>1?{recipients}:{})};
     extension = window.DesktopWorkbench?.workflowPayload(payload);
+    if (extension?.workflow) canvasReceipt = window.DesktopWorkbench?.submissionPosition();
     const snapshot = draftSnapshot();
     await ensureBrowserMemory();
-    const scope = {...start, key: start.key || memoryKey};
-    if (scope.key !== memoryKey) return;
+    const scope = start.key ? start : AnalysisMode.capture();
+    if (!AnalysisMode.sameOwner(scope) || scope.mode !== start.mode) return;
+    receiptScope = scope;
     const cid = conversationId || (await api('conversations', 'POST', {}, undefined, scope)).id;
-    if (!conversationId && sameSelection() && scope.key === memoryKey) {
+    if (!conversationId && sameSelection() && AnalysisMode.sameOwner(scope)) {
       const here = AnalysisMode.active() === scope.mode && !$('conversation-id').value;
-      const draft = here ? draftSnapshot() : AnalysisMode.read(draftKey(''), scope.mode) || snapshot;
-      draftWrite(draft, cid, scope.mode);
+      const draft = here ? draftSnapshot() : AnalysisMode.read(draftKey(''), scope) || snapshot;
+      draftWrite(draft, cid, scope);
       if (here) window.Workbench?.attachConversation(cid);
-      AnalysisMode.write('position', {conversation:cid}, scope.mode);
+      AnalysisMode.write('position', {conversation:cid}, scope);
     }
+    if (!AnalysisMode.sameOwner(scope)) return;
     pendingRun = {conversation:cid, request:crypto.randomUUID()};
-    if (sameSelection()) AnalysisMode.write('pending-run', pendingRun, scope.mode);
+    if (sameSelection()) AnalysisMode.write('pending-run', pendingRun, scope);
     const task = await api('tasks', 'POST', {...payload, conversation_id: cid, ...extension}, undefined, scope);
-    recordLoaded = false;
-    if (taskMode(task) !== scope.mode || !sameSelection() || scope.key !== memoryKey) return;
+    if (taskMode(task) !== scope.mode || !sameSelection() || !AnalysisMode.sameOwner(scope)) return;
     const visible = AnalysisMode.active() === scope.mode && $('conversation-id').value === cid;
     if (!visible) {
-      AnalysisMode.write('position', {conversation:cid, task:task.id}, scope.mode);
-      if (scope.mode === 'professional') window.DesktopWorkbench?.queueWorkflow();
+      AnalysisMode.write('position', {conversation:cid, task:task.id}, scope);
+      if (canvasReceipt) window.DesktopWorkbench.queueWorkflow(task.id, canvasReceipt, scope);
       return;
     }
     const live = draftSnapshot();
     delete live.saved_at; delete snapshot.saved_at;
     const unchanged = JSON.stringify(live) === JSON.stringify(snapshot);
     window.Workbench?.attachConversation(cid);
-    draftWrite(live, cid, scope.mode);
+    draftWrite(live, cid, scope);
     document.body.classList.remove('report-dismissed');
     displayTask(task);
     window.AnalysisInput?.open('progress');
     window.Workbench?.submitted(unchanged);
     window.DesktopWorkbench?.acceptWorkflow(task);
   } catch (error) {
-    if ((!start.key || start.key === memoryKey) && sameSelection()) {
+    if ((AnalysisMode.sameOwner(start) || pendingSubmissions.get(start.mode) === start && !start.key) && sameSelection()) {
       if (AnalysisMode.active() === start.mode) {
         if (extension?.workflow) window.DesktopWorkbench.explainError(error);
         notice(error.message, true);
       } else submitErrors.set(start.mode, error.message);
     }
   } finally {
-    if (pendingRun && AnalysisMode.read('pending-run', start.mode)?.request === pendingRun.request) {
-      AnalysisMode.write('pending-run', null, start.mode);
+    if (pendingRun && AnalysisMode.read('pending-run', receiptScope)?.request === pendingRun.request) {
+      AnalysisMode.write('pending-run', null, receiptScope);
     }
-    pendingSubmissions.delete(start.mode);
-    if (AnalysisMode.active() === start.mode) {
-      button.disabled = false;
-      window.AnalysisInput?.update();
+    if (pendingSubmissions.get(start.mode) === start) {
+      pendingSubmissions.delete(start.mode);
+      if (AnalysisMode.active() === start.mode) {
+        button.disabled = false;
+        window.AnalysisInput?.update();
+      }
     }
   }
 };

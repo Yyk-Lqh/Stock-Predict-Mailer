@@ -1,8 +1,8 @@
 /* A professional conversation uses the same task runner and event receipts as the canvas. */
 window.WorkflowChat = (() => {
   const mode = 'professional', endpoint = 'workflows/definitions';
-  const read = key => AnalysisMode.read('workflow-chat.' + key, mode);
-  const write = (key, value) => AnalysisMode.write('workflow-chat.' + key, value, mode);
+  const read = (key, context = mode) => AnalysisMode.read('workflow-chat.' + key, context);
+  const write = (key, value, context = mode) => AnalysisMode.write('workflow-chat.' + key, value, context);
   const terminal = state => ['completed', 'failed', 'canceled'].includes(state);
   const stateLabel = {submitted:'排队中', working:'运行中', running:'运行中', completed:'已完成',
     failed:'失败', skipped:'已跳过', canceled:'已取消', degraded:'已降级', waiting:'等待执行', needs_input:'等待用户处理'};
@@ -11,7 +11,7 @@ window.WorkflowChat = (() => {
   const surfaces = new Set(['directory', 'chat', 'canvas']);
   const canvasSaves = new Set();
   const replyTargets = new WeakMap(), reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let root, directoryRoot, shortcut, canvasShortcut, current = '', fields = {}, timer, catalogRequest, identity = '', failedCatalog = '';
+  let root, directoryRoot, shortcut, canvasShortcut, current = '', fields = {}, timer, catalogRequest, identity, failedCatalog = '';
   let replyFrame = 0;
   let typedInputs, contextMenu, menuAnchor;
   let stopSpeech;
@@ -28,7 +28,7 @@ window.WorkflowChat = (() => {
   const flow = () => flows.get(current);
   const path = (id, suffix = '') => endpoint + '/' + encodeURIComponent(id) + suffix;
   const readRun = (url, context) => api(url, 'GET', undefined, AbortSignal.timeout(8000), context);
-  const matches = id => active() && identity === memoryKey && id === current;
+  const matches = id => active() && AnalysisMode.active() === mode && AnalysisMode.sameOwner(identity) && id === current;
   const duration = ms => ms == null ? '' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒';
 
   function button(label, click, className = 'btn tiny') {
@@ -45,51 +45,57 @@ window.WorkflowChat = (() => {
     }
     return workspaces.get(id);
   }
-  function persist(id = current) {
+  function persist(id = current, context = mode) {
     if (!id) return;
     const {draft, ids, viewing, scroll, pending} = state(id);
-    write('flow.' + id, {draft, ids:ids.slice(-20), viewing, scroll, pending});
+    write('flow.' + id, {draft, ids:ids.slice(-20), viewing, scroll, pending}, context);
   }
-  function choices() {
-    const model = AnalysisMode.read('model', mode);
-    const saved = AnalysisMode.read('tools', mode);
+  function choices(context = mode) {
+    const model = AnalysisMode.read('model', context);
+    const saved = AnalysisMode.read('tools', context);
     const allowed = settings?.agents?.main?.tools || [];
     return {...(model ? {model_id:model} : {}), ...(saved ? {tools:saved.filter(item => allowed.includes(item))} : {})};
   }
   const effort = () => state().draft.effort || flow()?.reasoning_effort || settings?.default_reasoning_effort || 'extreme';
   async function importLocal(context) {
+    const selected = choices(context);
     for (const item of window.DesktopWorkbench.legacyDefinitions()) {
       if (!item.label || !item.graph) continue;
       const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(item.key || item.label));
+      if (!AnalysisMode.current(context)) return;
       const key = Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
-      if (read('import.' + key)) continue;
+      if (read('import.' + key, context)) continue;
       try {
-        await api(endpoint, 'POST', {name:item.label, graph:item.graph, import_key:key, draft:true, ...choices()}, undefined, context);
-        if (context.key === memoryKey) write('import.' + key, true);
+        await api(endpoint, 'POST', {name:item.label, graph:item.graph, import_key:key, draft:true, ...selected}, undefined, context);
+        write('import.' + key, true, context);
       } catch (_) { /* The original canvas draft remains available for validation and editing. */ }
     }
   }
   function loadCatalog({reload = false} = {}) {
     const context = scope();
-    const query = new URLSearchParams(Object.entries(choices()).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : value]));
-    const key = context.key + '?' + query;
+    if (AnalysisMode.active() !== mode || !context.key) return Promise.resolve();
+    const query = new URLSearchParams(Object.entries(choices(context)).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : value]));
+    const key = context.workspace + ':' + context.owner + ':' + context.epoch + '?' + query;
     if (!reload && catalogRequest?.key === key) return catalogRequest.promise;
     const request = catalogRequest = {key};
     request.promise = (async () => {
       try {
         await importLocal(context);
+        if (!AnalysisMode.current(context)) return;
         const data = await api(endpoint + '?' + query, 'GET', undefined, undefined, context);
-        if (catalogRequest !== request || context.key !== memoryKey) return;
+        if (catalogRequest !== request || !AnalysisMode.current(context)) return;
         fields = data.fields;
         flows.clear(); data.items.forEach(storeFlow);
         failedCatalog = '';
       } catch (error) {
-        if (catalogRequest === request && context.key === memoryKey) failedCatalog = error.message;
+        if (catalogRequest === request && AnalysisMode.current(context)) failedCatalog = error.message;
       } finally {
         if (catalogRequest === request) {
           catalogRequest = null;
-          if (active()) { renderCurrentFlow(); renderFormIfChanged(); }
-          if (directoryActive()) renderDirectory();
+          if (AnalysisMode.current(context)) {
+            if (active()) { renderCurrentFlow(); renderFormIfChanged(); }
+            if (directoryActive()) renderDirectory();
+          }
         }
       }
     })();
@@ -238,12 +244,16 @@ window.WorkflowChat = (() => {
     const selectedSurface = surface();
     const show = onAnalysis && selectedSurface === 'chat';
     const showDirectory = onAnalysis && selectedSurface === 'directory';
-    const changed = identity !== memoryKey;
+    const changed = !AnalysisMode.sameOwner(identity);
     if (changed) {
       stopSpeech(); closeContextMenu();
-      identity = memoryKey; current = read('selected') || '';
+      identity = scope(); current = read('selected') || '';
       flows.clear(); workspaces.clear(); runs.clear(); articles.clear();
       catalogRequest = null; failedCatalog = ''; fields = {};
+      el('message').value = ''; el('parameters').replaceChildren();
+      el('messages').replaceChildren(); el('history').replaceChildren();
+      el('definition').replaceChildren();
+      directoryRoot.querySelector('.wfcat-grid').replaceChildren();
       for (const dialog of document.querySelectorAll('.workflow-chat-dialog[open]')) dialog.close();
     }
     if (menuAnchor && !(show && root.contains(menuAnchor) || showDirectory && directoryRoot.contains(menuAnchor))) closeContextMenu();
@@ -256,7 +266,12 @@ window.WorkflowChat = (() => {
     if (canvas && (!wasCanvas || changed)) window.DesktopWorkbench?.resumeWorkspace();
     if (wasCanvas && !canvas) window.DesktopWorkbench?.closeDialogs();
     if (!changed && show === !root.hidden && showDirectory === !directoryRoot.hidden) return;
-    if (!show) stopSpeech();
+    if (!show) {
+      stopSpeech();
+      cancelAnimationFrame(replyFrame); replyFrame=0;
+      for (const dialog of root.querySelectorAll('.workflow-mail-dialog[open]')) dialog.close();
+      articles.clear();
+    }
     root.hidden = !show;
     directoryRoot.hidden = !showDirectory;
     document.body.classList.toggle('workflow-chat-view', show || showDirectory);
@@ -264,9 +279,10 @@ window.WorkflowChat = (() => {
     if (show || showDirectory) {
       if (show) render();
       if (showDirectory) renderDirectory();
-      loadCatalog().then(() => { if (active() && current) resume(current); });
+      const view=scope();
+      loadCatalog().then(() => { if (AnalysisMode.current(view) && matches(current) && current) resume(current); });
     } else {
-      persist();
+      if (!changed) persist();
       for (const dialog of document.querySelectorAll('.workflow-chat-dialog[open]')) dialog.close();
     }
   }
@@ -436,7 +452,7 @@ window.WorkflowChat = (() => {
           restore.disabled = true;
           try {
             const saved = await api(revisionUrl + '/restore', 'POST', {base_revision:latest, ...choices()}, undefined, context);
-            if (context.key !== memoryKey) return;
+            if (!AnalysisMode.sameOwner(context)) return;
             if (visible()) { layer.close(); notice('已恢复流程 · ' + saved.revision.slice(0, 8)); }
             loadCatalog({reload:true});
           } catch (error) {
@@ -452,6 +468,7 @@ window.WorkflowChat = (() => {
     load();
   }
   async function editCard(item) {
+    const context = scope();
     const {layer, body} = dialog('编辑流程卡片');
     const form = mk('form', 'stack');
     form.innerHTML = '<label class="field"><span>流程名称</span><input name="name" maxlength="80" required></label><label class="field"><span>描述</span><textarea name="description" maxlength="400" rows="2"></textarea></label><label class="field"><span>替换图像 · PNG、JPEG 或 WebP，最大 512 KiB</span><input name="image" type="file" accept="image/png,image/jpeg,image/webp"></label><div class="wfcat-image wfcat-image-preview" data-image-preview></div><button type="button" class="btn tiny" data-image-reset>恢复默认图标</button><p class="warn" role="alert"></p><button type="submit" class="btn primary">保存卡片</button>';
@@ -461,11 +478,28 @@ window.WorkflowChat = (() => {
     show(image);
     form.elements.image.onchange = async () => { const file = form.elements.image.files?.[0]; if (!file) return; if (file.size > 512 * 1024 || !['image/png','image/jpeg','image/webp'].includes(file.type)) { form.querySelector('[role="alert"]').textContent = '请选择不超过 512 KiB 的 PNG、JPEG 或 WebP 图像。'; form.elements.image.value = ''; return; } const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = reject; reader.readAsDataURL(file); }); image = {mime:file.type, data}; reset = false; show(image); };
     form.querySelector('[data-image-reset]').onclick = () => { image = null; reset = true; form.elements.image.value = ''; show(null); };
-    form.onsubmit = async event => { event.preventDefault(); const submit = form.querySelector('[type="submit"]'); submit.disabled = true; const values = {name:form.elements.name.value, description:form.elements.description.value, graph:item.graph, inputs:item.inputs, draft:true, draft_edits:item.draft_edits || [], base_revision:item.revision}; if (image || reset) values.image = image; try { const saved = await api(path(item.id), 'PUT', values, undefined, scope()); storeFlow({...saved,runnable:!saved.draft}); layer.close(); renderDirectory(); } catch (error) { form.querySelector('[role="alert"]').textContent = error.message; } finally { submit.disabled = false; } };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!layer.open || !AnalysisMode.current(context)) return;
+      const submit = form.querySelector('[type="submit"]'); submit.disabled = true;
+      const values = {name:form.elements.name.value, description:form.elements.description.value, graph:item.graph,
+        inputs:item.inputs, draft:true, draft_edits:item.draft_edits || [], base_revision:item.revision};
+      if (image || reset) values.image = image;
+      try {
+        const saved = await api(path(item.id), 'PUT', values, undefined, context);
+        if (!AnalysisMode.sameOwner(context)) return;
+        storeFlow({...saved,runnable:!saved.draft});
+        if (AnalysisMode.current(context) && layer.open) { layer.close(); renderDirectory(); }
+        else if (directoryActive()) loadCatalog({reload:true});
+      } catch (error) {
+        if (AnalysisMode.current(context) && layer.open) form.querySelector('[role="alert"]').textContent = error.message;
+      } finally { submit.disabled = false; }
+    };
     body.append(form); form.elements.name.focus();
   }
   function deleteCard(item) {
     const context = scope(), {layer, body} = dialog('删除流程');
+    layer.classList.add('wfcat-delete-dialog');
     text(body, 'p', '删除「' + item.name + '」？可在任务记录中查看已生成的运行。');
     if (item.schedule_revision || item.webhook_revision || item.integration_revision) text(body, 'p', '该流程的自动触发会停止。');
     const feedback = text(body, 'p', '', 'warn'); feedback.role = 'alert';
@@ -474,22 +508,25 @@ window.WorkflowChat = (() => {
       remove.disabled = true; feedback.textContent = '';
       try {
         await api(path(item.id), 'DELETE', {base_revision:item.revision}, undefined, context);
-        if (!AnalysisMode.current(context)) return;
-        layer.close(); flows.delete(item.id);
-        if (current === item.id) { current = ''; write('selected', ''); }
-        renderDirectory(); document.getElementById('wfcat-new')?.focus({preventScroll:true});
+        if (!AnalysisMode.sameOwner(context)) return;
+        flows.delete(item.id);
+        if (current === item.id) { current = ''; write('selected', '',context); }
+        if (AnalysisMode.current(context) && layer.open) {
+          layer.close(); renderDirectory(); document.getElementById('wfcat-new')?.focus({preventScroll:true});
+        }
         loadCatalog({reload:true});
       } catch (error) { feedback.textContent = error.message; remove.disabled = false; }
     }, 'btn tiny wfcat-delete');
     actions.append(cancel, remove); body.append(actions); cancel.focus();
   }
   async function choose() {
+    const context = scope();
     const {layer, body} = dialog('选择流程');
     const listing = mk('div', 'wfchat-picker');
     text(listing, 'p', '正在读取流程…', 'hint'); body.append(listing);
     body.append(button('打开画布', () => { layer.close(); enterCanvas(null,{empty:true}); }));
     await loadCatalog();
-    if (!layer.open) return;
+    if (!layer.open || !AnalysisMode.current(context)) return;
     listing.replaceChildren();
     if (failedCatalog) text(listing, 'p', failedCatalog, 'warn');
     const runnable=[...flows.values()].filter(item=>item.runnable && canChat(item));
@@ -552,7 +589,8 @@ window.WorkflowChat = (() => {
     else renderFeedback();
   }
   function renderForm() {
-    const item = flow(), data = state();
+    const item = flow(), data = state(), context=scope();
+    const ownsForm=()=>AnalysisMode.current(context) && matches(item?.id) && state(item.id)===data;
     el('form').dataset.signature = item ? item.id + item.revision : '';
     el('message').value = data.draft.message;
     el('message').required = !Array.isArray(item?.fields);
@@ -569,11 +607,12 @@ window.WorkflowChat = (() => {
     el('parameter-toggle').lastElementChild.textContent = requiredCount ? '参数 · ' + requiredCount + ' 项必填' : '补充参数';
     if(custom) {
       typedInputs=WorkflowNodeUI.runFields(host,parameters,data.draft.values,{
-        idPrefix:'workflow-chat-input-',context:()=>({...scope(),knowledgeScope:el('knowledge').value,knowledgeLibrary:'default'}),
+        idPrefix:'workflow-chat-input-',context:()=>({...context,knowledgeScope:el('knowledge').value,knowledgeLibrary:'default'}),
         changed:(name,value)=>{
+          if (!ownsForm()) return;
           data.draft.values[name]=value;
           if(!data.pending)data.error='';
-          persist(item.id);renderFeedback();
+          persist(item.id,context);renderFeedback();
         }
       });
       typedInputs.loadFiles();
@@ -597,9 +636,10 @@ window.WorkflowChat = (() => {
       text(label, 'span', field.label + (required ? ' · 必填' : ''));
       if (required) input.setAttribute('aria-required', 'true');
       input.oninput = () => {
+        if (!ownsForm()) return;
         data.draft.values[name] = checkbox ? input.checked : input.value;
         if (!data.pending) data.error = '';
-        input.removeAttribute('aria-invalid'); persist(item.id);
+        input.removeAttribute('aria-invalid'); persist(item.id,context);
         renderFeedback();
       };
       label.append(input); host.append(label);
@@ -699,7 +739,7 @@ window.WorkflowChat = (() => {
   }
   async function send(retryEntry = null) {
     const id = current, item = flow(), data = state();
-    if (!canChat(item) || data.waiting || data.viewing || catalogRequest ||
+    if (!matches(id) || !canChat(item) || data.waiting || data.viewing || catalogRequest ||
         (!data.pending && (!item.runnable || !data.historyChecked || hasActiveRun(data)))) return;
     stopSpeech();
     if (!data.pending) {
@@ -719,10 +759,11 @@ window.WorkflowChat = (() => {
       } catch (error) { data.error = error.message; renderFeedback(); return; }
     }
     const outgoing = data.pending, context = {...scope(), knowledgeScope:outgoing.knowledgeScope};
+    const ownsRun = () => AnalysisMode.sameOwner(context) && workspaces.get(id) === data;
     data.waiting = true; data.error = ''; data.issues=null;renderFeedback();
     try {
       const task = await api(path(id, '/runs'), 'POST', outgoing.body, undefined, context);
-      if (context.key !== memoryKey || taskMode(task) !== mode || task.metadata?.workflow?.flow?.id !== id) return;
+      if (!ownsRun() || taskMode(task) !== mode || task.metadata?.workflow?.flow?.id !== id) return;
       accept(receiptOf(task), id).animateReplies = true;
       if (!data.ids.includes(task.id)) data.ids.push(task.id);
       data.ids = data.ids.slice(-20);
@@ -732,34 +773,38 @@ window.WorkflowChat = (() => {
         if(matches(id) && el('input-notify'))el('input-notify').checked=false;
       }
       data.pending = null;
-      recordLoaded = false;
+      if (AnalysisMode.current(context)) recordLoaded = false;
       if (matches(id)) {
         el('message').value = data.draft.message;
         renderThread({forceBottom:true}); renderHistory(); schedule(0);
       }
     } catch (error) {
-      if (context.key !== memoryKey) return;
+      if (!ownsRun()) return;
       if (error.status && error.status < 500) data.pending = null;
       data.error = error.message;
       const inputIssue=error.issues?.find(issue=>issue.node===item.start && issue.code!=='INVALID_WORKFLOW' && issue.field);
       data.issues=inputIssue?null:error.issues;
-      if(matches(id) && inputIssue)typedInputs?.issueAt(inputIssue.field);
-      if(data.issues?.length && matches(id) && enterCanvas(item))window.DesktopWorkbench?.showWorkflowIssues(data.issues);
+      if(AnalysisMode.current(context) && matches(id) && inputIssue)typedInputs?.issueAt(inputIssue.field);
+      if(data.issues?.length && AnalysisMode.current(context) && matches(id) && enterCanvas(item))
+        window.DesktopWorkbench?.showWorkflowIssues(data.issues);
     } finally {
       data.waiting = false;
-      if (context.key === memoryKey) persist(id);
-      if (matches(id)) renderFeedback();
+      if (ownsRun()) {
+        persist(id,context);
+        if (matches(id)) renderFeedback();
+      }
     }
   }
   async function loadHistory(id, append = false) {
-    if (!id) return;
+    if (!id || !matches(id)) return;
     const data = state(id), context = scope();
+    const ownsHistory = () => AnalysisMode.sameOwner(context) && workspaces.get(id) === data;
     if (data.historyPending) return data.historyPending;
     const base = append ? '?before=' + data.cursor : '';
     data.historyPending = (async () => {
       try {
         const page = await readRun(path(id, '/runs') + base, context);
-        if (context.key !== memoryKey) return;
+        if (!ownsHistory()) return;
         const items = page.items.filter(item => !deletedRecords.has(item.id));
         data.history = [...new Set([...(append ? data.history : []), ...items.map(item => item.id)])];
         items.forEach(item => accept(item, id));
@@ -768,27 +813,31 @@ window.WorkflowChat = (() => {
         data.ids = [...new Set([...data.ids, ...activeIds])].slice(-20);
         if (!append) data.historyChecked = true;
         data.cursor = page.next_before; data.historyError = '';
-        if (activeIds.length) persist(id);
+        if (activeIds.length) persist(id,context);
       } catch (error) {
-        if (context.key === memoryKey) data.historyError = error.message;
+        if (ownsHistory()) data.historyError = error.message;
       }
     })();
     await data.historyPending;
     data.historyPending = null;
-    if (matches(id)) { renderThread(); renderHistory(); renderFeedback(); schedule(0); }
+    if (ownsHistory() && matches(id)) { renderThread(); renderHistory(); renderFeedback(); schedule(0); }
   }
   async function loadRun(id, flowId) {
+    if (!matches(flowId)) return;
     const entry = runState(id, flowId), context = scope();
+    const ownsRun = () => AnalysisMode.sameOwner(context) && runs.get(id) === entry && !deletedRecords.has(id);
     if (entry.loading) return entry.loading;
     entry.loading = (async () => {
       try {
         const receipt = await readRun(path(flowId, '/runs/' + encodeURIComponent(id)), context);
-        if (context.key !== memoryKey || deletedRecords.has(id) || receipt.id !== id || (receipt.flow_id && receipt.flow_id !== flowId)) return;
+        if (!ownsRun() || receipt.id !== id ||
+            (receipt.flow_id && receipt.flow_id !== flowId) || taskMode(receipt.task) !== mode) return;
         accept(receipt, flowId);
         let page;
         do {
+          if (!AnalysisMode.current(context) || !matches(flowId)) return;
           page = await readRun('tasks/'+encodeURIComponent(id)+'/events?after='+entry.cursor, context);
-          if (context.key !== memoryKey || deletedRecords.has(id)) return;
+          if (!ownsRun()) return;
           for (const event of page.events) {
             entry.events.set(event.seq, event); entry.cursor = Math.max(event.seq, entry.cursor);
           }
@@ -796,13 +845,13 @@ window.WorkflowChat = (() => {
         entry.drained = page.events.length < 100;
         entry.error = '';
       } catch (error) {
-        if (context.key === memoryKey) {
+        if (ownsRun()) {
           entry.error = error.message;
           entry.unavailable = [403,404].includes(error.status);
         }
       } finally {
         entry.loading = null;
-        if (context.key === memoryKey && matches(flowId)) {
+        if (ownsRun() && matches(flowId)) {
           renderThread(); renderHistory(); renderFeedback();
         }
       }
@@ -810,13 +859,13 @@ window.WorkflowChat = (() => {
     return entry.loading;
   }
   async function watch() {
-    const id = current, key = memoryKey;
+    const id = current, context = scope();
     if (!matches(id) || !id || document.hidden) return;
     const data = state(id), ids = new Set([...data.ids, ...(data.viewing ? [data.viewing] : [])]);
     const needsRead = entry => !entry.unavailable && (!entry.task || !terminal(entry.task.status.state) || !entry.drained);
     const entries = [...ids].map(tid => runState(tid, id)).filter(needsRead);
     await Promise.all(entries.map(entry => loadRun(entry.id, id)));
-    if (!matches(id) || key !== memoryKey) return;
+    if (!matches(id) || !AnalysisMode.current(context)) return;
     const pending = entries.filter(needsRead);
     if (!pending.length) return;
     const waiting = pending.every(entry => WorkflowNodeUI.pendingInput(entry.task, [...entry.events.values()]));
@@ -828,23 +877,24 @@ window.WorkflowChat = (() => {
     if (matches(id)) schedule(0);
   }
   async function cancel(entry) {
-    if (entry.canceling) return;
+    if (entry.canceling || !matches(entry.flowId)) return;
     const id = entry.flowId, context = scope();
     entry.canceling = true; renderThread();
     try {
       const task = await api('tasks/'+entry.id+'/cancel', 'POST', {}, undefined, context);
-      if (context.key !== memoryKey || task.id !== entry.id || taskMode(task) !== mode) return;
+      if (!AnalysisMode.sameOwner(context) || task.id !== entry.id || taskMode(task) !== mode) return;
       accept(receiptOf(task), id);
       entry.drained = false;
       if (matches(id)) schedule(0);
     } catch (error) {
-      if (context.key === memoryKey) entry.error = error.message;
+      if (AnalysisMode.sameOwner(context)) entry.error = error.message;
     } finally {
       entry.canceling = false;
-      if (context.key === memoryKey && matches(id)) { renderThread(); renderHistory(); }
+      if (AnalysisMode.sameOwner(context) && matches(id)) { renderThread(); renderHistory(); }
     }
   }
   function trace(entry, host, opened, generating) {
+    const context=scope();
     const task = entry.task, graph = task.metadata.workflow.graph, events = [...entry.events.values()].sort((a,b) => a.seq - b.seq);
     const nodes = new Map(), reached = new Set();
     const specs = new Map((graph?.nodes || []).flatMap(node => [[node.id,node.data],[node.data.actualKey,node.data]]));
@@ -871,8 +921,9 @@ window.WorkflowChat = (() => {
       else if (event.reason || ['tool','report','knowledge','forecast'].includes(event.kind)) item.note = event.reason || event.label;
     }
     const remember = (key, value) => {
+      if (!AnalysisMode.current(context) || !matches(entry.flowId)) return;
       const storage = 'trace.' + entry.id;
-      write(storage, {...read(storage), [key]:value});
+      write(storage, {...read(storage,context), [key]:value},context);
     };
     const list = mk('ol', 'wfchat-timeline');
     for (const id of reached) {
@@ -997,22 +1048,26 @@ window.WorkflowChat = (() => {
     if (current() && AnalysisMode.current(view)) saveReport(html, 'stock-research-'+id+'.html');
   }
   async function showTaskReport(id, context, current) {
+    const view = AnalysisMode.capture();
+    if (!AnalysisMode.sameOwner(context) || !current()) return;
     const {layer, body} = dialog('分析报告');
     text(body, 'p', '正在读取报告…', 'hint');
     try {
       const html = await reportHtml(id, context);
-      if (!layer.open || !current() || context.key !== memoryKey) return;
+      if (!layer.open || !current() || !AnalysisMode.current(view)) return;
       const frame = mk('iframe', 'wfchat-report');
       const preview = new DOMParser().parseFromString(html, 'text/html');
       preview.querySelectorAll('script').forEach(script => script.remove());
       frame.title = '本次分析报告'; frame.setAttribute('sandbox','');
       frame.srcdoc = '<!doctype html>' + preview.documentElement.outerHTML;
-      const download = button('下载原报告', () => saveReport(html, 'analysis-'+id+'.html'));
+      const download = button('下载原报告', () => {
+        if (current() && AnalysisMode.current(view)) saveReport(html, 'analysis-'+id+'.html');
+      });
       body.replaceChildren(frame, download);
     } catch (error) { if (layer.open) body.textContent = error.message; }
   }
   function article(id, readonly) {
-    const entry = runState(id, current), task = entry.task, receipt = entry.receipt;
+    const entry = runState(id, current), task = entry.task, receipt = entry.receipt, context=scope();
     const currentArticle = articles.get(id) || mk('article', 'wfchat-run');
     articles.set(id, currentArticle);
     const signature = JSON.stringify([task?.status, entry.cursor, entry.error, entry.canceling, readonly, entry.input, receipt?.summary]);
@@ -1055,8 +1110,10 @@ window.WorkflowChat = (() => {
     trace(entry, progress, opened, [...replies.values()].some(reply => reply.partial));
     if(interactive)WorkflowNodeUI.humanAction(progress,task,[...entry.events.values()].sort((a,b)=>a.seq-b.seq),
       async values=>{
-        const result = await api('tasks/'+encodeURIComponent(id)+'/continue','POST',values,undefined,scope());
-        if (matches(entry.flowId)) schedule(0);
+        if (!AnalysisMode.current(context) || !matches(entry.flowId) || !currentArticle.isConnected)
+          throw Error('请重新打开本次运行后确认。');
+        const result = await api('tasks/'+encodeURIComponent(id)+'/continue','POST',values,undefined,context);
+        if (AnalysisMode.sameOwner(context) && matches(entry.flowId)) schedule(0);
         return result;
       });
     for (const [key, reply] of replies) renderReply(entry, progress, key, reply, readonly);
@@ -1070,7 +1127,7 @@ window.WorkflowChat = (() => {
     if (analysis) {
       const result = mk('div', 'wfchat-result');
       text(result, 'strong', (analysis.prediction?.subject || '分析')+' · '+(analysis.status === 'degraded' ? '报告已生成，分析存在降级' : '报告已生成'));
-      result.append(button('打开报告', () => showTaskReport(entry.id, scope(), () => matches(entry.flowId)), 'btn'));
+      result.append(button('打开报告', () => showTaskReport(entry.id, context, () => matches(entry.flowId)), 'btn'));
       progress.append(result);
     } else if (task.status.state === 'failed') {
       const error = task.metadata.error;
@@ -1079,7 +1136,7 @@ window.WorkflowChat = (() => {
     if (terminal(task.status.state)) {
       const actions = mk('div', 'actions wfchat-run-actions');
       if (receipt.report === 'research' || hasResearchReport(task, entry.events)) actions.append(action('下载研究报告', () =>
-        downloadResearchReport(id, scope(), () => matches(entry.flowId) && currentArticle.isConnected)));
+        downloadResearchReport(id, context, () => matches(entry.flowId) && currentArticle.isConnected)));
       actions.append(button('查看执行版本', () => showDefinition({graph:task.metadata.workflow.graph, revision:receipt.version}, true)));
       if (canOpenRunCanvas(entry)) actions.append(button('在画布查看本次运行', () => openRunCanvas(id)));
       if (!readonly && flow() && entry.input && !receipt.trigger && task.metadata.workflow.flow && ['failed','canceled'].includes(task.status.state)) {
@@ -1141,13 +1198,13 @@ window.WorkflowChat = (() => {
       } catch (error) {
         if (error.status !== 404) { feedback.textContent = error.message; remove.disabled = false; return; }
       }
-      if (context.key !== memoryKey) return;
+      if (!AnalysisMode.sameOwner(context)) return;
       layer.close();
       const data = state(flowId);
       data.ids = data.ids.filter(value => value !== id);
       data.history = data.history.filter(value => value !== id);
       if (data.viewing === id) { stopSpeech(); data.viewing = ''; }
-      runs.delete(id); articles.delete(id); persist(flowId);
+      runs.delete(id); articles.delete(id); persist(flowId,context);
       const refresh = Workbench.removedTask(id, context);
       if (matches(flowId)) {
         renderThread({restore:true}); renderFeedback(); renderHistory(); schedule(0);
@@ -1173,7 +1230,7 @@ window.WorkflowChat = (() => {
     const recordedAt = id => runs.get(id)?.receipt?.started_at || runs.get(id)?.receipt?.status.timestamp || '';
     ids.sort((a,b) => recordedAt(b).localeCompare(recordedAt(a)));
     const items = ids.map(id => runs.get(id)).filter(entry => entry?.receipt);
-    const signature = JSON.stringify([identity, current, Boolean(flow()), data.viewing, data.historyError, data.cursor, items.map(({receipt}) =>
+    const signature = JSON.stringify([identity?.owner, current, Boolean(flow()), data.viewing, data.historyError, data.cursor, items.map(({receipt}) =>
       [receipt.id, receipt.status, receipt.summary, receipt.version, receipt.started_at, receipt.duration_ms, receipt.report])]);
     if (host.dataset.signature === signature) return;
     host.dataset.signature = signature;
@@ -1213,36 +1270,38 @@ window.WorkflowChat = (() => {
   }
   async function openDefinition(id) {
     setSurface('chat');
+    const context=scope();
     await loadCatalog();
-    if(active() && flows.has(id))select(id);
+    if(AnalysisMode.current(context) && active() && flows.has(id))select(id);
   }
 
   async function saveCanvas(snapshot, {direct = false} = {}) {
-    const context = scope(), template = snapshot.definition;
+    const context = scope(), template = snapshot.definition, executionChoices=choices(context);
     const editing = template?.mode === 'custom' && !template.builtin ? template : null;
     const canvasVisible = () => AnalysisMode.current(context) && document.body.dataset.view === 'analysis' &&
-      read('surface') === 'canvas';
+      surface() === 'canvas';
     async function save(values, error) {
+      if (!canvasVisible()) return false;
       try {
         const saved = await api(editing ? path(editing.id) : endpoint, editing ? 'PUT' : 'POST',
-          {...values, graph:snapshot.graph, draft:true, draft_edits:snapshot.edits, ...choices(),
+          {...values, graph:snapshot.graph, draft:true, draft_edits:snapshot.edits, ...executionChoices,
             ...(editing ? {base_revision:editing.revision} : {})}, undefined, context);
-        if (context.key !== memoryKey) return false;
-        const showingSavedCanvas = canvasVisible() && window.DesktopWorkbench.savedDefinition(saved,snapshot);
+        if (!AnalysisMode.sameOwner(context)) return false;
+        const applied = window.DesktopWorkbench.savedDefinition(saved,snapshot);
         storeFlow({...saved, runnable:!saved.draft});
-        if (showingSavedCanvas) {
-          write('selected', saved.id);
+        if (applied && canvasVisible()) {
+          write('selected', saved.id,context);
           current = saved.id;
           showDirectory();
         } else loadCatalog({reload:true});
         return true;
       } catch (failure) {
-        if (context.key === memoryKey) error(failure);
+        if (AnalysisMode.current(context)) error(failure);
         return false;
       }
     }
     if (direct && editing) {
-      const key = context.key + ':' + editing.id;
+      const key = context.workspace + ':' + context.owner + ':' + editing.id;
       if (canvasSaves.has(key)) return;
       canvasSaves.add(key);
       try {
@@ -1254,7 +1313,7 @@ window.WorkflowChat = (() => {
       return;
     }
     await loadCatalog();
-    if (AnalysisMode.active() !== mode || context.key !== memoryKey) return;
+    if (!canvasVisible()) return;
     const {layer, body} = dialog(editing ? '流程名称与卡片' : '保存流程');
     const form = mk('form', 'stack');
     form.innerHTML = '<label class="field"><span>流程名称</span><input name="name" maxlength="80" required></label>'+

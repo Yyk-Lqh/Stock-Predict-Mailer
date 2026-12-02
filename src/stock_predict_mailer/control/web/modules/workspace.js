@@ -99,7 +99,7 @@ window.Workbench = (() => {
     }
     const scope = AnalysisMode.capture();
     const page = await api(`conversations?limit=30${append && sessionCursor ? '&before=' + sessionCursor : ''}`, 'GET', undefined, undefined, scope);
-    if (epoch !== sessionEpoch) return;
+    if (epoch !== sessionEpoch || !AnalysisMode.current(scope)) return;
     if (!append) host.replaceChildren();
     sessionCursor = page.next_before;
     for (const item of page.items) {
@@ -131,19 +131,21 @@ window.Workbench = (() => {
       if (turn.constraints?.length) text(article, 'p', '约束：' + turn.constraints.join('；'), 'hint');
       if (turn.task) article.append(action('查看本轮报告与执行过程', async () => {
         const epoch = selectionEpoch;
-        const scope = AnalysisMode.active() === 'legacy' ? undefined : AnalysisMode.capture();
-        const task = await api('tasks/' + turn.task, 'GET', undefined, undefined, scope);
-        if (epoch === selectionEpoch) openRecord(task);
+        const scope = AnalysisMode.capture();
+        // A mixed historical conversation can still contain correctly classified turns.
+        const context = scope.mode === 'legacy' ? {...scope, mode:undefined} : scope;
+        const task = await api('tasks/' + turn.task, 'GET', undefined, undefined, context);
+        if (epoch === selectionEpoch && AnalysisMode.current(scope)) openRecord(task);
       }));
       host.append(article);
     }
   }
   async function historyPage(append = false) {
     if (!selected) return;
-    const id = selected, epoch = selectionEpoch;
+    const id = selected, epoch = selectionEpoch, scope = AnalysisMode.capture();
     const data = await api(`conversations/${id}?limit=20${append && turnCursor ? '&before=' + turnCursor : ''}`,
-      'GET', undefined, undefined, AnalysisMode.capture());
-    if (epoch !== selectionEpoch || id !== selected) return;
+      'GET', undefined, undefined, scope);
+    if (epoch !== selectionEpoch || id !== selected || !AnalysisMode.current(scope)) return;
     turns = append ? [...data.messages, ...turns] : data.messages;
     turnCursor = data.next_before;
     renderTurns();
@@ -168,7 +170,7 @@ window.Workbench = (() => {
       renderTurns();
       showView('analysis');
       const state = prefetched || await historyPage();
-      if (epoch !== selectionEpoch) return;
+      if (epoch !== selectionEpoch || !AnalysisMode.current(scope)) return;
       if (prefetched) { turns = state.messages; turnCursor = state.next_before; renderTurns(); }
       const last = turns.at(-1);
       window.AnalysisInput?.restorePrediction(last?.prediction);
@@ -186,14 +188,14 @@ window.Workbench = (() => {
         draftRestore();
       }
       $('prediction-summary').textContent = last ? `${last.prediction.subject} · 沿用上轮预测（点击更新）` : '预测 · 填写标的、方向和周期';
-      const latest = taskId || state?.task;
+      const latest = taskId || (scope.mode !== 'legacy' ? state?.task : null);
       if (latest) {
-        const task = await api('tasks/' + latest, 'GET', undefined, undefined, scope.mode === 'legacy' ? undefined : scope);
-        if (epoch !== selectionEpoch) return;
+        const task = await api('tasks/' + latest, 'GET', undefined, undefined, scope);
+        if (epoch !== selectionEpoch || !AnalysisMode.current(scope)) return;
         displayTask(task);
       }
       await sessions();
-      rememberPosition();
+      if (epoch === selectionEpoch && AnalysisMode.current(scope)) rememberPosition();
     } catch(error) {
       if(epoch===selectionEpoch&&window.DesktopInteractions?.active()){
         const denied=/FORBIDDEN|NOT_FOUND/.test(error.message);
@@ -205,7 +207,10 @@ window.Workbench = (() => {
     } finally { if (epoch === selectionEpoch) { $('task-form').inert = scope.mode === 'legacy';window.DesktopInteractions?.finish(id); } }
   }
   async function newAnalysis() {
-    if (AnalysisMode.active() === 'legacy') await switchMode('standard');
+    if (AnalysisMode.active() === 'legacy') {
+      if (window.DesktopWorkbench) await window.DesktopWorkbench.setMode('hall');
+      else await switchMode('standard');
+    }
     saveDraft();
     const start = AnalysisMode.capture();
     await ensureBrowserMemory();
@@ -269,7 +274,13 @@ window.Workbench = (() => {
       if (result?.analysis) {
         if (result.analysis?.report_renderer) host.append(action('预览渲染页面', () => previewPage(value.id)));
         host.append(action('下载 HTML 报告', () => download('report', 'html')), action('下载分析 JSON', () => download('analysis', 'json')));
-        if (result.knowledge) host.append(action('查看知识证据', () => window.KnowledgeUI.evidence(result.knowledge)));
+        if (result.knowledge) host.append(action('查看知识证据', () => {
+          if (displayed?.id !== value.id) return;
+          const scope = AnalysisMode.capture();
+          window.KnowledgeUI.evidence(result.knowledge, {
+            ...scope, knowledgeScope:value.metadata?.request?.knowledge_scope || scope.knowledgeScope,
+          });
+        }));
         host.append(action('刷新投递状态', async () => {
           const scope = AnalysisMode.capture();
           const status = await api(`tasks/${value.id}/mail`, 'GET', undefined, undefined, {...scope, mode: taskMode(value)});
@@ -364,6 +375,7 @@ window.Workbench = (() => {
     if (!ready || (!initial && mode === AnalysisMode.active())) return;
     if (!initial) {
       window.ComposerControls?.close();
+      window.DesktopRecords?.remember();
       saveDraft();
       if (document.body.dataset.view === 'analysis') saveUI();
       rememberPosition();
@@ -373,12 +385,14 @@ window.Workbench = (() => {
     window.DesktopPoll?.stop();
     clearTimeout(noticeTimer); $('notice').hidden = true;
     AnalysisMode.activate(mode);
+    window.DesktopRecords?.identityChanged();
     ++sessionEpoch;
     const epoch = ++selectionEpoch, scope = AnalysisMode.capture();
     window.DesktopSessions?.identityChanged();
     window.DesktopInteractions?.reset();
     clearTask(); clearFollowup(); clearTimeout(draftTimer);
     turns = []; turnCursor = sessionCursor = null;
+    renderTurns();
     $('conversation-id').replaceChildren(new Option('独立任务', ''));
     const position = AnalysisMode.read('position') || {};
     const ui = AnalysisMode.read('ui');
@@ -417,10 +431,11 @@ window.Workbench = (() => {
         }
       }
       const pending = AnalysisMode.read('pending-run');
-      const id = pending?.conversation === selected ? session?.task || targetTask : targetTask || session?.task;
+      const latest = mode === 'legacy' ? null : session?.task;
+      const id = pending?.conversation === selected ? latest || targetTask : targetTask || latest;
       if (ui?.history) window.DesktopWorkbench?.historyOpen(true);
       if (!id) return;
-      const value = await api('tasks/' + id, 'GET', undefined, undefined, mode === 'legacy' ? undefined : scope);
+      const value = await api('tasks/' + id, 'GET', undefined, undefined, scope);
       if (epoch !== selectionEpoch || !AnalysisMode.current(scope) || currentTask) return;
       displayTask(value);
       window.DesktopReport?.restore(ui?.reader);
@@ -460,23 +475,13 @@ window.Workbench = (() => {
     window.DesktopWorkbench?.resumeWorkspace();
     window.KnowledgeUI?.init();
   }
-  function identityChanged() {
+  async function identityChanged() {
     if (!ready) return;
-    window.DesktopSessions?.identityChanged();
-    window.DesktopRecords?.identityChanged();
-    ++selectionEpoch; selected = ''; turns = []; clearTask(); clearFollowup(); renderTurns();
-    resetPredictionInput();
-    $('task-form').inert = false;
-    window.DesktopInteractions?.reset();
     window.KnowledgeUI?.identityReset();
-    $('conversation-id').value = '';
-    $('knowledge-detail').hidden = true;
-    $('knowledge-results').replaceChildren();
-    $('knowledge-configs').replaceChildren();
-    $('knowledge-indexes').replaceChildren();
-    heading('新建分析');
-    AnalysisMode.write('position', null);
-    sessions().catch(error => notice(error.message, true));
+    pendingSubmissions.clear();
+    submitErrors.clear();
+    await switchMode(AnalysisMode.active(), {initial:true});
+    window.DesktopWorkbench?.resumeWorkspace();
   }
   // Keep the existing form and report renderers; relocate them without replacing their IDs.
   $('inspector-content').append($('report'));
@@ -487,9 +492,9 @@ window.Workbench = (() => {
     if (!confirm('删除会话消息和摘要？长期记忆及历史任务报告会保留。运行中的会话需先取消任务。')) return;
     const id = selected, scope = AnalysisMode.capture();
     await api('conversations/' + id, 'DELETE', undefined, undefined, scope);
-    draftWrite(null, id, scope.mode);
-    const position = AnalysisMode.read('position', scope.mode);
-    if (position?.conversation === id) AnalysisMode.write('position', null, scope.mode);
+    draftWrite(null, id, scope);
+    const position = AnalysisMode.read('position', scope);
+    if (position?.conversation === id) AnalysisMode.write('position', null, scope);
     if (!AnalysisMode.current(scope)) return;
     window.DesktopSessions?.removed(id);
     if (selected !== id) { await refreshMemory(); return; }
@@ -497,8 +502,11 @@ window.Workbench = (() => {
     clearTimeout(draftTimer); ++selectionEpoch; selected = ''; turns = []; $('conversation-id').value = '';
     clearTask(); clearFollowup(); resetPredictionInput(); renderTurns(); heading('新建分析');
     window.DesktopInteractions?.reset();
-    await refreshMemory(); rememberPosition();
-    window.DesktopInteractions?.afterDelete();
+    await refreshMemory();
+    if (AnalysisMode.current(scope)) {
+      rememberPosition();
+      window.DesktopInteractions?.afterDelete();
+    }
   });
   tools.append(action('导出会话', async () => {
     const id = selected, scope = AnalysisMode.capture();
@@ -575,6 +583,7 @@ window.Workbench = (() => {
   });
   function persist() {
     if (!ready) return;
+    if (document.body.dataset.view === 'records') window.DesktopRecords?.remember();
     saveDraft(); rememberPosition();
     if (document.body.dataset.view === 'analysis') saveUI();
   }
@@ -589,9 +598,10 @@ window.Workbench = (() => {
   });
   $('sessions-more').after(legacyHistory);
   async function removedTask(id, scope) {
+    if (!AnalysisMode.sameOwner(scope)) return;
     forgetRecord(id);
-    const position = AnalysisMode.read('position', scope.mode);
-    if (position?.task === id) AnalysisMode.write('position', {...position, task: null}, scope.mode);
+    const position = AnalysisMode.read('position', scope);
+    if (position?.task === id) AnalysisMode.write('position', {...position, task: null}, scope);
     if (!AnalysisMode.current(scope) || displayed?.id !== id) return;
     clearTask(); rememberPosition(); await historyPage();
   }
@@ -603,6 +613,6 @@ window.Workbench = (() => {
   });
   deleteTask.id = 'task-delete'; deleteTask.hidden = true;
   $('report-expand').before(deleteTask);
-  return {init, view, task, submitted: safe(submitted), newAnalysis, attachConversation, record, removedTask, sessions, identityChanged, inspector, switchMode,
+  return {init, view, task, submitted: safe(submitted), newAnalysis, attachConversation, record, removedTask, sessions, identityChanged, saveIdentityState:persist, inspector, switchMode,
     revision, result: () => displayed, resultMode: () => displayed && taskMode(displayed)};
 })();

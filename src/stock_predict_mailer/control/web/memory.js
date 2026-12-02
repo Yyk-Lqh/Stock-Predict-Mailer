@@ -276,29 +276,31 @@ async function refreshMemory() {
   window.Workbench?.sessions().catch(error => notice(error.message, true));
 }
 
-async function useMemoryKey(key) {
-  window.DesktopPoll?.stop();
-  window.DesktopSessions?.identityChanged();
-  window.ForecastUI?.identityChanged();
-  window.DesktopRecords?.identityChanged();
-  const previous = memoryKey;
-  memoryKey = key;
-  try {
-    AccountMenu.refresh();
-    await refreshMemory();
-    currentTask = null;
-    $('conversation-id').value = '';
-    sessionStorage.setItem('spm_memory_key', memoryKey);
-    window.Workbench?.identityChanged();
-    window.WorkflowChat?.syncView();
-  } catch (error) {
-    memoryKey = previous;
-    window.DesktopSessions?.identityChanged();
-    window.DesktopRecords?.identityChanged();
-    await refreshMemory();
-    window.DesktopPoll?.resume();
-    throw error;
+async function useMemoryKey(key, {owner, adoptLegacy = false} = {}) {
+  const outgoing = AnalysisMode.capture();
+  const changing = key !== memoryKey;
+  if (key && !owner) {
+    const session = await api('session', 'GET', undefined, undefined, {...outgoing, key, mode:undefined});
+    if (session.owner === null) throw new Error('需要有效的记忆访问密钥');
+    if (!session.owner) await api('memory/settings', 'GET', undefined, undefined, {...outgoing, key});
+    owner = session.owner;
   }
+  if (!AnalysisMode.sameOwner(outgoing)) return;
+  if (changing) {
+    window.Workbench?.saveIdentityState();
+    window.DesktopWorkbench?.saveIdentityState?.();
+    window.MailRecipients?.close();
+  }
+  window.DesktopPoll?.stop();
+  memoryKey = key;
+  if (!await AnalysisMode.setIdentity(key, {owner, adoptLegacy})) return;
+  sessionStorage.setItem('spm_memory_key', memoryKey);
+  window.DesktopWorkbench?.restoreWorkspace({reset:changing});
+  if (changing) await window.Workbench?.identityChanged();
+  AccountMenu.refresh();
+  await refreshMemory();
+  window.WorkflowChat?.syncView();
+  if (changing && AnalysisMode.capture().key === key) window.ConsoleNavigation?.identityChanged();
 }
 
 let browserMemoryReady;
@@ -319,19 +321,18 @@ function ensureBrowserMemory() {
       const session = await api('session');
       csrf = session.csrf_token;
       AnalysisMode.configure(session.workspace_id);
-      window.DesktopWorkbench?.restoreWorkspace();
       if (!session.browser_memory_access) {
         // Older servers read static files from disk but need restarting to add new API routes.
         if (!memoryKey) throw new Error(memoryRestartHint);
-        await refreshMemory();
+        await useMemoryKey(memoryKey, {owner:session.owner, adoptLegacy:true});
         showMemoryStatus('已打开当前标签页的记忆。重启控制台后，新标签页也能自动恢复。', true);
         return;
       }
       const restore = () => api('memory/browser-access', 'POST');
       // Coordinate the first visit if the same workspace opens in several tabs.
       const access = await (navigator.locks ? navigator.locks.request('spm-browser-memory', restore) : restore());
-      if (access.key === memoryKey) await refreshMemory();
-      else await useMemoryKey(access.key);
+      const adoptLegacy = access.key === memoryKey || access.restored === true;
+      await useMemoryKey(access.key, {owner:access.owner, adoptLegacy});
       showMemoryStatus('');
     })().catch(error => {
       browserMemoryReady = null;
@@ -1002,7 +1003,7 @@ window.Workbench = (() => {
     }
     const scope = AnalysisMode.capture();
     const page = await api(`conversations?limit=30${append && sessionCursor ? '&before=' + sessionCursor : ''}`, 'GET', undefined, undefined, scope);
-    if (epoch !== sessionEpoch) return;
+    if (epoch !== sessionEpoch || !AnalysisMode.current(scope)) return;
     if (!append) host.replaceChildren();
     sessionCursor = page.next_before;
     for (const item of page.items) {
@@ -1034,19 +1035,21 @@ window.Workbench = (() => {
       if (turn.constraints?.length) text(article, 'p', '约束：' + turn.constraints.join('；'), 'hint');
       if (turn.task) article.append(action('查看本轮报告与执行过程', async () => {
         const epoch = selectionEpoch;
-        const scope = AnalysisMode.active() === 'legacy' ? undefined : AnalysisMode.capture();
-        const task = await api('tasks/' + turn.task, 'GET', undefined, undefined, scope);
-        if (epoch === selectionEpoch) openRecord(task);
+        const scope = AnalysisMode.capture();
+        // A mixed historical conversation can still contain correctly classified turns.
+        const context = scope.mode === 'legacy' ? {...scope, mode:undefined} : scope;
+        const task = await api('tasks/' + turn.task, 'GET', undefined, undefined, context);
+        if (epoch === selectionEpoch && AnalysisMode.current(scope)) openRecord(task);
       }));
       host.append(article);
     }
   }
   async function historyPage(append = false) {
     if (!selected) return;
-    const id = selected, epoch = selectionEpoch;
+    const id = selected, epoch = selectionEpoch, scope = AnalysisMode.capture();
     const data = await api(`conversations/${id}?limit=20${append && turnCursor ? '&before=' + turnCursor : ''}`,
-      'GET', undefined, undefined, AnalysisMode.capture());
-    if (epoch !== selectionEpoch || id !== selected) return;
+      'GET', undefined, undefined, scope);
+    if (epoch !== selectionEpoch || id !== selected || !AnalysisMode.current(scope)) return;
     turns = append ? [...data.messages, ...turns] : data.messages;
     turnCursor = data.next_before;
     renderTurns();
@@ -1071,7 +1074,7 @@ window.Workbench = (() => {
       renderTurns();
       showView('analysis');
       const state = prefetched || await historyPage();
-      if (epoch !== selectionEpoch) return;
+      if (epoch !== selectionEpoch || !AnalysisMode.current(scope)) return;
       if (prefetched) { turns = state.messages; turnCursor = state.next_before; renderTurns(); }
       const last = turns.at(-1);
       window.AnalysisInput?.restorePrediction(last?.prediction);
@@ -1089,14 +1092,14 @@ window.Workbench = (() => {
         draftRestore();
       }
       $('prediction-summary').textContent = last ? `${last.prediction.subject} · 沿用上轮预测（点击更新）` : '预测 · 填写标的、方向和周期';
-      const latest = taskId || state?.task;
+      const latest = taskId || (scope.mode !== 'legacy' ? state?.task : null);
       if (latest) {
-        const task = await api('tasks/' + latest, 'GET', undefined, undefined, scope.mode === 'legacy' ? undefined : scope);
-        if (epoch !== selectionEpoch) return;
+        const task = await api('tasks/' + latest, 'GET', undefined, undefined, scope);
+        if (epoch !== selectionEpoch || !AnalysisMode.current(scope)) return;
         displayTask(task);
       }
       await sessions();
-      rememberPosition();
+      if (epoch === selectionEpoch && AnalysisMode.current(scope)) rememberPosition();
     } catch(error) {
       if(epoch===selectionEpoch&&window.DesktopInteractions?.active()){
         const denied=/FORBIDDEN|NOT_FOUND/.test(error.message);
@@ -1108,7 +1111,10 @@ window.Workbench = (() => {
     } finally { if (epoch === selectionEpoch) { $('task-form').inert = scope.mode === 'legacy';window.DesktopInteractions?.finish(id); } }
   }
   async function newAnalysis() {
-    if (AnalysisMode.active() === 'legacy') await switchMode('standard');
+    if (AnalysisMode.active() === 'legacy') {
+      if (window.DesktopWorkbench) await window.DesktopWorkbench.setMode('hall');
+      else await switchMode('standard');
+    }
     saveDraft();
     const start = AnalysisMode.capture();
     await ensureBrowserMemory();
@@ -1172,7 +1178,13 @@ window.Workbench = (() => {
       if (result?.analysis) {
         if (result.analysis?.report_renderer) host.append(action('预览渲染页面', () => previewPage(value.id)));
         host.append(action('下载 HTML 报告', () => download('report', 'html')), action('下载分析 JSON', () => download('analysis', 'json')));
-        if (result.knowledge) host.append(action('查看知识证据', () => window.KnowledgeUI.evidence(result.knowledge)));
+        if (result.knowledge) host.append(action('查看知识证据', () => {
+          if (displayed?.id !== value.id) return;
+          const scope = AnalysisMode.capture();
+          window.KnowledgeUI.evidence(result.knowledge, {
+            ...scope, knowledgeScope:value.metadata?.request?.knowledge_scope || scope.knowledgeScope,
+          });
+        }));
         host.append(action('刷新投递状态', async () => {
           const scope = AnalysisMode.capture();
           const status = await api(`tasks/${value.id}/mail`, 'GET', undefined, undefined, {...scope, mode: taskMode(value)});
@@ -1267,6 +1279,7 @@ window.Workbench = (() => {
     if (!ready || (!initial && mode === AnalysisMode.active())) return;
     if (!initial) {
       window.ComposerControls?.close();
+      window.DesktopRecords?.remember();
       saveDraft();
       if (document.body.dataset.view === 'analysis') saveUI();
       rememberPosition();
@@ -1276,12 +1289,14 @@ window.Workbench = (() => {
     window.DesktopPoll?.stop();
     clearTimeout(noticeTimer); $('notice').hidden = true;
     AnalysisMode.activate(mode);
+    window.DesktopRecords?.identityChanged();
     ++sessionEpoch;
     const epoch = ++selectionEpoch, scope = AnalysisMode.capture();
     window.DesktopSessions?.identityChanged();
     window.DesktopInteractions?.reset();
     clearTask(); clearFollowup(); clearTimeout(draftTimer);
     turns = []; turnCursor = sessionCursor = null;
+    renderTurns();
     $('conversation-id').replaceChildren(new Option('独立任务', ''));
     const position = AnalysisMode.read('position') || {};
     const ui = AnalysisMode.read('ui');
@@ -1320,10 +1335,11 @@ window.Workbench = (() => {
         }
       }
       const pending = AnalysisMode.read('pending-run');
-      const id = pending?.conversation === selected ? session?.task || targetTask : targetTask || session?.task;
+      const latest = mode === 'legacy' ? null : session?.task;
+      const id = pending?.conversation === selected ? latest || targetTask : targetTask || latest;
       if (ui?.history) window.DesktopWorkbench?.historyOpen(true);
       if (!id) return;
-      const value = await api('tasks/' + id, 'GET', undefined, undefined, mode === 'legacy' ? undefined : scope);
+      const value = await api('tasks/' + id, 'GET', undefined, undefined, scope);
       if (epoch !== selectionEpoch || !AnalysisMode.current(scope) || currentTask) return;
       displayTask(value);
       window.DesktopReport?.restore(ui?.reader);
@@ -1363,23 +1379,13 @@ window.Workbench = (() => {
     window.DesktopWorkbench?.resumeWorkspace();
     window.KnowledgeUI?.init();
   }
-  function identityChanged() {
+  async function identityChanged() {
     if (!ready) return;
-    window.DesktopSessions?.identityChanged();
-    window.DesktopRecords?.identityChanged();
-    ++selectionEpoch; selected = ''; turns = []; clearTask(); clearFollowup(); renderTurns();
-    resetPredictionInput();
-    $('task-form').inert = false;
-    window.DesktopInteractions?.reset();
     window.KnowledgeUI?.identityReset();
-    $('conversation-id').value = '';
-    $('knowledge-detail').hidden = true;
-    $('knowledge-results').replaceChildren();
-    $('knowledge-configs').replaceChildren();
-    $('knowledge-indexes').replaceChildren();
-    heading('新建分析');
-    AnalysisMode.write('position', null);
-    sessions().catch(error => notice(error.message, true));
+    pendingSubmissions.clear();
+    submitErrors.clear();
+    await switchMode(AnalysisMode.active(), {initial:true});
+    window.DesktopWorkbench?.resumeWorkspace();
   }
   // Keep the existing form and report renderers; relocate them without replacing their IDs.
   $('inspector-content').append($('report'));
@@ -1390,9 +1396,9 @@ window.Workbench = (() => {
     if (!confirm('删除会话消息和摘要？长期记忆及历史任务报告会保留。运行中的会话需先取消任务。')) return;
     const id = selected, scope = AnalysisMode.capture();
     await api('conversations/' + id, 'DELETE', undefined, undefined, scope);
-    draftWrite(null, id, scope.mode);
-    const position = AnalysisMode.read('position', scope.mode);
-    if (position?.conversation === id) AnalysisMode.write('position', null, scope.mode);
+    draftWrite(null, id, scope);
+    const position = AnalysisMode.read('position', scope);
+    if (position?.conversation === id) AnalysisMode.write('position', null, scope);
     if (!AnalysisMode.current(scope)) return;
     window.DesktopSessions?.removed(id);
     if (selected !== id) { await refreshMemory(); return; }
@@ -1400,8 +1406,11 @@ window.Workbench = (() => {
     clearTimeout(draftTimer); ++selectionEpoch; selected = ''; turns = []; $('conversation-id').value = '';
     clearTask(); clearFollowup(); resetPredictionInput(); renderTurns(); heading('新建分析');
     window.DesktopInteractions?.reset();
-    await refreshMemory(); rememberPosition();
-    window.DesktopInteractions?.afterDelete();
+    await refreshMemory();
+    if (AnalysisMode.current(scope)) {
+      rememberPosition();
+      window.DesktopInteractions?.afterDelete();
+    }
   });
   tools.append(action('导出会话', async () => {
     const id = selected, scope = AnalysisMode.capture();
@@ -1478,6 +1487,7 @@ window.Workbench = (() => {
   });
   function persist() {
     if (!ready) return;
+    if (document.body.dataset.view === 'records') window.DesktopRecords?.remember();
     saveDraft(); rememberPosition();
     if (document.body.dataset.view === 'analysis') saveUI();
   }
@@ -1492,9 +1502,10 @@ window.Workbench = (() => {
   });
   $('sessions-more').after(legacyHistory);
   async function removedTask(id, scope) {
+    if (!AnalysisMode.sameOwner(scope)) return;
     forgetRecord(id);
-    const position = AnalysisMode.read('position', scope.mode);
-    if (position?.task === id) AnalysisMode.write('position', {...position, task: null}, scope.mode);
+    const position = AnalysisMode.read('position', scope);
+    if (position?.task === id) AnalysisMode.write('position', {...position, task: null}, scope);
     if (!AnalysisMode.current(scope) || displayed?.id !== id) return;
     clearTask(); rememberPosition(); await historyPage();
   }
@@ -1506,7 +1517,7 @@ window.Workbench = (() => {
   });
   deleteTask.id = 'task-delete'; deleteTask.hidden = true;
   $('report-expand').before(deleteTask);
-  return {init, view, task, submitted: safe(submitted), newAnalysis, attachConversation, record, removedTask, sessions, identityChanged, inspector, switchMode,
+  return {init, view, task, submitted: safe(submitted), newAnalysis, attachConversation, record, removedTask, sessions, identityChanged, saveIdentityState:persist, inspector, switchMode,
     revision, result: () => displayed, resultMode: () => displayed && taskMode(displayed)};
 })();
 
@@ -1897,7 +1908,7 @@ window.KnowledgeUI = (() => {
   function reset() {
     $('task-knowledge-query').value = '';
     $('task-knowledge-consent').checked = false;
-    taskScopeField.value = scope;
+    taskScopeField.value = 'local';
   }
   function identityReset(resetLibrary=true) {
     if(resetLibrary){libraryId='default';libraryCards=[];if(surface==='create')goCatalog();}
@@ -1917,7 +1928,7 @@ window.KnowledgeUI = (() => {
   function restore(value) {
     $('task-knowledge-query').value = value.knowledge_query || '';
     $('task-knowledge-consent').checked = Boolean(value.knowledge_to_model);
-    taskScopeField.value = value.scope || scope;
+    taskScopeField.value = value.scope === 'private' && memoryKey ? 'private' : 'local';
   }
   function documentRow(item) {
     const row = document.createElement('article'); row.className = 'document-row';
@@ -2336,10 +2347,10 @@ window.KnowledgeUI = (() => {
     }
     host.append(wrap); window.DesktopLibrary?.searchRendered(host, data); host.scrollIntoView({block: 'start'});
   }
-  function evidence(data) {
+  function evidence(data, context = AnalysisMode.capture()) {
     let host = $('knowledge-report-evidence');
     if (!host) { host = document.createElement('section'); host.id = 'knowledge-report-evidence'; ($('analysis-pane-report') || $('inspector-content')).append(host); }
-    renderEvidence(host, data, {...capture(),knowledgeLibrary:'default'}); host.scrollIntoView({block: 'start'});
+    renderEvidence(host, data, {...context,knowledgeLibrary:'default'}); host.scrollIntoView({block: 'start'});
   }
   const CONFIG_LABELS = {provider: '服务类型', base_url: '服务地址', model: '模型名称', version: '模型版本', timeout_seconds: '单次超时（秒）', allow_external: '允许向远程服务发送资料与查询', mode: '处理范围', document_timeout_seconds: '每份资料总超时（秒）', max_calls: '每份资料最大调用次数', max_input_chars: '单次输入字符上限', max_output_tokens: '单次输出 Token 上限', budget_usd: '每份资料预算（美元）', input_usd_per_million: '每百万输入 Token 单价（美元）', output_usd_per_million: '每百万输出 Token 单价（美元）'};
   function renderIndex(embedding) {
@@ -5538,11 +5549,14 @@ window.MailRecipients=(()=>{
       if(!allowNew){$('mail-recipients-error').textContent='以下邮箱尚未授权：'+missing.join('、')+'。可点击下方按钮授权并保存，不会立即发送邮件。';authorize.hidden=false;return;}
       saving=true;const controls=[...dialog.querySelectorAll('input,button')];controls.forEach(node=>{node.disabled=true;});
       try{
-        const latest=await api('settings');
+        const latest=await api('settings','GET',undefined,undefined,scope);
+        if (!AnalysisMode.current(scope) || !dialog.open) return;
         latest.mail.recipient_allowlist=[...new Set([...latest.mail.recipient_allowlist,...emails])];
-        settings=await api('settings','PUT',latest);
+        const updated=await api('settings','PUT',latest,undefined,scope);
+        if (!AnalysisMode.sameOwner(scope)) return;
+        settings=updated;
         $('mail-allowlist').value=settings.mail.recipient_allowlist.join('\n');
-      }catch(error){$('mail-recipients-error').textContent='授权未完成：'+error.message+'。已填写邮箱仍保留，请重试。';return;}
+      }catch(error){if(AnalysisMode.current(scope) && dialog.open)$('mail-recipients-error').textContent='授权未完成：'+error.message+'。已填写邮箱仍保留，请重试。';return;}
       finally{saving=false;controls.forEach(node=>{node.disabled=false;});$('mail-recipients-add').disabled=list.children.length>=50;}
     }
     if (!AnalysisMode.current(scope)) return;
@@ -10080,12 +10094,29 @@ window.DesktopWorkbench = (() => {
   let archivedId = null, debugNode = null;
   let definition = null, lastRun = null, lastRunRequest = 0, lastRunTimer, recordRequest = 0, blankCanvas = false;
   let workspaceLoaded = false, hasViewport = false;
-  const read = key => AnalysisMode.read(key, professional);
-  const write = (key, value) => AnalysisMode.write(key, value, professional);
+  const read = (key, scope = professional) => AnalysisMode.read(key, scope);
+  const write = (key, value, scope = professional) => AnalysisMode.write(key, value, scope);
   const canvasKey = key => definition ? [key, definition.id, definition.revision].join('.') : blankCanvas ? key+'.blank' : key;
   const nodeRunKey = () => definition ? 'node-run-ids.'+definition.id : canvasKey('node-run-ids');
-  function restoreWorkspace() {
-    if (workspaceLoaded) return;
+  const canvasVisible = () => AnalysisMode.active() === professional && document.body.dataset.view === 'analysis' &&
+    document.body.classList.contains('workflow-mobile-canvas');
+  const submissions = new Map();
+  function saveIdentityState() {
+    if (!workspaceLoaded) return;
+    canvasUI?.flush();
+    persistDraft(); persistUI(); closeDialogs();
+  }
+  function restoreWorkspace({reset = false} = {}) {
+    if (workspaceLoaded && !reset) return;
+    if (reset) {
+      closeDialogs(); closeNodePicker(); canvasUI?.reset();
+      clearArchive(); clearTimeout(validationTimer); ++validationRequest;
+      task=null; disconnected=false; runtime.taskId=null; runtime.events=[];
+      runtime.states.clear(); runtime.details.clear();
+      runtimeStamp=null; checkedGraph=null; diagnostics=[];
+      submitKey=submitBody=null; submissions.clear();
+      databaseFiles=mcpTools=null; databaseScan={scope:'common',directory:''};
+    }
     workspaceLoaded = true;
     AnalysisMode.importLegacy('active-mode', 'shared', 'stock_predict_mailer.desktop.view.v1', value => value === 'hall' ? 'standard' : professional);
     AnalysisMode.importLegacy('workflow', professional, legacyWorkflowKey);
@@ -10098,7 +10129,7 @@ window.DesktopWorkbench = (() => {
     restoreCanvas();
     const initial = AnalysisMode.read('active-mode', 'shared') || (desktop.matches ? professional : 'standard');
     AnalysisMode.activate(initial);
-    setMode(initial === professional ? 'focus' : 'hall', {boot:true});
+    setMode(initial === professional ? 'focus' : 'hall', {boot:true,read:false});
     if (focus) { updateWorkspaceTabs(); update(); }
   }
 
@@ -10716,7 +10747,7 @@ window.DesktopWorkbench = (() => {
     return {definition, graph:safeGraph(customCopy()), edits:safeDraftEdits(),source:graph};
   }
   function useDefinition(value, {empty=false} = {}) {
-    if (!focus) return false;
+    if (!focus || AnalysisMode.active() !== professional) return false;
     canvasUI?.reset();closeNodePicker();
     persistDraft(); persistUI(); clearArchive();
     definition = value;blankCanvas=empty;lastRun=null;++lastRunRequest;
@@ -10748,9 +10779,9 @@ window.DesktopWorkbench = (() => {
     write(canvasKey('workflow'), savedGraph);
     dirty=changed || JSON.stringify(safeDraftEdits())!==JSON.stringify(snapshot.edits);
     persistDraft(); persistUI(); saveCanvasViewport();
-    setMessage((value.draft?'已保存流程草稿 · ':'已保存可运行版本 · ')+value.revision.slice(0,8)
-      +(dirty?' · 当前编辑含后续改动':''));
-    update();
+    message=(value.draft?'已保存流程草稿 · ':'已保存可运行版本 · ')+value.revision.slice(0,8)
+      +(dirty?' · 当前编辑含后续改动':'');
+    if (canvasVisible()) {setMessage(message);update();}
     return !dirty;
   }
   function restoreDefault() {
@@ -11609,6 +11640,7 @@ window.DesktopWorkbench = (() => {
     let task=created;
     while(['submitted','working'].includes(task.status.state) && Date.now()<until && AnalysisMode.current(scope)) {
       await new Promise(resolve=>setTimeout(resolve,450));
+      if (!AnalysisMode.current(scope)) break;
       task=await api('tasks/'+encodeURIComponent(created.id),'GET',undefined,undefined,scope);
     }
     const result=task.artifacts?.[0]?.parts?.[0]?.data?.workflow_outputs?.[0]?.value;
@@ -12225,7 +12257,7 @@ window.DesktopWorkbench = (() => {
     const archive=showingRun(), value=shownTask();
     const latest=lastRun?.node===node?.id && lastRun?.kind===node?.data.type?lastRun:null;
     const record=archive && value?{value,events:archived?archivedEvents:runtime.events}:latest?.record;
-    const stamp=[archive,node?.id,record?.value?.id,record?.value?.status?.state,record?.events.at(-1)?.seq,!record&&latest?.pending,latest?.error].join('|');
+    const stamp=[archive,canvasVisible(),node?.id,record?.value?.id,record?.value?.status?.state,record?.events.at(-1)?.seq,!record&&latest?.pending,latest?.error].join('|');
     const variant=$('desktop-workflow-inspector').dataset.variant;
     const modelRun=['agent','classifier'].includes(variant);
     const logicRun=variant==='branch', knowledgeRun=variant==='knowledge', reviewRun=['human','output','template','code','data','repeat','request','list'].includes(variant);
@@ -12262,8 +12294,15 @@ window.DesktopWorkbench = (() => {
     const result=output?.summary ?? info.output;
     const usedModel=events.findLast(event=>event.kind==='model' && event.model_id);
     const search=events.findLast(event=>event.kind==='knowledge_search');
-    NodeUI.humanAction(host,record.value,events,values=>api('tasks/'+encodeURIComponent(record.value.id)+'/continue',
-      'POST',values,undefined,AnalysisMode.capture()));
+    if (canvasVisible()) {
+      const scope=AnalysisMode.capture(), runId=record.value.id;
+      NodeUI.humanAction(host,record.value,events,values=>{
+        if(!AnalysisMode.current(scope) || !canvasVisible() || !host.isConnected ||
+           (showingRun()?shownTask()?.id:lastRun?.record?.value?.id)!==runId)
+          throw Error('请重新打开本次运行后确认。');
+        return api('tasks/'+encodeURIComponent(runId)+'/continue','POST',values,undefined,scope);
+      });
+    }
     if(compactRun) {
       const final=events.findLast(event=>event.kind==='agent_iteration' && event.action==='final');
       const attempt=events.findLast(event=>event.kind==='model_attempt' && event.usage);
@@ -12503,7 +12542,7 @@ window.DesktopWorkbench = (() => {
   }
   function runVariableCanvas() {
     if (document.querySelector('[data-workflow-run-form][open]')) return;
-    const snapshot=canvasSnapshot(), scope=AnalysisMode.capture(), runKey=nodeRunKey();
+    const snapshot=canvasSnapshot(), scope=AnalysisMode.capture(), runKey=nodeRunKey(), receiptKey=canvasKey('submitted-run');
     const start=snapshot.graph.nodes.find(node=>node.data.type==='input');
     const saved=definition?.fields && !dirty ? definition : null;
     const draftKey=canvasKey('run-input'), draft=read(draftKey) || {};
@@ -12524,7 +12563,7 @@ window.DesktopWorkbench = (() => {
     });
     knowledge.onchange=()=>inputs.loadFiles(true);
     function persist() {
-      write(draftKey,{message:form.elements.message.value,knowledge:knowledge.value,values});
+      write(draftKey,{message:form.elements.message.value,knowledge:knowledge.value,values},scope);
     }
     form.oninput=persist;
     dialog.querySelector('[data-close]').onclick=()=>dialog.close();
@@ -12533,9 +12572,9 @@ window.DesktopWorkbench = (() => {
     form.onsubmit=async event=>{
       event.preventDefault();
       const submit=form.querySelector('[type=submit]');submit.disabled=true;
-      const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition &&
-        document.body.classList.contains('workflow-mobile-canvas');
+      const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition && canvasVisible();
       try {
+        if (!dialog.open || !ownsCanvas()) return;
         const parameters=inputs.read();
         const choices={model_id:AnalysisMode.read('model'),...(AnalysisMode.read('tools')?{tools:AnalysisMode.tools()}: {})};
         const request={message:form.elements.message.value.trim(),parameters,...choices};
@@ -12545,13 +12584,18 @@ window.DesktopWorkbench = (() => {
         const payload=saved?{...request,key,revision:saved.revision,conversation:false}:{...request,workflow:{mode:'custom',key,graph:snapshot.graph}};
         status.textContent='正在提交…';
         const context={...scope,knowledgeScope:knowledge.value};
+        const submission=Symbol();
+        submissions.set(receiptKey,submission);
         const created=await api(endpoint,'POST',payload,undefined,context);
-        if (!saved && scope.key===memoryKey) rememberRun(created.id,runKey);
-        if (!ownsCanvas())return;
+        if (!AnalysisMode.sameOwner(scope) || taskMode(created)!==professional) return;
+        rememberRun(created.id,runKey,scope);
+        if (submissions.get(receiptKey)!==submission) return;
+        submissions.delete(receiptKey);
+        if (!ownsCanvas()) { queueSubmittedRun(created.id,receiptKey,scope); return; }
         dialog.close();
         showRun(created,[]);
         setMessage('本次结果与进度见右侧面板');
-        requestAnimationFrame(()=>{if(archivedId===created.id)fitCanvas();});
+        requestAnimationFrame(()=>{if(ownsCanvas() && archivedId===created.id)fitCanvas();});
         scheduleArchive(0);
       } catch(error){
         status.textContent=error.message;
@@ -12570,7 +12614,7 @@ window.DesktopWorkbench = (() => {
   function workflowPayload(request) {
     if(AnalysisMode.active()!==professional) return {};
     if(pendingIssues().length){showIssues();throw Error('请提交节点参数后再运行');}
-    const serialized=JSON.stringify([request,graph,request.knowledge_query && window.KnowledgeUI?.scope()]);
+    const serialized=JSON.stringify([request,graph,request.knowledge_query && window.KnowledgeUI?.taskScope()]);
     if(submitBody!==serialized){submitBody=serialized;submitKey=crypto.randomUUID();}
     return {workflow:graphSubmission(submitKey)};
   }
@@ -12647,7 +12691,7 @@ window.DesktopWorkbench = (() => {
   async function loadRunEvents(id, scope, previousEvents=[]) {
     const events=[];
     let after=previousEvents.at(-1)?.seq ?? 0;
-    for(;;) {
+    while (AnalysisMode.current(scope)) {
       const page=await api(`tasks/${encodeURIComponent(id)}/events?after=${after}`,'GET',undefined,undefined,scope);
       events.push(...page.events);
       if(page.events.length<100) break;
@@ -12655,7 +12699,13 @@ window.DesktopWorkbench = (() => {
     }
     return events.length ? previousEvents.concat(events) : previousEvents;
   }
-  const rememberRun=(id,key)=>write(key,[id,...(read(key)||[]).filter(value=>value!==id)].slice(0,24));
+  function rememberRun(id,key,scope = professional) {
+    write(key,[id,...(read(key,scope)||[]).filter(value=>value!==id)].slice(0,24),scope);
+  }
+  function queueSubmittedRun(id,key,scope,nodeId) {
+    write(key,{id,nodeId},scope);
+    if (canvasVisible() && canvasKey('submitted-run')===key) resumeWorkspace();
+  }
   async function loadLastRun({refresh=false} = {}) {
     const node=nodeById(selected);
     if (!node || showingRun() || !inspectorOpen || inspectorTab!=='runtime' || AnalysisMode.active()!==professional) return;
@@ -12744,9 +12794,9 @@ window.DesktopWorkbench = (() => {
   function scheduleArchive(delay = 700) {
     clearTimeout(archiveTimer);
     const id = archivedId, scope = AnalysisMode.capture();
-    if (!id || scope.mode !== professional || workSurface !== 'run') return;
+    if (!id || !canvasVisible() || workSurface !== 'run') return;
     const poll = setTimeout(async () => {
-      const matching=()=>poll===archiveTimer && AnalysisMode.current(scope) && archivedId===id && workSurface==='run';
+      const matching=()=>poll===archiveTimer && AnalysisMode.current(scope) && canvasVisible() && archivedId===id && workSurface==='run';
       if(!matching())return;
       try {
         const run = await loadRun(id,scope,archivedEvents);
@@ -12838,9 +12888,9 @@ window.DesktopWorkbench = (() => {
     try {form.elements.request.value=JSON.stringify(NodeUI.isVariable(graph) ?
       {message:'',parameters:{},model_id:AnalysisMode.read('model')} : currentTestInput(),null,2);
     } catch(_){form.elements.request.value='{}';}
-    const inputKey = canvasKey('debug-input.' + node.id), runKey=nodeRunKey(), debugGraph=graph;
+    const inputKey = canvasKey('debug-input.' + node.id), runKey=nodeRunKey(), debugGraph=graph, receiptKey=canvasKey('submitted-run');
     form.elements.request.value = read(inputKey) ?? form.elements.request.value;
-    form.elements.request.oninput = () => write(inputKey, form.elements.request.value);
+    form.elements.request.oninput = () => write(inputKey, form.elements.request.value,scope);
     debugNode = node.id;
     let currentId=null, frozenKey=null, previous=null;
     const ownsDebug=()=>AnalysisMode.current(scope) && dialog.open && graph===debugGraph && archivedId===currentId && showingRun();
@@ -12853,13 +12903,21 @@ window.DesktopWorkbench = (() => {
     form.onsubmit=async event=>{
       event.preventDefault();const submit=form.querySelector('[type=submit]');submit.disabled=true;
       try {
-        if(graph!==debugGraph || !AnalysisMode.current(scope))throw Error('画布或工作区已切换，请重新打开单节点调试。');
+        if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open || !canvasVisible())
+          throw Error('画布或工作区已切换，请重新打开单节点调试。');
         const raw=JSON.parse(form.elements.request.value), text=form.elements.request.value;
         if(previous!==text){previous=text;frozenKey=crypto.randomUUID();}
+        const submission=Symbol();
+        submissions.set(receiptKey,submission);
         const created=await api('tasks','POST',{...raw,workflow:graphSubmission(frozenKey,node.id)},undefined,scope);
-        if (scope.key !== memoryKey) return;
-        rememberRun(created.id,runKey);
-        if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open)return;
+        if (!AnalysisMode.sameOwner(scope) || taskMode(created)!==professional) return;
+        rememberRun(created.id,runKey,scope);
+        if (submissions.get(receiptKey)!==submission) return;
+        submissions.delete(receiptKey);
+        if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open || !canvasVisible()) {
+          queueSubmittedRun(created.id,receiptKey,scope,node.id);
+          return;
+        }
         clearArchive();
         currentId=archivedId=created.id;enterRunSurface();debugNode=null;persistUI();
         cancel.disabled=false;status.textContent='调试执行中';
@@ -12877,7 +12935,7 @@ window.DesktopWorkbench = (() => {
       finally{submit.disabled=false;cancel.disabled=true;}
     };
     dialog.onclose=()=>{
-      write(inputKey, form.elements.request.value);
+      write(inputKey, form.elements.request.value,scope);
       if (AnalysisMode.current(scope)) debugNode=null;
       if (currentId && archivedId===currentId && AnalysisMode.active() === professional && !archived) scheduleArchive(0);
       dialog.remove();
@@ -13552,12 +13610,21 @@ window.DesktopWorkbench = (() => {
     if (!inCanvas && dock.parentElement === focus) { composerParent.parent.insertBefore(dock, composerParent.next && composerParent.next.parentElement === composerParent.parent ? composerParent.next : null); dock.classList.remove('desktop-canvas-composer'); }
   }
   function closeDialogs() {
-    for (const dialog of document.querySelectorAll('.workflow-run-dialog[open], .report-page-preview[open]')) dialog.close();
+    for (const dialog of document.querySelectorAll('.workflow-run-dialog[open], .report-page-preview[open], .workflow-mail-dialog[open]')) dialog.close();
+    runtimeStamp=null;
   }
   function resumeWorkspace() {
-    if (!focus || !workspaceLoaded || AnalysisMode.active() !== professional) return;
+    if (!focus || !workspaceLoaded || !canvasVisible()) return;
+    const key=canvasKey('submitted-run'), queued=read(key);
+    if (queued) {
+      write(key,null);
+      clearArchive(); enterRunSurface(); archivedId=queued.id; debugNode=null;
+      selected=queued.nodeId || selected;
+      inspectorOpen=true; inspectorTab='runtime';
+      persistUI();
+    }
     setMessage(message || '选择节点查看详情。');
-    updateWorkspaceTabs();
+    updateWorkspaceTabs();renderInspector();
     if(!archived || isActiveRun(archived))scheduleArchive(0);
     if(inspectorTab==='runtime'&&!showingRun())loadLastRun();
     if (debugNode && workSurface === 'debug' && !debugDialog?.open) {
@@ -13618,18 +13685,13 @@ window.DesktopWorkbench = (() => {
     task = null; disconnected = false; runtime.taskId = null; runtime.events=[];
     runtime.states.clear(); runtime.details.clear(); update();
   }
-  function queueWorkflow() {
-    clearArchive();
-    enterRunSurface();
-    persistUI();
-    if (focus) updateWorkspaceTabs();
-  }
-  return {update, panel, setMode, restoreWorkspace, resumeWorkspace, closeDialogs, clearRuntime, historyOpen: historyPanel,
+  return {update, panel, setMode, restoreWorkspace, saveIdentityState, resumeWorkspace, closeDialogs, clearRuntime, historyOpen: historyPanel,
     useDefinition, savedDefinition, canvasSnapshot, openRecordedRun, fitCanvas, legacyDefinitions() {
       const current=read('workflow'), library=read('workflow-library') || [];
       return [...library, ...(current?.mode==='custom' ? [{label:'本机已保存流程', graph:current, key:'saved-canvas'}] : [])];
     },
-    addBuiltinTool, useRenderer, checkWorkflow, showWorkflowIssues:showIssues, workflowPayload, acceptWorkflow, queueWorkflow, explainError, mode: () => mode,
+    addBuiltinTool, useRenderer, checkWorkflow, showWorkflowIssues:showIssues, workflowPayload, acceptWorkflow,
+    queueWorkflow:queueSubmittedRun, submissionPosition:()=>canvasKey('submitted-run'), explainError, mode: () => mode,
     modelCatalogChanged() { inspectedSettings=undefined;renderInspector();checkedGraph=null;scheduleValidation(); },
     observeProgressTask(value) { if (AnalysisMode.active() === professional && taskMode(value) === professional) { task=value;deriveRuntime(task); } },
     observe(value) { if (AnalysisMode.active() === professional && taskMode(value) === professional) task=value; update(); },
@@ -14617,8 +14679,8 @@ window.DesktopInteractions=(()=>{
 /* A professional conversation uses the same task runner and event receipts as the canvas. */
 window.WorkflowChat = (() => {
   const mode = 'professional', endpoint = 'workflows/definitions';
-  const read = key => AnalysisMode.read('workflow-chat.' + key, mode);
-  const write = (key, value) => AnalysisMode.write('workflow-chat.' + key, value, mode);
+  const read = (key, context = mode) => AnalysisMode.read('workflow-chat.' + key, context);
+  const write = (key, value, context = mode) => AnalysisMode.write('workflow-chat.' + key, value, context);
   const terminal = state => ['completed', 'failed', 'canceled'].includes(state);
   const stateLabel = {submitted:'排队中', working:'运行中', running:'运行中', completed:'已完成',
     failed:'失败', skipped:'已跳过', canceled:'已取消', degraded:'已降级', waiting:'等待执行', needs_input:'等待用户处理'};
@@ -14627,7 +14689,7 @@ window.WorkflowChat = (() => {
   const surfaces = new Set(['directory', 'chat', 'canvas']);
   const canvasSaves = new Set();
   const replyTargets = new WeakMap(), reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let root, directoryRoot, shortcut, canvasShortcut, current = '', fields = {}, timer, catalogRequest, identity = '', failedCatalog = '';
+  let root, directoryRoot, shortcut, canvasShortcut, current = '', fields = {}, timer, catalogRequest, identity, failedCatalog = '';
   let replyFrame = 0;
   let typedInputs, contextMenu, menuAnchor;
   let stopSpeech;
@@ -14644,7 +14706,7 @@ window.WorkflowChat = (() => {
   const flow = () => flows.get(current);
   const path = (id, suffix = '') => endpoint + '/' + encodeURIComponent(id) + suffix;
   const readRun = (url, context) => api(url, 'GET', undefined, AbortSignal.timeout(8000), context);
-  const matches = id => active() && identity === memoryKey && id === current;
+  const matches = id => active() && AnalysisMode.active() === mode && AnalysisMode.sameOwner(identity) && id === current;
   const duration = ms => ms == null ? '' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒';
 
   function button(label, click, className = 'btn tiny') {
@@ -14661,51 +14723,57 @@ window.WorkflowChat = (() => {
     }
     return workspaces.get(id);
   }
-  function persist(id = current) {
+  function persist(id = current, context = mode) {
     if (!id) return;
     const {draft, ids, viewing, scroll, pending} = state(id);
-    write('flow.' + id, {draft, ids:ids.slice(-20), viewing, scroll, pending});
+    write('flow.' + id, {draft, ids:ids.slice(-20), viewing, scroll, pending}, context);
   }
-  function choices() {
-    const model = AnalysisMode.read('model', mode);
-    const saved = AnalysisMode.read('tools', mode);
+  function choices(context = mode) {
+    const model = AnalysisMode.read('model', context);
+    const saved = AnalysisMode.read('tools', context);
     const allowed = settings?.agents?.main?.tools || [];
     return {...(model ? {model_id:model} : {}), ...(saved ? {tools:saved.filter(item => allowed.includes(item))} : {})};
   }
   const effort = () => state().draft.effort || flow()?.reasoning_effort || settings?.default_reasoning_effort || 'extreme';
   async function importLocal(context) {
+    const selected = choices(context);
     for (const item of window.DesktopWorkbench.legacyDefinitions()) {
       if (!item.label || !item.graph) continue;
       const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(item.key || item.label));
+      if (!AnalysisMode.current(context)) return;
       const key = Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
-      if (read('import.' + key)) continue;
+      if (read('import.' + key, context)) continue;
       try {
-        await api(endpoint, 'POST', {name:item.label, graph:item.graph, import_key:key, draft:true, ...choices()}, undefined, context);
-        if (context.key === memoryKey) write('import.' + key, true);
+        await api(endpoint, 'POST', {name:item.label, graph:item.graph, import_key:key, draft:true, ...selected}, undefined, context);
+        write('import.' + key, true, context);
       } catch (_) { /* The original canvas draft remains available for validation and editing. */ }
     }
   }
   function loadCatalog({reload = false} = {}) {
     const context = scope();
-    const query = new URLSearchParams(Object.entries(choices()).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : value]));
-    const key = context.key + '?' + query;
+    if (AnalysisMode.active() !== mode || !context.key) return Promise.resolve();
+    const query = new URLSearchParams(Object.entries(choices(context)).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : value]));
+    const key = context.workspace + ':' + context.owner + ':' + context.epoch + '?' + query;
     if (!reload && catalogRequest?.key === key) return catalogRequest.promise;
     const request = catalogRequest = {key};
     request.promise = (async () => {
       try {
         await importLocal(context);
+        if (!AnalysisMode.current(context)) return;
         const data = await api(endpoint + '?' + query, 'GET', undefined, undefined, context);
-        if (catalogRequest !== request || context.key !== memoryKey) return;
+        if (catalogRequest !== request || !AnalysisMode.current(context)) return;
         fields = data.fields;
         flows.clear(); data.items.forEach(storeFlow);
         failedCatalog = '';
       } catch (error) {
-        if (catalogRequest === request && context.key === memoryKey) failedCatalog = error.message;
+        if (catalogRequest === request && AnalysisMode.current(context)) failedCatalog = error.message;
       } finally {
         if (catalogRequest === request) {
           catalogRequest = null;
-          if (active()) { renderCurrentFlow(); renderFormIfChanged(); }
-          if (directoryActive()) renderDirectory();
+          if (AnalysisMode.current(context)) {
+            if (active()) { renderCurrentFlow(); renderFormIfChanged(); }
+            if (directoryActive()) renderDirectory();
+          }
         }
       }
     })();
@@ -14854,12 +14922,16 @@ window.WorkflowChat = (() => {
     const selectedSurface = surface();
     const show = onAnalysis && selectedSurface === 'chat';
     const showDirectory = onAnalysis && selectedSurface === 'directory';
-    const changed = identity !== memoryKey;
+    const changed = !AnalysisMode.sameOwner(identity);
     if (changed) {
       stopSpeech(); closeContextMenu();
-      identity = memoryKey; current = read('selected') || '';
+      identity = scope(); current = read('selected') || '';
       flows.clear(); workspaces.clear(); runs.clear(); articles.clear();
       catalogRequest = null; failedCatalog = ''; fields = {};
+      el('message').value = ''; el('parameters').replaceChildren();
+      el('messages').replaceChildren(); el('history').replaceChildren();
+      el('definition').replaceChildren();
+      directoryRoot.querySelector('.wfcat-grid').replaceChildren();
       for (const dialog of document.querySelectorAll('.workflow-chat-dialog[open]')) dialog.close();
     }
     if (menuAnchor && !(show && root.contains(menuAnchor) || showDirectory && directoryRoot.contains(menuAnchor))) closeContextMenu();
@@ -14872,7 +14944,12 @@ window.WorkflowChat = (() => {
     if (canvas && (!wasCanvas || changed)) window.DesktopWorkbench?.resumeWorkspace();
     if (wasCanvas && !canvas) window.DesktopWorkbench?.closeDialogs();
     if (!changed && show === !root.hidden && showDirectory === !directoryRoot.hidden) return;
-    if (!show) stopSpeech();
+    if (!show) {
+      stopSpeech();
+      cancelAnimationFrame(replyFrame); replyFrame=0;
+      for (const dialog of root.querySelectorAll('.workflow-mail-dialog[open]')) dialog.close();
+      articles.clear();
+    }
     root.hidden = !show;
     directoryRoot.hidden = !showDirectory;
     document.body.classList.toggle('workflow-chat-view', show || showDirectory);
@@ -14880,9 +14957,10 @@ window.WorkflowChat = (() => {
     if (show || showDirectory) {
       if (show) render();
       if (showDirectory) renderDirectory();
-      loadCatalog().then(() => { if (active() && current) resume(current); });
+      const view=scope();
+      loadCatalog().then(() => { if (AnalysisMode.current(view) && matches(current) && current) resume(current); });
     } else {
-      persist();
+      if (!changed) persist();
       for (const dialog of document.querySelectorAll('.workflow-chat-dialog[open]')) dialog.close();
     }
   }
@@ -15052,7 +15130,7 @@ window.WorkflowChat = (() => {
           restore.disabled = true;
           try {
             const saved = await api(revisionUrl + '/restore', 'POST', {base_revision:latest, ...choices()}, undefined, context);
-            if (context.key !== memoryKey) return;
+            if (!AnalysisMode.sameOwner(context)) return;
             if (visible()) { layer.close(); notice('已恢复流程 · ' + saved.revision.slice(0, 8)); }
             loadCatalog({reload:true});
           } catch (error) {
@@ -15068,6 +15146,7 @@ window.WorkflowChat = (() => {
     load();
   }
   async function editCard(item) {
+    const context = scope();
     const {layer, body} = dialog('编辑流程卡片');
     const form = mk('form', 'stack');
     form.innerHTML = '<label class="field"><span>流程名称</span><input name="name" maxlength="80" required></label><label class="field"><span>描述</span><textarea name="description" maxlength="400" rows="2"></textarea></label><label class="field"><span>替换图像 · PNG、JPEG 或 WebP，最大 512 KiB</span><input name="image" type="file" accept="image/png,image/jpeg,image/webp"></label><div class="wfcat-image wfcat-image-preview" data-image-preview></div><button type="button" class="btn tiny" data-image-reset>恢复默认图标</button><p class="warn" role="alert"></p><button type="submit" class="btn primary">保存卡片</button>';
@@ -15077,11 +15156,28 @@ window.WorkflowChat = (() => {
     show(image);
     form.elements.image.onchange = async () => { const file = form.elements.image.files?.[0]; if (!file) return; if (file.size > 512 * 1024 || !['image/png','image/jpeg','image/webp'].includes(file.type)) { form.querySelector('[role="alert"]').textContent = '请选择不超过 512 KiB 的 PNG、JPEG 或 WebP 图像。'; form.elements.image.value = ''; return; } const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = reject; reader.readAsDataURL(file); }); image = {mime:file.type, data}; reset = false; show(image); };
     form.querySelector('[data-image-reset]').onclick = () => { image = null; reset = true; form.elements.image.value = ''; show(null); };
-    form.onsubmit = async event => { event.preventDefault(); const submit = form.querySelector('[type="submit"]'); submit.disabled = true; const values = {name:form.elements.name.value, description:form.elements.description.value, graph:item.graph, inputs:item.inputs, draft:true, draft_edits:item.draft_edits || [], base_revision:item.revision}; if (image || reset) values.image = image; try { const saved = await api(path(item.id), 'PUT', values, undefined, scope()); storeFlow({...saved,runnable:!saved.draft}); layer.close(); renderDirectory(); } catch (error) { form.querySelector('[role="alert"]').textContent = error.message; } finally { submit.disabled = false; } };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!layer.open || !AnalysisMode.current(context)) return;
+      const submit = form.querySelector('[type="submit"]'); submit.disabled = true;
+      const values = {name:form.elements.name.value, description:form.elements.description.value, graph:item.graph,
+        inputs:item.inputs, draft:true, draft_edits:item.draft_edits || [], base_revision:item.revision};
+      if (image || reset) values.image = image;
+      try {
+        const saved = await api(path(item.id), 'PUT', values, undefined, context);
+        if (!AnalysisMode.sameOwner(context)) return;
+        storeFlow({...saved,runnable:!saved.draft});
+        if (AnalysisMode.current(context) && layer.open) { layer.close(); renderDirectory(); }
+        else if (directoryActive()) loadCatalog({reload:true});
+      } catch (error) {
+        if (AnalysisMode.current(context) && layer.open) form.querySelector('[role="alert"]').textContent = error.message;
+      } finally { submit.disabled = false; }
+    };
     body.append(form); form.elements.name.focus();
   }
   function deleteCard(item) {
     const context = scope(), {layer, body} = dialog('删除流程');
+    layer.classList.add('wfcat-delete-dialog');
     text(body, 'p', '删除「' + item.name + '」？可在任务记录中查看已生成的运行。');
     if (item.schedule_revision || item.webhook_revision || item.integration_revision) text(body, 'p', '该流程的自动触发会停止。');
     const feedback = text(body, 'p', '', 'warn'); feedback.role = 'alert';
@@ -15090,22 +15186,25 @@ window.WorkflowChat = (() => {
       remove.disabled = true; feedback.textContent = '';
       try {
         await api(path(item.id), 'DELETE', {base_revision:item.revision}, undefined, context);
-        if (!AnalysisMode.current(context)) return;
-        layer.close(); flows.delete(item.id);
-        if (current === item.id) { current = ''; write('selected', ''); }
-        renderDirectory(); document.getElementById('wfcat-new')?.focus({preventScroll:true});
+        if (!AnalysisMode.sameOwner(context)) return;
+        flows.delete(item.id);
+        if (current === item.id) { current = ''; write('selected', '',context); }
+        if (AnalysisMode.current(context) && layer.open) {
+          layer.close(); renderDirectory(); document.getElementById('wfcat-new')?.focus({preventScroll:true});
+        }
         loadCatalog({reload:true});
       } catch (error) { feedback.textContent = error.message; remove.disabled = false; }
     }, 'btn tiny wfcat-delete');
     actions.append(cancel, remove); body.append(actions); cancel.focus();
   }
   async function choose() {
+    const context = scope();
     const {layer, body} = dialog('选择流程');
     const listing = mk('div', 'wfchat-picker');
     text(listing, 'p', '正在读取流程…', 'hint'); body.append(listing);
     body.append(button('打开画布', () => { layer.close(); enterCanvas(null,{empty:true}); }));
     await loadCatalog();
-    if (!layer.open) return;
+    if (!layer.open || !AnalysisMode.current(context)) return;
     listing.replaceChildren();
     if (failedCatalog) text(listing, 'p', failedCatalog, 'warn');
     const runnable=[...flows.values()].filter(item=>item.runnable && canChat(item));
@@ -15168,7 +15267,8 @@ window.WorkflowChat = (() => {
     else renderFeedback();
   }
   function renderForm() {
-    const item = flow(), data = state();
+    const item = flow(), data = state(), context=scope();
+    const ownsForm=()=>AnalysisMode.current(context) && matches(item?.id) && state(item.id)===data;
     el('form').dataset.signature = item ? item.id + item.revision : '';
     el('message').value = data.draft.message;
     el('message').required = !Array.isArray(item?.fields);
@@ -15185,11 +15285,12 @@ window.WorkflowChat = (() => {
     el('parameter-toggle').lastElementChild.textContent = requiredCount ? '参数 · ' + requiredCount + ' 项必填' : '补充参数';
     if(custom) {
       typedInputs=WorkflowNodeUI.runFields(host,parameters,data.draft.values,{
-        idPrefix:'workflow-chat-input-',context:()=>({...scope(),knowledgeScope:el('knowledge').value,knowledgeLibrary:'default'}),
+        idPrefix:'workflow-chat-input-',context:()=>({...context,knowledgeScope:el('knowledge').value,knowledgeLibrary:'default'}),
         changed:(name,value)=>{
+          if (!ownsForm()) return;
           data.draft.values[name]=value;
           if(!data.pending)data.error='';
-          persist(item.id);renderFeedback();
+          persist(item.id,context);renderFeedback();
         }
       });
       typedInputs.loadFiles();
@@ -15213,9 +15314,10 @@ window.WorkflowChat = (() => {
       text(label, 'span', field.label + (required ? ' · 必填' : ''));
       if (required) input.setAttribute('aria-required', 'true');
       input.oninput = () => {
+        if (!ownsForm()) return;
         data.draft.values[name] = checkbox ? input.checked : input.value;
         if (!data.pending) data.error = '';
-        input.removeAttribute('aria-invalid'); persist(item.id);
+        input.removeAttribute('aria-invalid'); persist(item.id,context);
         renderFeedback();
       };
       label.append(input); host.append(label);
@@ -15315,7 +15417,7 @@ window.WorkflowChat = (() => {
   }
   async function send(retryEntry = null) {
     const id = current, item = flow(), data = state();
-    if (!canChat(item) || data.waiting || data.viewing || catalogRequest ||
+    if (!matches(id) || !canChat(item) || data.waiting || data.viewing || catalogRequest ||
         (!data.pending && (!item.runnable || !data.historyChecked || hasActiveRun(data)))) return;
     stopSpeech();
     if (!data.pending) {
@@ -15335,10 +15437,11 @@ window.WorkflowChat = (() => {
       } catch (error) { data.error = error.message; renderFeedback(); return; }
     }
     const outgoing = data.pending, context = {...scope(), knowledgeScope:outgoing.knowledgeScope};
+    const ownsRun = () => AnalysisMode.sameOwner(context) && workspaces.get(id) === data;
     data.waiting = true; data.error = ''; data.issues=null;renderFeedback();
     try {
       const task = await api(path(id, '/runs'), 'POST', outgoing.body, undefined, context);
-      if (context.key !== memoryKey || taskMode(task) !== mode || task.metadata?.workflow?.flow?.id !== id) return;
+      if (!ownsRun() || taskMode(task) !== mode || task.metadata?.workflow?.flow?.id !== id) return;
       accept(receiptOf(task), id).animateReplies = true;
       if (!data.ids.includes(task.id)) data.ids.push(task.id);
       data.ids = data.ids.slice(-20);
@@ -15348,34 +15451,38 @@ window.WorkflowChat = (() => {
         if(matches(id) && el('input-notify'))el('input-notify').checked=false;
       }
       data.pending = null;
-      recordLoaded = false;
+      if (AnalysisMode.current(context)) recordLoaded = false;
       if (matches(id)) {
         el('message').value = data.draft.message;
         renderThread({forceBottom:true}); renderHistory(); schedule(0);
       }
     } catch (error) {
-      if (context.key !== memoryKey) return;
+      if (!ownsRun()) return;
       if (error.status && error.status < 500) data.pending = null;
       data.error = error.message;
       const inputIssue=error.issues?.find(issue=>issue.node===item.start && issue.code!=='INVALID_WORKFLOW' && issue.field);
       data.issues=inputIssue?null:error.issues;
-      if(matches(id) && inputIssue)typedInputs?.issueAt(inputIssue.field);
-      if(data.issues?.length && matches(id) && enterCanvas(item))window.DesktopWorkbench?.showWorkflowIssues(data.issues);
+      if(AnalysisMode.current(context) && matches(id) && inputIssue)typedInputs?.issueAt(inputIssue.field);
+      if(data.issues?.length && AnalysisMode.current(context) && matches(id) && enterCanvas(item))
+        window.DesktopWorkbench?.showWorkflowIssues(data.issues);
     } finally {
       data.waiting = false;
-      if (context.key === memoryKey) persist(id);
-      if (matches(id)) renderFeedback();
+      if (ownsRun()) {
+        persist(id,context);
+        if (matches(id)) renderFeedback();
+      }
     }
   }
   async function loadHistory(id, append = false) {
-    if (!id) return;
+    if (!id || !matches(id)) return;
     const data = state(id), context = scope();
+    const ownsHistory = () => AnalysisMode.sameOwner(context) && workspaces.get(id) === data;
     if (data.historyPending) return data.historyPending;
     const base = append ? '?before=' + data.cursor : '';
     data.historyPending = (async () => {
       try {
         const page = await readRun(path(id, '/runs') + base, context);
-        if (context.key !== memoryKey) return;
+        if (!ownsHistory()) return;
         const items = page.items.filter(item => !deletedRecords.has(item.id));
         data.history = [...new Set([...(append ? data.history : []), ...items.map(item => item.id)])];
         items.forEach(item => accept(item, id));
@@ -15384,27 +15491,31 @@ window.WorkflowChat = (() => {
         data.ids = [...new Set([...data.ids, ...activeIds])].slice(-20);
         if (!append) data.historyChecked = true;
         data.cursor = page.next_before; data.historyError = '';
-        if (activeIds.length) persist(id);
+        if (activeIds.length) persist(id,context);
       } catch (error) {
-        if (context.key === memoryKey) data.historyError = error.message;
+        if (ownsHistory()) data.historyError = error.message;
       }
     })();
     await data.historyPending;
     data.historyPending = null;
-    if (matches(id)) { renderThread(); renderHistory(); renderFeedback(); schedule(0); }
+    if (ownsHistory() && matches(id)) { renderThread(); renderHistory(); renderFeedback(); schedule(0); }
   }
   async function loadRun(id, flowId) {
+    if (!matches(flowId)) return;
     const entry = runState(id, flowId), context = scope();
+    const ownsRun = () => AnalysisMode.sameOwner(context) && runs.get(id) === entry && !deletedRecords.has(id);
     if (entry.loading) return entry.loading;
     entry.loading = (async () => {
       try {
         const receipt = await readRun(path(flowId, '/runs/' + encodeURIComponent(id)), context);
-        if (context.key !== memoryKey || deletedRecords.has(id) || receipt.id !== id || (receipt.flow_id && receipt.flow_id !== flowId)) return;
+        if (!ownsRun() || receipt.id !== id ||
+            (receipt.flow_id && receipt.flow_id !== flowId) || taskMode(receipt.task) !== mode) return;
         accept(receipt, flowId);
         let page;
         do {
+          if (!AnalysisMode.current(context) || !matches(flowId)) return;
           page = await readRun('tasks/'+encodeURIComponent(id)+'/events?after='+entry.cursor, context);
-          if (context.key !== memoryKey || deletedRecords.has(id)) return;
+          if (!ownsRun()) return;
           for (const event of page.events) {
             entry.events.set(event.seq, event); entry.cursor = Math.max(event.seq, entry.cursor);
           }
@@ -15412,13 +15523,13 @@ window.WorkflowChat = (() => {
         entry.drained = page.events.length < 100;
         entry.error = '';
       } catch (error) {
-        if (context.key === memoryKey) {
+        if (ownsRun()) {
           entry.error = error.message;
           entry.unavailable = [403,404].includes(error.status);
         }
       } finally {
         entry.loading = null;
-        if (context.key === memoryKey && matches(flowId)) {
+        if (ownsRun() && matches(flowId)) {
           renderThread(); renderHistory(); renderFeedback();
         }
       }
@@ -15426,13 +15537,13 @@ window.WorkflowChat = (() => {
     return entry.loading;
   }
   async function watch() {
-    const id = current, key = memoryKey;
+    const id = current, context = scope();
     if (!matches(id) || !id || document.hidden) return;
     const data = state(id), ids = new Set([...data.ids, ...(data.viewing ? [data.viewing] : [])]);
     const needsRead = entry => !entry.unavailable && (!entry.task || !terminal(entry.task.status.state) || !entry.drained);
     const entries = [...ids].map(tid => runState(tid, id)).filter(needsRead);
     await Promise.all(entries.map(entry => loadRun(entry.id, id)));
-    if (!matches(id) || key !== memoryKey) return;
+    if (!matches(id) || !AnalysisMode.current(context)) return;
     const pending = entries.filter(needsRead);
     if (!pending.length) return;
     const waiting = pending.every(entry => WorkflowNodeUI.pendingInput(entry.task, [...entry.events.values()]));
@@ -15444,23 +15555,24 @@ window.WorkflowChat = (() => {
     if (matches(id)) schedule(0);
   }
   async function cancel(entry) {
-    if (entry.canceling) return;
+    if (entry.canceling || !matches(entry.flowId)) return;
     const id = entry.flowId, context = scope();
     entry.canceling = true; renderThread();
     try {
       const task = await api('tasks/'+entry.id+'/cancel', 'POST', {}, undefined, context);
-      if (context.key !== memoryKey || task.id !== entry.id || taskMode(task) !== mode) return;
+      if (!AnalysisMode.sameOwner(context) || task.id !== entry.id || taskMode(task) !== mode) return;
       accept(receiptOf(task), id);
       entry.drained = false;
       if (matches(id)) schedule(0);
     } catch (error) {
-      if (context.key === memoryKey) entry.error = error.message;
+      if (AnalysisMode.sameOwner(context)) entry.error = error.message;
     } finally {
       entry.canceling = false;
-      if (context.key === memoryKey && matches(id)) { renderThread(); renderHistory(); }
+      if (AnalysisMode.sameOwner(context) && matches(id)) { renderThread(); renderHistory(); }
     }
   }
   function trace(entry, host, opened, generating) {
+    const context=scope();
     const task = entry.task, graph = task.metadata.workflow.graph, events = [...entry.events.values()].sort((a,b) => a.seq - b.seq);
     const nodes = new Map(), reached = new Set();
     const specs = new Map((graph?.nodes || []).flatMap(node => [[node.id,node.data],[node.data.actualKey,node.data]]));
@@ -15487,8 +15599,9 @@ window.WorkflowChat = (() => {
       else if (event.reason || ['tool','report','knowledge','forecast'].includes(event.kind)) item.note = event.reason || event.label;
     }
     const remember = (key, value) => {
+      if (!AnalysisMode.current(context) || !matches(entry.flowId)) return;
       const storage = 'trace.' + entry.id;
-      write(storage, {...read(storage), [key]:value});
+      write(storage, {...read(storage,context), [key]:value},context);
     };
     const list = mk('ol', 'wfchat-timeline');
     for (const id of reached) {
@@ -15613,22 +15726,26 @@ window.WorkflowChat = (() => {
     if (current() && AnalysisMode.current(view)) saveReport(html, 'stock-research-'+id+'.html');
   }
   async function showTaskReport(id, context, current) {
+    const view = AnalysisMode.capture();
+    if (!AnalysisMode.sameOwner(context) || !current()) return;
     const {layer, body} = dialog('分析报告');
     text(body, 'p', '正在读取报告…', 'hint');
     try {
       const html = await reportHtml(id, context);
-      if (!layer.open || !current() || context.key !== memoryKey) return;
+      if (!layer.open || !current() || !AnalysisMode.current(view)) return;
       const frame = mk('iframe', 'wfchat-report');
       const preview = new DOMParser().parseFromString(html, 'text/html');
       preview.querySelectorAll('script').forEach(script => script.remove());
       frame.title = '本次分析报告'; frame.setAttribute('sandbox','');
       frame.srcdoc = '<!doctype html>' + preview.documentElement.outerHTML;
-      const download = button('下载原报告', () => saveReport(html, 'analysis-'+id+'.html'));
+      const download = button('下载原报告', () => {
+        if (current() && AnalysisMode.current(view)) saveReport(html, 'analysis-'+id+'.html');
+      });
       body.replaceChildren(frame, download);
     } catch (error) { if (layer.open) body.textContent = error.message; }
   }
   function article(id, readonly) {
-    const entry = runState(id, current), task = entry.task, receipt = entry.receipt;
+    const entry = runState(id, current), task = entry.task, receipt = entry.receipt, context=scope();
     const currentArticle = articles.get(id) || mk('article', 'wfchat-run');
     articles.set(id, currentArticle);
     const signature = JSON.stringify([task?.status, entry.cursor, entry.error, entry.canceling, readonly, entry.input, receipt?.summary]);
@@ -15671,8 +15788,10 @@ window.WorkflowChat = (() => {
     trace(entry, progress, opened, [...replies.values()].some(reply => reply.partial));
     if(interactive)WorkflowNodeUI.humanAction(progress,task,[...entry.events.values()].sort((a,b)=>a.seq-b.seq),
       async values=>{
-        const result = await api('tasks/'+encodeURIComponent(id)+'/continue','POST',values,undefined,scope());
-        if (matches(entry.flowId)) schedule(0);
+        if (!AnalysisMode.current(context) || !matches(entry.flowId) || !currentArticle.isConnected)
+          throw Error('请重新打开本次运行后确认。');
+        const result = await api('tasks/'+encodeURIComponent(id)+'/continue','POST',values,undefined,context);
+        if (AnalysisMode.sameOwner(context) && matches(entry.flowId)) schedule(0);
         return result;
       });
     for (const [key, reply] of replies) renderReply(entry, progress, key, reply, readonly);
@@ -15686,7 +15805,7 @@ window.WorkflowChat = (() => {
     if (analysis) {
       const result = mk('div', 'wfchat-result');
       text(result, 'strong', (analysis.prediction?.subject || '分析')+' · '+(analysis.status === 'degraded' ? '报告已生成，分析存在降级' : '报告已生成'));
-      result.append(button('打开报告', () => showTaskReport(entry.id, scope(), () => matches(entry.flowId)), 'btn'));
+      result.append(button('打开报告', () => showTaskReport(entry.id, context, () => matches(entry.flowId)), 'btn'));
       progress.append(result);
     } else if (task.status.state === 'failed') {
       const error = task.metadata.error;
@@ -15695,7 +15814,7 @@ window.WorkflowChat = (() => {
     if (terminal(task.status.state)) {
       const actions = mk('div', 'actions wfchat-run-actions');
       if (receipt.report === 'research' || hasResearchReport(task, entry.events)) actions.append(action('下载研究报告', () =>
-        downloadResearchReport(id, scope(), () => matches(entry.flowId) && currentArticle.isConnected)));
+        downloadResearchReport(id, context, () => matches(entry.flowId) && currentArticle.isConnected)));
       actions.append(button('查看执行版本', () => showDefinition({graph:task.metadata.workflow.graph, revision:receipt.version}, true)));
       if (canOpenRunCanvas(entry)) actions.append(button('在画布查看本次运行', () => openRunCanvas(id)));
       if (!readonly && flow() && entry.input && !receipt.trigger && task.metadata.workflow.flow && ['failed','canceled'].includes(task.status.state)) {
@@ -15757,13 +15876,13 @@ window.WorkflowChat = (() => {
       } catch (error) {
         if (error.status !== 404) { feedback.textContent = error.message; remove.disabled = false; return; }
       }
-      if (context.key !== memoryKey) return;
+      if (!AnalysisMode.sameOwner(context)) return;
       layer.close();
       const data = state(flowId);
       data.ids = data.ids.filter(value => value !== id);
       data.history = data.history.filter(value => value !== id);
       if (data.viewing === id) { stopSpeech(); data.viewing = ''; }
-      runs.delete(id); articles.delete(id); persist(flowId);
+      runs.delete(id); articles.delete(id); persist(flowId,context);
       const refresh = Workbench.removedTask(id, context);
       if (matches(flowId)) {
         renderThread({restore:true}); renderFeedback(); renderHistory(); schedule(0);
@@ -15789,7 +15908,7 @@ window.WorkflowChat = (() => {
     const recordedAt = id => runs.get(id)?.receipt?.started_at || runs.get(id)?.receipt?.status.timestamp || '';
     ids.sort((a,b) => recordedAt(b).localeCompare(recordedAt(a)));
     const items = ids.map(id => runs.get(id)).filter(entry => entry?.receipt);
-    const signature = JSON.stringify([identity, current, Boolean(flow()), data.viewing, data.historyError, data.cursor, items.map(({receipt}) =>
+    const signature = JSON.stringify([identity?.owner, current, Boolean(flow()), data.viewing, data.historyError, data.cursor, items.map(({receipt}) =>
       [receipt.id, receipt.status, receipt.summary, receipt.version, receipt.started_at, receipt.duration_ms, receipt.report])]);
     if (host.dataset.signature === signature) return;
     host.dataset.signature = signature;
@@ -15829,36 +15948,38 @@ window.WorkflowChat = (() => {
   }
   async function openDefinition(id) {
     setSurface('chat');
+    const context=scope();
     await loadCatalog();
-    if(active() && flows.has(id))select(id);
+    if(AnalysisMode.current(context) && active() && flows.has(id))select(id);
   }
 
   async function saveCanvas(snapshot, {direct = false} = {}) {
-    const context = scope(), template = snapshot.definition;
+    const context = scope(), template = snapshot.definition, executionChoices=choices(context);
     const editing = template?.mode === 'custom' && !template.builtin ? template : null;
     const canvasVisible = () => AnalysisMode.current(context) && document.body.dataset.view === 'analysis' &&
-      read('surface') === 'canvas';
+      surface() === 'canvas';
     async function save(values, error) {
+      if (!canvasVisible()) return false;
       try {
         const saved = await api(editing ? path(editing.id) : endpoint, editing ? 'PUT' : 'POST',
-          {...values, graph:snapshot.graph, draft:true, draft_edits:snapshot.edits, ...choices(),
+          {...values, graph:snapshot.graph, draft:true, draft_edits:snapshot.edits, ...executionChoices,
             ...(editing ? {base_revision:editing.revision} : {})}, undefined, context);
-        if (context.key !== memoryKey) return false;
-        const showingSavedCanvas = canvasVisible() && window.DesktopWorkbench.savedDefinition(saved,snapshot);
+        if (!AnalysisMode.sameOwner(context)) return false;
+        const applied = window.DesktopWorkbench.savedDefinition(saved,snapshot);
         storeFlow({...saved, runnable:!saved.draft});
-        if (showingSavedCanvas) {
-          write('selected', saved.id);
+        if (applied && canvasVisible()) {
+          write('selected', saved.id,context);
           current = saved.id;
           showDirectory();
         } else loadCatalog({reload:true});
         return true;
       } catch (failure) {
-        if (context.key === memoryKey) error(failure);
+        if (AnalysisMode.current(context)) error(failure);
         return false;
       }
     }
     if (direct && editing) {
-      const key = context.key + ':' + editing.id;
+      const key = context.workspace + ':' + context.owner + ':' + editing.id;
       if (canvasSaves.has(key)) return;
       canvasSaves.add(key);
       try {
@@ -15870,7 +15991,7 @@ window.WorkflowChat = (() => {
       return;
     }
     await loadCatalog();
-    if (AnalysisMode.active() !== mode || context.key !== memoryKey) return;
+    if (!canvasVisible()) return;
     const {layer, body} = dialog(editing ? '流程名称与卡片' : '保存流程');
     const form = mk('form', 'stack');
     form.innerHTML = '<label class="field"><span>流程名称</span><input name="name" maxlength="80" required></label>'+

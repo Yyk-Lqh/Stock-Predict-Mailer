@@ -385,7 +385,7 @@ window.KnowledgeUI = (() => {
   function reset() {
     $('task-knowledge-query').value = '';
     $('task-knowledge-consent').checked = false;
-    taskScopeField.value = scope;
+    taskScopeField.value = 'local';
   }
   function identityReset(resetLibrary=true) {
     if(resetLibrary){libraryId='default';libraryCards=[];if(surface==='create')goCatalog();}
@@ -405,7 +405,7 @@ window.KnowledgeUI = (() => {
   function restore(value) {
     $('task-knowledge-query').value = value.knowledge_query || '';
     $('task-knowledge-consent').checked = Boolean(value.knowledge_to_model);
-    taskScopeField.value = value.scope || scope;
+    taskScopeField.value = value.scope === 'private' && memoryKey ? 'private' : 'local';
   }
   function documentRow(item) {
     const row = document.createElement('article'); row.className = 'document-row';
@@ -824,10 +824,10 @@ window.KnowledgeUI = (() => {
     }
     host.append(wrap); window.DesktopLibrary?.searchRendered(host, data); host.scrollIntoView({block: 'start'});
   }
-  function evidence(data) {
+  function evidence(data, context = AnalysisMode.capture()) {
     let host = $('knowledge-report-evidence');
     if (!host) { host = document.createElement('section'); host.id = 'knowledge-report-evidence'; ($('analysis-pane-report') || $('inspector-content')).append(host); }
-    renderEvidence(host, data, {...capture(),knowledgeLibrary:'default'}); host.scrollIntoView({block: 'start'});
+    renderEvidence(host, data, {...context,knowledgeLibrary:'default'}); host.scrollIntoView({block: 'start'});
   }
   const CONFIG_LABELS = {provider: '服务类型', base_url: '服务地址', model: '模型名称', version: '模型版本', timeout_seconds: '单次超时（秒）', allow_external: '允许向远程服务发送资料与查询', mode: '处理范围', document_timeout_seconds: '每份资料总超时（秒）', max_calls: '每份资料最大调用次数', max_input_chars: '单次输入字符上限', max_output_tokens: '单次输出 Token 上限', budget_usd: '每份资料预算（美元）', input_usd_per_million: '每百万输入 Token 单价（美元）', output_usd_per_million: '每百万输出 Token 单价（美元）'};
   function renderIndex(embedding) {

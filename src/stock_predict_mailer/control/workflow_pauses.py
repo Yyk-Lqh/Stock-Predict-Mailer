@@ -69,12 +69,13 @@ class WorkflowPauses:
     def park(self, tid, request_id, node, label, config, checkpoint, now):
         deadline = now.timestamp() + config["wait_seconds"]
         form = {"actions": config["actions"], "prompt": config["prompt"]} if "actions" in config else {}
-        sealed = self._seal({"version": 1, **checkpoint, "paused_at": now.timestamp(), "fields": config["fields"], **form})
+        dialog = {"dialog": config["dialog"]} if "dialog" in config else {}
+        sealed = self._seal({"version": 1, **checkpoint, "paused_at": now.timestamp(), "fields": config["fields"], **form, **dialog})
         with self.store.db() as con:
             con.execute("INSERT INTO workflow_pauses VALUES (?,?,?,?,?,NULL)", (tid, request_id, node, deadline, sealed))
             self._event(con, tid, now.isoformat(), step=node, label=label, status="needs_input", request_id=request_id,
                         prompt=config["prompt"], fields=config["fields"], wait_seconds=config["wait_seconds"],
-                        **({"actions": form["actions"]} if form else {}),
+                        **({"actions": form["actions"]} if form else {}), **dialog,
                         expires_at=deadline)
 
     def checkpoint(self, pending):

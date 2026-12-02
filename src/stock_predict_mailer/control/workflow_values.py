@@ -15,6 +15,7 @@ from . import (
     workflow_agent,
     workflow_branch,
     workflow_code,
+    workflow_delivery,
     workflow_expression,
     workflow_github,
     workflow_http,
@@ -23,10 +24,12 @@ from . import (
     workflow_llm,
     workflow_schedule,
     workflow_session,
+    workflow_stock,
     workflow_subgraph,
 )
 from .execution import LABELS, PRESETS
 from .models import response_usage
+from .workflow_reply import ReplyPreview
 
 TYPES = ("text", "number", "boolean", "object", "list")
 FILE_TYPES = ("file", "file_list")
@@ -69,9 +72,10 @@ CONFIG = {
     workflow_knowledge.KIND: {"source", "source_mode", "limit", *workflow_knowledge.CONFIG},
     "llm": {"model", "template", "system", "assistant", "context", "parameters", "format", "fields", *workflow_llm.CONFIG},
     "analysis": {"model", "template", "format", "fields", "tools", "source", *workflow_agent.CONFIG}, "tool": {"binding", "source"},
-    "output": {"source", "format", "fields", "template"},
+    "output": {"source", "format", "fields", "template", "continue_flow"},
     "answer": {"template"},
-    "human": {"prompt", "fields", "wait_seconds", "actions", "channel"},
+    "human": {"prompt", "fields", "wait_seconds", "actions", "channel", "dialog"},
+    "delivery": {"source", "recipient"},
     "iteration": {"source", "expression", "body", "result_field", "limit", "on_error", "parallel", "flatten"},
     "loop": {"source", "expression", "body", "result_field", "until", "limit", "variables", "conditions", "logic", "break_field"},
     "code": {"source", "expression", "value_type", "program", "bindings", "fields", "retry", "on_error"},
@@ -285,7 +289,7 @@ def needs_knowledge(graph):
 
 
 def ports(node):
-    if node["type"] == "output":
+    if node["type"] == "delivery" or node["type"] == "output" and not node["config"].get("continue_flow"):
         return ()
     if human_routes(node):
         return (*[action["id"] for action in node["config"]["actions"]], "timeout", "value", *(
@@ -549,6 +553,8 @@ def validate_config(kind, config, key):
         for name in ("system", "assistant"):
             if name in config:
                 template_refs(config[name], key, name)
+    if kind == "output" and "continue_flow" in config and type(config["continue_flow"]) is not bool:
+        error(key, "请选择输出后是否继续执行", field="continue_flow")
     if kind in ("llm", "analysis", "output") and config.get("format") not in ("text", "json"):
         error(key, "请选择文本或 JSON 输出")
     if kind == "llm":
@@ -662,6 +668,8 @@ def validate_config(kind, config, key):
         maximum = 604_800 if "actions" in config else 900
         if type(wait) is not int or not 5 <= wait <= maximum:
             error(key, f"等待时限须为 5 至 {maximum} 秒", field="wait_seconds")
+        if "dialog" in config:
+            workflow_delivery.validate_form(config, declared, key)
     if kind == "code" and "program" in config:
         validate_code(config, key)
     elif kind == "code" and {"fields", "bindings", "retry", "on_error"} & config.keys():
@@ -757,6 +765,8 @@ def outputs(node):
         return {"value": "text" if config["format"] == "text" else "any" if kind == "output" else "object"}
     if kind == "tool":
         return {"value": "object"}
+    if kind == "delivery":
+        return {"value": "text", "receipt": "object"}
     return {"value": "text"}
 
 
@@ -845,6 +855,8 @@ def edge_reference(node, edge):
 
 def reference_requirements(node, bound, key):
     config, kind = node["config"], node["type"]
+    if kind == "delivery":
+        return [(config.get(field), "text") for field in ("source", "recipient")]
     if kind == "llm":
         refs = [(ref, "any") for ref, _ in workflow_llm.message_refs(config)]
         if "context" in config:
@@ -1364,8 +1376,9 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
                 for item in response.get("results", [])]
         profile = await asyncio.to_thread(engine.knowledge.profile, owner)
         budget.check()
-        workflow_knowledge.emit_search(budget, key, as_of, filters, [{"id": library, "name": profile["name"],
-                                       "retrieval": response.get("retrieval_mode"), "candidates": len(hits)}], hits, cfg)
+        workflow_knowledge.emit_search(budget, key, as_of, filters, [
+            workflow_knowledge.library_receipt(library, profile, response),
+        ], hits, cfg)
         return {"result": hits, "hits": hits}
     if kind in KNOWLEDGE_KINDS:
         libraries = knowledge_bindings(engine.knowledge, request["_knowledge_owner"], kind, cfg, key)
@@ -1412,6 +1425,8 @@ async def read_tool(engine, binding, arguments, budget, spec, key):
     from .workflow import check_tool
     from .workflow_runtime import _check_binding
 
+    if binding == workflow_stock.TOOL:
+        return await workflow_stock.execute(engine.store.root, arguments, budget, key)
     service, name = binding.split(":", 1)
     progress = budget.progress
 
@@ -1543,6 +1558,38 @@ async def execute_code(config, values, budget, progress, key):
             return output, "value"
 
 
+def reply_preview(key, node, nodes, incoming, progress):
+    config, kind = node["config"], node["type"]
+    if config.get("format") != "text" or "fields" in config or error_branches(node):
+        return None
+    if kind == "llm":
+        text_port = workflow_llm.typed_outputs(config)["text"][0]
+    elif kind == "analysis" and workflow_agent.active(config) and config.get("strategy") != "function_calling":
+        text_port = workflow_agent.outputs(config)["text"][0]
+    else:
+        return None
+    text_refs = {f"{key}.value", f"{key}.{text_port}"}
+    targets = []
+    for target, links in incoming.items():
+        if len(links) != 1 or links[0]["source"] != key:
+            continue
+        target_node = nodes[target]
+        output = target_node["config"]
+        if target_node["type"] == "output" and output.get("format") == "text" and "fields" not in output:
+            edge = links[0]
+            source = edge_reference(node, edge) if edge.get("input") == "source" else output.get("source")
+        elif target_node["type"] != "answer":
+            continue
+        else:
+            source = None
+        if "template" in output:
+            reference = VARIABLE.fullmatch(output["template"])
+            source = reference[1] if reference else None
+        if source in text_refs:
+            targets.append((target, target_node["label"]))
+    return ReplyPreview(progress, key, targets) if targets else None
+
+
 async def run(engine, spec, request, settings, budget, progress, *, resume=None, session=None):
     from .workflow_runtime import ancestors
 
@@ -1553,6 +1600,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         incoming[edge["target"]].append(edge)
     included = ancestors(debug, incoming) if debug else set(nodes)
     order = [key for key in spec["order"] if key in included]
+    show_replies = bool(request.get("conversation_id") and not debug and not (spec.get("flow") or {}).get("trigger"))
     start = 0
     if resume:
         saved = resume["runner"]
@@ -1585,9 +1633,11 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         details = {"input_summary": {"variables": list(values)} if node["type"] in ("llm", "http", "extract") else
                    summarize(session.mask(values) if session else values)}
         model_exit = code_exit = http_exit = None
+        count_step = not workflow_delivery.is_control(node)
+        preview = reply_preview(key, node, nodes, incoming, progress) if show_replies else None
         try:
             if node["type"] == "human" and not restored:
-                progress.start_step(key, node["label"], **details)
+                progress.start_step(key, node["label"], count=count_step, **details)
                 runner = {"index": index, "scopes": scopes, "selected": selected, "results": results, "replies": replies}
                 if session:
                     runner["session_variables"] = session.snapshot()
@@ -1601,7 +1651,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                 return None
             if restored:
                 details["waited_ms"] = max(0, round((utcnow().timestamp() - resume["paused_at"]) * 1000))
-            with progress.step(key, node["label"], count=not restored, **details):
+            with progress.step(key, node["label"], count=count_step and not restored, **details):
                 if restored:
                     answer = resume["answer"]
                     action = answer.get("@action")
@@ -1617,12 +1667,16 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                         progress.emit("branch", step=key, selected=[action], label=node["label"], strategy="human")
                 elif node["type"] == "http":
                     output, http_exit = await execute_http(node, active, nodes, values, spec, budget, key)
+                elif node["type"] == "delivery":
+                    output = await workflow_delivery.send(engine, values, node["config"], request, budget, progress, key)
                 else:
                     bound = bind_edges(node, active, nodes, values, key)
                     if node["type"] == "llm":
-                        output, model_exit = await workflow_llm.evaluate(engine, node["config"], request, values, settings, budget, spec, key)
+                        output, model_exit = await workflow_llm.evaluate(engine, node["config"], request, values, settings,
+                                                                        budget, spec, key, reply_preview=preview)
                     elif node["type"] == "analysis" and workflow_agent.active(node["config"]):
-                        output, model_exit = await workflow_agent.evaluate(engine, node["config"], request, values, settings, budget, spec, key, bound)
+                        output, model_exit = await workflow_agent.evaluate(engine, node["config"], request, values, settings,
+                                                                          budget, spec, key, bound, reply_preview=preview)
                     elif node["type"] == "code" and "program" in node["config"]:
                         output, code_exit = await execute_code(node["config"], values, budget, progress, key)
                     else:
@@ -1635,9 +1689,17 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                     measured = {"result": output["result"]}
                 if node["type"] == "template":
                     measured = {"value": output["value"]}
+                if node["type"] == "document":
+                    measured = {name: val for name, val in output.items() if name != "value"}
                 if len(json.dumps(measured, ensure_ascii=False, allow_nan=False).encode()) > limit * 1024:
                     error(key, f"节点输出超过 {limit} KiB", "WORKFLOW_VALUE")
+        except asyncio.CancelledError:
+            if preview:
+                preview.reset()
+            raise
         except ServiceError as exc:
+            if preview:
+                preview.reset()
             progress.emit("node_result", step=key, status="failed", label=node["label"], reason=exc.message, code=exc.code,
                           **({"field": exc.field} if isinstance(exc, FieldError) else {}))
             raise
@@ -1662,10 +1724,13 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         scopes[key] = {**values, **{key + "." + field: value for field, value in output.items()}}
         if "selected" in output and node["type"] in ("classifier", "branch"):
             selected[key] = output["selected"]
-        progress.emit("node_result", step=key, status="completed", label=node["label"],
+        status = "degraded" if node["type"] == "delivery" and output["receipt"]["status"] not in ("submitted", "simulated") else "completed"
+        progress.emit("node_result", step=key, status=status, label=node["label"],
                       summary=summarize(session.mask(output, key) if session else output))
         if node["type"] == "output":
             results.append({"node": key, "label": node["label"], "format": node["config"]["format"], **output})
+        if node["type"] == "delivery":
+            results.append({"node": key, "label": node["label"], "format": "text", **output})
         if node["type"] == "answer" and not debug:
             reply = {"node": key, "label": node["label"], "format": "text", **output}
             replies.append(reply)

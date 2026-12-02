@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import test_workflow_chat
 from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
+from stock_predict_mailer.agent_service.contracts import ServiceError
 from test_workflow_chat import BASE, MODE
 
 
@@ -375,10 +376,47 @@ class VariableWorkflowTests(unittest.TestCase):
         problem = next(event for event in self.events(rejected)
                        if event["kind"] == "node_result" and event.get("status") == "failed")
         self.assertEqual((problem["step"], problem["field"]), ("document", "source"))
+        with self.assertRaises(ServiceError) as empty:
+            kb.upload(owner, "empty.txt", b"", None)
+        self.assertEqual(empty.exception.code, "FILE_LIMIT")
+        for name, content, error in (("blank.txt", b"  \n", "REVIEW_REQUIRED"),
+                                     ("damaged.txt", b"\xff", "UNSUPPORTED_ENCODING")):
+            with self.subTest(name=name):
+                invalid_doc = kb.upload(owner, name, content, None)
+                parsed = kb.process_one()
+                self.assertEqual((parsed["status"], parsed["error"]), ("failed", error))
+                blocked = submit_files(flow, [invalid_doc["id"]])
+                self.assertEqual(blocked.status_code, 400, blocked.text)
+                self.assertEqual(blocked.json()["error"]["issues"][0]["field"], "files")
         self.access()
         denied = submit_files(self.save("其他工作区的文件", value), [doc["id"]])
         self.assertEqual(denied.status_code, 403, denied.text)
         self.assertEqual(denied.json()["error"]["issues"][0]["field"], "files")
+
+    def test_document_output_budget_counts_text_aliases_once(self):
+        token = self.access()
+        owner = self.server.engine.memory.owner(token)
+        kb = self.server.engine.knowledge
+        data = "可重复验证的来源内容。" * 280
+        document = kb.upload(owner, "long-review.txt", data.encode(), None)
+        self.assertEqual(kb.process_one()["status"], "ready")
+        for many, kind, port in ((False, "file", "value"), (True, "file_list", "text")):
+            with self.subTest(many=many):
+                graph = {"version": 2, "nodes": [
+                    node("start", "input", fields=[{"name": "input_file", "type": kind, "required": True}]),
+                    node("document", "document", mode="list" if many else "single", source="start.input_file"),
+                    node("out", "output", source=f"document.{port}", format="json"),
+                ], "edges": [edge("start", "document"), edge("document", "out")]}
+                reference = [document["id"]] if many else document["id"]
+                task = self.run_flow(self.save(f"大文档提取 {kind}", graph), "", input_file=reference)
+                result = self.result(task)
+                text = result[0] if many else result
+                self.assertTrue(text.startswith("可重复验证的来源内容。"))
+                size = len(text.encode())
+                self.assertGreater(size, 8192)
+                self.assertLessEqual(size, 12_000)
+                receipt = next(event for event in self.events(task) if event["kind"] == "workflow_document")
+                self.assertEqual(receipt["files"], [{"name": "long-review.txt", "bytes": size}])
 
     def test_variable_agent_tool_and_structured_model_are_checked(self):
         self.access()
@@ -406,6 +444,36 @@ class VariableWorkflowTests(unittest.TestCase):
             failed = self.run_flow(flow, "类型错误")
         self.assertEqual(failed["metadata"]["error"]["code"], "WORKFLOW_VALUE")
         self.assertTrue(any(event.get("step") == "agent" and event.get("status") == "failed" for event in self.events(failed)))
+
+    def test_variable_tool_uses_discovered_schema_and_current_authorization(self):
+        self.access()
+        service = self.f.mcp()
+        binding = service["id"] + ":get_context"
+        settings = self.server.store.settings()
+        settings["agents"]["main"]["tools"] = [binding]
+        self.server.store.save_settings(settings)
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[{"name": "arguments", "type": "object", "required": True}]),
+            node("tool", "tool", binding=binding, source="start.arguments"),
+            node("out", "output", source="tool.value", format="json"),
+        ], "edges": [edge("start", "tool"), edge("tool", "out")]}
+        flow = self.save("执行已授权的 MCP 工具", graph)
+        task = self.run_flow(flow, "", arguments={"subject": "FIXTURE.SZ"})
+        result = self.result(task)
+        self.assertEqual((result["subject"], result["facts"][0]["id"]), ("FIXTURE.SZ", "mcp-close"))
+        events = self.events(task)
+        self.assertEqual([item["status"] for item in events if item["kind"] == "tool" and item["step"] == "tool"],
+                         ["running", "completed"])
+        invalid = self.run_flow(flow, "", arguments={"subject": False})
+        self.assertEqual(invalid["metadata"]["error"]["code"], "INVALID_TOOL_DATA")
+        self.assertTrue(any(item.get("step") == "tool" and item.get("status") == "failed" for item in self.events(invalid)))
+
+        settings["agents"]["main"]["tools"] = []
+        self.server.store.save_settings(settings)
+        rejected = self.client.post(f"{BASE}/{flow['id']}/runs", headers=MODE, json={
+            "key": uuid.uuid4().hex, "revision": flow["revision"], "message": "", "parameters": {"arguments": {"subject": "FIXTURE.SZ"}},
+        })
+        self.assertEqual(rejected.status_code, 403, rejected.text)
 
     def test_exclusive_single_input_and_skipped_nodes(self):
         self.access()
@@ -856,6 +924,26 @@ class VariableWorkflowTests(unittest.TestCase):
                 self.assertEqual([item["value"] for item in data["workflow_replies"]], ["开始", answer])
                 self.assertEqual([item["value"] for item in self.events(task) if item["kind"] == "workflow_reply"], ["开始", answer])
 
+    def test_answer_replays_reply_before_downstream_failure(self):
+        self.access()
+        graph = {"version": 2, "nodes": [
+            node("start", "input", fields=[]),
+            node("reply", "answer", template="收到 {{start.message}}"),
+            node("calculate", "code", program="def main():\n    return {'result': 1 / 0}", bindings=[],
+                 fields=[{"name": "result", "type": "number", "required": True}]),
+            node("out", "output", source="calculate.result", format="json"),
+        ], "edges": [edge("start", "reply"), edge("reply", "calculate"), edge("calculate", "out")]}
+        flow = self.save("保留已发回复", graph)
+        task = self.run_flow(flow, "验收")
+        self.assertEqual(task["status"]["state"], "failed")
+        self.assertEqual(task["metadata"]["error"]["code"], "WORKFLOW_EXPRESSION")
+        self.assertEqual(task["artifacts"], [])
+        events = self.events(task)
+        reply, = [item for item in events if item["kind"] == "workflow_reply"]
+        failure = next(item for item in events if item["kind"] == "node_result" and item["status"] == "failed")
+        self.assertEqual((reply["node"], reply["value"], failure["step"]), ("reply", "收到 验收", "calculate"))
+        self.assertLess(reply["seq"], failure["seq"])
+
     def test_named_aggregate_and_list_operations_preserve_typed_values(self):
         self.access()
         value = {"version": 2, "nodes": [
@@ -953,11 +1041,17 @@ class VariableWorkflowTests(unittest.TestCase):
         })
         graph = {"version": 2, "nodes": [
             node("start", "input", fields=[]),
+            node("route", "branch", source="start.message", fallback=True, cases=[
+                {"id": "research", "label": "查询资料", "conditions": [{"operation": "contains", "match": "inventory"}]},
+            ]),
             node("search", KIND, source="start.message", libraries=[a, b], limit=4, retrieval="inherit",
                  start_date="2026-10-01", as_of="2026-10-10", stock_code="000001.SZ"),
             node("model", "llm", model=model["id"], context="search.hits", template="{{start.message}}", format="text"),
+            node("answer", "answer", template="资料分析：{{model.value}}"),
             node("out", "output", source="model.value", format="text"),
-        ], "edges": [edge("start", "search"), edge("search", "model"), edge("model", "out")]}
+            node("unused", "output", template="无需检索", format="text"),
+        ], "edges": [edge("start", "route"), edge("route", "search", "research"), edge("search", "model"),
+                     edge("model", "answer"), edge("answer", "out"), edge("route", "unused", "default")]}
         flow = self.save("多库检索与模型上下文", graph)
         with patch.object(kb, "search", wraps=kb.search) as search, patch(
             "stock_predict_mailer.control.models.request_json",
@@ -965,6 +1059,8 @@ class VariableWorkflowTests(unittest.TestCase):
         ) as transport:
             task = self.run_flow(flow, "Steel inventory")
             self.assertEqual(self.result(task), "reviewed")
+            reply = task["artifacts"][0]["parts"][0]["data"]["workflow_replies"]
+            self.assertEqual([item["value"] for item in reply], ["资料分析：reviewed"])
             self.assertEqual([(call.args[0], call.kwargs["retrieval"]) for call in search.call_args_list],
                              [(ns_a, "lexical"), (ns_b, "auto")])
         prompt = next(item["content"] for item in transport.call_args.args[1]["messages"]
@@ -974,15 +1070,48 @@ class VariableWorkflowTests(unittest.TestCase):
                          [(a, first["id"]), (b, second["id"])])
         self.assertTrue(all(item["citation_id"] and item["source_hash"] for item in hits))
         self.assertIn("mills cut production", hits[1]["text"])
-        events = {event["kind"]: event for event in self.events(task)}
+        recorded_events = self.events(task)
+        events = {event["kind"]: event for event in recorded_events}
         self.assertEqual([item["id"] for item in events["knowledge_search"]["libraries"]], [a, b])
         self.assertEqual(events["knowledge_search"]["filters"]["stock_code"], "000001.SZ")
+        self.assertEqual(events["knowledge_search"]["libraries"][0].get("warnings", []), [])
+        self.assertTrue(any("未启用语义向量索引" in warning
+                            for warning in events["knowledge_search"]["libraries"][1]["warnings"]))
+        self.assertEqual([item["source_version"] for item in events["knowledge_search"]["citations"]],
+                         [first["id"], second["id"]])
         self.assertEqual([item["library_id"] for item in events["model_context"]["citations"]], [a, b])
+        self.assertEqual(events["branch"]["selected"], ["research"])
+        detail = self.client.get(f"{BASE}/{flow['id']}/runs/{task['id']}", headers=MODE)
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()["version"], flow["revision"])
+        self.assertEqual(detail.json()["task"]["artifacts"], task["artifacts"])
+        self.assertEqual(self.events(task), recorded_events)
+        with patch.object(kb, "search", wraps=kb.search) as search:
+            alternative = self.run_flow(flow, "无股票资料请求")
+            self.assertEqual(self.result(alternative), "无需检索")
+            search.assert_not_called()
 
-        config = graph["nodes"][1]["data"]["config"]
+        def fail_second(namespace, source, **options):
+            if namespace == ns_b:
+                raise ServiceError("INDEX_CHANGED", "索引已切换，请重试当前步骤", True)
+            return search_first(namespace, source, **options)
+
+        search_first = kb.search
+        with patch.object(kb, "search", side_effect=fail_second), patch(
+            "stock_predict_mailer.control.models.request_json", new=AsyncMock(),
+        ) as transport:
+            task = self.run_flow(flow, "Steel inventory")
+        self.assertEqual(task["status"]["state"], "failed")
+        self.assertEqual(task["metadata"]["error"]["code"], "INDEX_CHANGED")
+        receipt = next(event for event in self.events(task) if event["kind"] == "knowledge_search")
+        self.assertEqual(receipt["failure"], {"library_id": b, "code": "INDEX_CHANGED"})
+        self.assertEqual(receipt["citations"], [])
+        transport.assert_not_awaited()
+
+        config = graph["nodes"][2]["data"]["config"]
         config.update(retrieval="lexical", stock_code="600000.SH")
-        graph["nodes"][2:] = [node("out", "output", source="search.hits", format="json")]
-        graph["edges"][1:] = [edge("search", "out", "hits")]
+        graph["nodes"][3:] = [node("out", "output", source="search.hits", format="json"), graph["nodes"][-1]]
+        graph["edges"][2:] = [edge("search", "out", "hits"), edge("route", "unused", "default")]
         empty = self.save("无匹配标的", graph)
         with patch.object(kb, "search", wraps=kb.search) as search:
             self.assertEqual(self.result(self.run_flow(empty, "Steel inventory")), [])

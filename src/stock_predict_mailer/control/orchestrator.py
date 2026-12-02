@@ -408,6 +408,7 @@ class Orchestrator:
             return
 
     def continue_workflow(self, tid, owner, body):
+        from . import workflow_delivery
         from .workflow_values import bind_fields
 
         if (not owner or self.memory.task_owner(tid) != owner):
@@ -429,16 +430,20 @@ class Orchestrator:
             except ServiceError as exc:
                 self.pauses.finish(pending, self.store.task(tid), "failed", exc)
                 raise
-            values = bind_fields(checkpoint["fields"], body["values"], pending.node)
-            if len(json.dumps(values, ensure_ascii=False, allow_nan=False).encode()) > 4000:
-                raise ServiceError("INVALID_INPUT", "人工输入超过 4 KB")
             action = body.get("action")
             if "actions" in checkpoint:
                 if not any(item["id"] == action for item in checkpoint["actions"]):
                     raise ServiceError("INVALID_INPUT", "请选择有效的用户操作")
-                values["@action"] = action
             elif "action" in body:
                 raise ServiceError("INVALID_INPUT", "旧版人工处理仅接受字段值")
+            mail_form = checkpoint.get("dialog") == workflow_delivery.RECIPIENT
+            values = {} if mail_form and action == "skip" else bind_fields(checkpoint["fields"], body["values"], pending.node)
+            if len(json.dumps(values, ensure_ascii=False, allow_nan=False).encode()) > 4000:
+                raise ServiceError("INVALID_INPUT", "人工输入超过 4 KB")
+            if mail_form and action == "send":
+                values["recipient"] = workflow_delivery.recipient_for(values["recipient"], self.store.settings()["mail"])
+            if "actions" in checkpoint:
+                values["@action"] = action
             accepted = self.pauses.accept(pending, values, utcnow().timestamp())
             self._resume_paused(accepted, checkpoint)
         return {"status": "accepted"}
@@ -883,32 +888,55 @@ class Orchestrator:
                 "recipients": recipients, "deliveries": deliveries}
 
     async def notify(self, analysis, recipient, budget, progress):
+        def enqueue(service, profile=None):
+            return service.enqueue(analysis, recipient, mcp_profile=profile)
+
+        return await self._notify(recipient, analysis["prediction"]["synthetic"], budget, progress, enqueue, analysis=analysis)
+
+    async def notify_workflow(self, run, recipient, text, synthetic, budget, progress):
+        def enqueue(service, profile=None):
+            return service.enqueue_workflow(run, recipient, text, synthetic, mcp_profile=profile)
+
+        return await self._notify(recipient, synthetic, budget, progress, enqueue)
+
+    async def _notify(self, recipient, synthetic, budget, progress, enqueue, *, analysis=None):
         # Always reload authorization immediately before the external effect.
         policy = self.store.settings()["mail"]
-        if recipient not in policy["recipient_allowlist"] or (analysis["prediction"]["synthetic"] and not policy["allow_synthetic"]):
-            raise ServiceError("PERMISSION_DENIED", "邮件授权已撤销或收件人未授权")
+        def check_recipient(current):
+            if recipient not in current["recipient_allowlist"] or (synthetic and not current["allow_synthetic"]):
+                raise ServiceError("PERMISSION_DENIED", "请核对收件人授权和邮件设置中的模拟结果许可")
+
+        check_recipient(policy)
+        service = MailService(self.store.root, policy)
         if policy["transport"] != "mcp":
-            service = MailService(self.store.root, policy)
+            from ..mail_core.bindings import profile
+
+            def authorize():
+                budget.check()
+                current = self.store.settings()["mail"]
+                check_recipient(current)
+                if current["sender"] != policy["sender"] or profile(current) != profile(policy):
+                    raise ServiceError("MAIL_ENDPOINT_CHANGED", "邮件投递端点已经变化")
+
             budget.reserve()
-            queued = service.enqueue(analysis, recipient)
-            return await asyncio.to_thread(service.deliver, queued["id"])
+            queued = enqueue(service)
+            return await asyncio.to_thread(service.deliver, queued["id"], authorize=authorize)
         from ..mail_core.bindings import mcp_profile
         from ..mail_core.history import historical_result, require_new_prediction
-        key = identity([analysis["analysis_id"], recipient, policy["sender"], policy["mcp_server_id"], policy["mcp_tool"]])
-        historical = historical_result(self.store.root, key)
-        if historical is not None:
-            return historical
-        service = MailService(self.store.root, policy)
-        require_new_prediction(service, analysis)
+        if analysis is not None:
+            key = identity([analysis["analysis_id"], recipient, policy["sender"], policy["mcp_server_id"], policy["mcp_tool"]])
+            historical = historical_result(self.store.root, key)
+            if historical is not None:
+                return historical
+            require_new_prediction(service, analysis)
         selected = mcp_profile(self.store, policy)
-        queued = service.enqueue(analysis, recipient, mcp_profile=selected)
+        queued = enqueue(service, selected)
 
         def authorize():
             budget.check()
             current = self.store.settings()["mail"]
-            if (current["transport"] != "mcp" or current["sender"] != policy["sender"]
-                    or recipient not in current["recipient_allowlist"]
-                    or (analysis["prediction"]["synthetic"] and not current["allow_synthetic"])):
+            check_recipient(current)
+            if current["transport"] != "mcp" or current["sender"] != policy["sender"]:
                 raise ServiceError("PERMISSION_DENIED", "邮件投递授权已经变化")
             if mcp_profile(self.store, current) != selected:
                 raise ServiceError("MAIL_ENDPOINT_CHANGED", "邮件投递端点已经变化")

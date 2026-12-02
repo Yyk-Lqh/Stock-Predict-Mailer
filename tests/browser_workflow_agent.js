@@ -57,7 +57,7 @@
     await wait(()=>memoryKey && window.WorkflowChat && $('workflow-canvas-nav'),'Console did not initialize');
     if(sessionStorage.getItem('agent-acceptance-saved')) {
       await wait(()=>flowCard()&&!flowCard().closest('.workflow-catalog').hidden,'Saved workflow directory did not restore');
-      click(flowCard(),'打开画布');
+      flowCard().click();
       const agent=await wait(()=>find('analysis'),'Agent was not restored');
       card(agent).click();
       $('workflow-node-config-tab').click();
@@ -138,8 +138,8 @@
     $('desktop-workflow-save').click();
     const saveDialog=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open]'),'Save dialog missing');
     set(saveDialog.querySelector('[name=name]'),title);saveDialog.querySelector('form').requestSubmit();
-    await wait(()=>flowCard() && button(flowCard(),'打开画布'),'Saved Agent workflow unavailable');
-    if(!flowCard().closest('.workflow-catalog').hidden)click(flowCard(),'打开画布');
+    await wait(flowCard,'Saved Agent workflow unavailable');
+    if(!flowCard().closest('.workflow-catalog').hidden)flowCard().click();
     await wait(()=>card(agent)?.getClientRects().length,'Saved Agent canvas unavailable');
     await run('完整流程检查');
     card(agent).click();

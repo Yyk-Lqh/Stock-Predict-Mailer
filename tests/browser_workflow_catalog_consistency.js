@@ -31,9 +31,14 @@ window.checkWorkflowCatalog = async ({stale=false}={}) => {
     } finally { window.fetch=original; }
     return {staleCatalogExplained:true,retryWorks:true};
   }
+  const catalog=await api('workflows/catalog');
+  const paletteTypes=WorkflowNodeUI.groups.flatMap(([, ,items])=>items.map(([kind])=>kind)).sort();
+  const registered=Object.keys(catalog.nodes).sort();
+  assert(JSON.stringify(paletteTypes)===JSON.stringify(registered),'The browser palette and API node types differ');
+  assert(Object.keys(catalog.triggers).sort().join(',')==='integration,schedule,webhook','Unexpected automatic entry modes');
+  const variableTypes=registered.filter(kind=>kind!=='input' && catalog.nodes[kind].variables);
   row('input').click();
-  const kinds=['llm','output','classifier','branch','human','iteration','loop','code','template','aggregate','document','assign','extract','http','list'];
-  for(const kind of kinds){
+  for(const kind of variableTypes){
     if(library.hidden)$('workflow-library-toggle').click();
     const button=row(kind);
     assert(!button.hidden&&!button.disabled,`${kind} is not available`);
@@ -42,5 +47,5 @@ window.checkWorkflowCatalog = async ({stale=false}={}) => {
     assert(node&&document.querySelector(`[data-workflow-node="${node.id}"]`),`${kind} was not added to the canvas`);
   }
   assert(!library.textContent.includes('待接入')&&retry.hidden,'Unexpected disconnected catalog state');
-  return {nodesAdded:kinds.length,registered:true};
+  return {nodesAdded:variableTypes.length,nodesRegistered:registered.length,registered:true};
 };

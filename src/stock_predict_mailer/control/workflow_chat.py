@@ -8,7 +8,7 @@ from datetime import datetime
 
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
-from . import workflow_entry
+from . import workflow_entry, workflow_research, workflow_stock
 from .execution import PRESETS
 from .memory import LOCAL_KNOWLEDGE_OWNER
 from .modes import PROFESSIONAL, TASK_MODE_SQL
@@ -37,6 +37,10 @@ IMAGE_TYPES = {
     "image/png": (b"\x89PNG\r\n\x1a\n",),
     "image/jpeg": (b"\xff\xd8\xff",),
     "image/webp": (b"RIFF", b"WEBP"),
+}
+BUILTIN_DEFINITIONS = {
+    workflow_stock.FLOW_ID: workflow_stock.definition,
+    workflow_research.FLOW_ID: workflow_research.definition,
 }
 
 
@@ -81,6 +85,8 @@ class WorkflowChat:
                     owner TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, graph_version TEXT NOT NULL,
                     body TEXT NOT NULL, PRIMARY KEY(owner,id,revision));
                 CREATE INDEX IF NOT EXISTS workflow_definition_graph ON workflow_definitions(owner,graph_version,id);
+                CREATE TABLE IF NOT EXISTS workflow_deleted (
+                    owner TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(owner,id));
                 CREATE TABLE IF NOT EXISTS workflow_schedules (
                     owner TEXT NOT NULL, flow TEXT NOT NULL, revision TEXT NOT NULL,
                     next_at REAL, last_at REAL, last_status TEXT, last_task TEXT, last_error TEXT,
@@ -106,16 +112,18 @@ class WorkflowChat:
         return {"id": "system", "mode": "system", "name": "系统分析流程", "description": "校验预测与事实，汇集分析依据并生成报告。",
                 "revision": spec["version"], "graph_version": spec["version"], "graph": spec["graph"], "inputs": DEFAULT_INPUTS}
 
-    def get(self, owner, flow_id, revision=None):
-        if flow_id == "system":
-            value = self.system()
+    def get(self, owner, flow_id, revision=None, *, include_deleted=False):
+        builtin = self.system if flow_id == "system" else BUILTIN_DEFINITIONS.get(flow_id)
+        if builtin:
+            value = builtin()
             if revision is None or revision == value["revision"]:
                 return value
         else:
             with self.store.db() as con:
                 row = con.execute("""SELECT body FROM workflow_definitions WHERE owner=? AND id=?
-                    AND (? IS NULL OR revision=?) ORDER BY rowid DESC LIMIT 1""",
-                                  (owner, flow_id, revision, revision)).fetchone()
+                    AND (? IS NULL OR revision=?) AND (? OR NOT EXISTS (
+                        SELECT 1 FROM workflow_deleted WHERE owner=? AND id=?)) ORDER BY rowid DESC LIMIT 1""",
+                                  (owner, flow_id, revision, revision, include_deleted, owner, flow_id)).fetchone()
             if row:
                 return json.loads(row[0])
         raise ServiceError("NOT_FOUND", "流程或执行版本不存在")
@@ -128,11 +136,13 @@ class WorkflowChat:
     def list(self, owner, *, model=None, tools=None):
         with self.store.db() as con:
             rows = con.execute("""SELECT body FROM workflow_definitions WHERE rowid IN (
-                SELECT max(rowid) FROM workflow_definitions WHERE owner=? GROUP BY id) ORDER BY rowid DESC""", (owner,)).fetchall()
+                SELECT max(w.rowid) FROM workflow_definitions w WHERE w.owner=? AND NOT EXISTS (
+                    SELECT 1 FROM workflow_deleted d WHERE d.owner=w.owner AND d.id=w.id)
+                GROUP BY w.id) ORDER BY rowid DESC""", (owner,)).fetchall()
             enabled = dict(con.execute("SELECT flow,revision FROM workflow_schedules WHERE owner=? AND next_at IS NOT NULL", (owner,)))
             hooks = dict(con.execute("SELECT flow,revision FROM workflow_webhooks WHERE owner=? AND enabled=1", (owner,)))
             subscriptions = dict(con.execute("SELECT flow,revision FROM workflow_integrations WHERE owner=? AND enabled=1", (owner,)))
-        flows = [self.system(), *(json.loads(row[0]) for row in rows)]
+        flows = [self.system(), *(json.loads(row[0]) for row in rows), *(build() for build in BUILTIN_DEFINITIONS.values())]
         for flow in flows:
             flow["chat_start"] = workflow_entry.kind(flow["graph"]) == "manual"
             if flow["id"] in enabled:
@@ -158,6 +168,7 @@ class WorkflowChat:
         return {"items": flows, "fields": FIELDS, "image_limit": IMAGE_LIMIT, "image_types": sorted(IMAGE_TYPES)}
 
     def revisions(self, owner, flow_id, *, before):
+        self.get(owner, flow_id)
         with self.store.db() as con:
             rows = con.execute("""
                 SELECT rowid,revision,graph_version,json_extract(body,'$.name'),
@@ -180,7 +191,7 @@ class WorkflowChat:
     def restore(self, owner, flow_id, revision, raw):
         if set(raw) - {"base_revision", "model_id", "tools"} or not isinstance(raw.get("base_revision"), str):
             raise ServiceError("INVALID_INPUT", "恢复需要当前流程版本")
-        if flow_id == "system":
+        if flow_id == "system" or flow_id in BUILTIN_DEFINITIONS:
             raise ServiceError("FORBIDDEN", "系统模板由当前配置生成")
         source = self.get(owner, flow_id, revision)
         if revision == raw["base_revision"]:
@@ -190,6 +201,20 @@ class WorkflowChat:
             "graph": source["graph"], "inputs": source["inputs"], "image": source.get("image"),
             "draft": True, "draft_edits": source.get("draft_edits", []),
         }, flow_id=flow_id, restored_from=revision)
+
+    def delete(self, owner, flow_id, raw):
+        if flow_id == "system" or flow_id in BUILTIN_DEFINITIONS:
+            raise ServiceError("FORBIDDEN", "内置流程不可删除")
+        if set(raw) != {"base_revision"} or not isinstance(raw["base_revision"], str):
+            raise ServiceError("INVALID_INPUT", "删除需要当前流程版本")
+        with self.engine.lock:
+            self.current(owner, flow_id, raw["base_revision"])
+            with self.store.db() as con:
+                con.execute("INSERT INTO workflow_deleted VALUES (?,?)", (owner, flow_id))
+                con.execute("UPDATE workflow_schedules SET next_at=NULL WHERE owner=? AND flow=?", (owner, flow_id))
+                con.execute("UPDATE workflow_webhooks SET enabled=0 WHERE owner=? AND flow=?", (owner, flow_id))
+                con.execute("UPDATE workflow_integrations SET enabled=0 WHERE owner=? AND flow=?", (owner, flow_id))
+        return {"id": flow_id, "deleted": True}
 
     def save(self, owner, raw, *, flow_id=None, restored_from=None):
         if set(raw) - {"name", "description", "graph", "inputs", "base_revision", "import_key", "model_id", "tools", "image",
@@ -206,12 +231,14 @@ class WorkflowChat:
             if legacy:
                 flow_id = "local-" + identity(legacy)[:40]
                 try:
-                    return self.get(owner, flow_id)
+                    self.get(owner, flow_id, include_deleted=True)
                 except ServiceError as error:
                     if error.code != "NOT_FOUND":
                         raise
+                else:
+                    return self.get(owner, flow_id)
             elif flow_id:
-                if flow_id == "system":
+                if flow_id == "system" or flow_id in BUILTIN_DEFINITIONS:
                     raise ServiceError("FORBIDDEN", "请将系统模板另存为自定义流程")
                 current = self.get(owner, flow_id)
                 if current["revision"] != raw.get("base_revision"):
@@ -321,11 +348,15 @@ class WorkflowChat:
             if required and (value is None or value == "" or value == {} or value == []):
                 raise ServiceError("INVALID_INPUT", f"请填写{FIELDS[field]['label']}")
         with self.engine.lock:
+            if not flow.get("builtin") and flow_id != "system":
+                self.get(owner, flow_id, revision)
             canvas = variables and not raw.get("conversation", True)
             cid = None if canvas else self.engine.memory.flow_conversation(owner, flow_id)
             ref = {"id": flow_id, "name": flow["name"], "revision": revision,
                    "input": {"message": message.strip(), "parameters": params},
                    "choices": {field: raw[field] for field in ("model_id", "tools", "reasoning_effort") if field in raw}}
+            if effort is None and "reasoning_effort" in flow:
+                ref["choices"]["reasoning_effort"] = flow["reasoning_effort"]
             if canvas:
                 ref["entry"] = "canvas"
             if trigger is not None:
@@ -339,7 +370,7 @@ class WorkflowChat:
             return self.engine.submit(request, owner, knowledge_owner=knowledge_owner, mode=PROFESSIONAL, workflow_ref=ref)
 
     def history(self, owner, flow_id, *, before, task_id=None, node_id=None, node_type=None):
-        self.get(owner, flow_id)
+        self.get(owner, flow_id, include_deleted=True)
         with self.store.db() as con:
             versions = [row[0] for row in con.execute("""
                 SELECT graph_version FROM workflow_definitions WHERE owner=? GROUP BY graph_version

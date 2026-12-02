@@ -69,7 +69,7 @@
     const saved=sessionStorage.getItem(storage);
     DesktopWorkbench.setMode('focus');
     if(saved) {
-      WorkflowChat.showDirectory();click(await wait(flowCard,'Saved workflow did not load'),'打开画布');
+      WorkflowChat.showDirectory();(await wait(flowCard,'Saved workflow did not load')).click();
       await wait(()=>board().querySelector('[data-canvas-note]'),'Annotation did not restore');
       assert(JSON.stringify(graph().canvas)===saved,'Annotations or comments changed after save and refresh');
       const pin=board().querySelector('[data-comment-id]');pin.click();

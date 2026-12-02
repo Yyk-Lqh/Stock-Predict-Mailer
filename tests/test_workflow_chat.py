@@ -225,6 +225,30 @@ class WorkflowChatTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/tasks/{tid}/events", headers=MODE).status_code, 403)
         self.client.headers["X-Memory-Key"] = key
 
+    def test_delete_hides_owned_definition_and_preserves_its_run(self):
+        owner_key = self.access()
+        flow = self.save("待删除的流程", import_key="delete-fixture")
+        task = self.terminal(self.submit(flow, self.payload(flow)))
+        path = f"{BASE}/{flow['id']}"
+        body = {"base_revision": flow["revision"]}
+        self.access()
+        self.assertEqual(self.client.request("DELETE", path, headers=MODE, json=body).status_code, 404)
+        self.client.headers["X-Memory-Key"] = owner_key
+        stale = self.client.request("DELETE", path, headers=MODE, json={"base_revision": "stale"})
+        self.assertEqual(stale.json()["error"]["code"], "WORKFLOW_CONFLICT")
+        for builtin in ("system", "stock-qa", "stock-research"):
+            self.assertEqual(self.client.request("DELETE", f"{BASE}/{builtin}", headers=MODE, json=body).status_code, 403)
+        removed = self.client.request("DELETE", path, headers=MODE, json=body)
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertNotIn(flow["id"], {item["id"] for item in self.client.get(BASE, headers=MODE).json()["items"]})
+        self.assertEqual(self.client.get(f"{path}/revisions", headers=MODE).status_code, 404)
+        self.assertEqual(self.client.post(f"{path}/runs", headers=MODE, json=self.payload(flow)).status_code, 404)
+        imported = self.client.post(BASE, headers=MODE, json={"name": "再次导入", "graph": graph(), "import_key": "delete-fixture"})
+        self.assertEqual(imported.status_code, 404)
+        receipt = self.client.get(f"{path}/runs/{task['id']}", headers=MODE)
+        self.assertEqual(receipt.status_code, 200)
+        self.assertEqual(receipt.json()["version"], flow["revision"])
+
     def test_cancel_retry_and_legacy_version_matching(self):
         self.access()
         first = self.save("核对事实")

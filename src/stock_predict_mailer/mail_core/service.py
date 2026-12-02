@@ -11,6 +11,7 @@ from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import formataddr, formatdate
+from html import escape
 
 from ..agent_service.analysis import identity, validate_analysis
 from ..agent_service.contracts import ServiceError, instant, utcnow
@@ -92,6 +93,22 @@ class MailCore:
         validate_analysis(analysis, self.analysis_settings)
         if "input_evidence" in analysis:
             persist(self.workspace, analysis["input_evidence"])
+        chart_delivery = self.settings.get("chart_delivery", "inline")
+        subject = "预测分析报告" + (" [MOCK]" if analysis["prediction"]["synthetic"] else "")
+        text, html = render(analysis, self.timezone, charts="cid" if chart_delivery == "inline" else "attachment")
+        mcp_content = ("预测分析报告", *render(analysis)) if mcp_profile else None
+        return self._enqueue(analysis, analysis["analysis_id"], recipient, subject, text, html,
+                             charts=analysis.get("charts", ()), mcp_profile=mcp_profile, mcp_content=mcp_content)
+
+    def enqueue_workflow(self, run, recipient, text, synthetic, *, mcp_profile=None):
+        subject = "股票综合研究" + (" [MOCK]" if synthetic else "")
+        html = f"<html><body><pre style=\"white-space:pre-wrap\">{escape(text)}</pre></body></html>"
+        record = {"workflow_run": run, "synthetic": synthetic}
+        return self._enqueue(record, identity(["workflow", run]), recipient, subject, text, html,
+                             kind="workflow", mcp_profile=mcp_profile, mcp_content=(subject, text, html))
+
+    def _enqueue(self, record, source, recipient, subject, text, html, *, charts=(), kind="analysis",
+                 mcp_profile=None, mcp_content=None):
         try:
             recipient, sender = address(recipient), address(self.settings["sender"])
         except ValueError:
@@ -106,7 +123,7 @@ class MailCore:
         if transport not in ("file", "smtp", "mcp") or (transport == "mcp" and mcp_profile is None):
             raise ServiceError("MAIL_CONFIG", "MailCore 当前活跃队列只支持 file/smtp；MCP 仍由已授权控制台调度")
         chart_delivery = self.settings.get("chart_delivery", "inline")
-        message_id = identity([analysis["analysis_id"], recipient, sender, transport])
+        message_id = identity([source, recipient, sender, transport])
         frozen_profile = mcp_profile if transport == "mcp" else bindings.profile(self.settings, incomplete=True)
         with process_lock(self.cfg):
             with self.db() as con:
@@ -119,11 +136,10 @@ class MailCore:
                 msg = EmailMessage(policy=policy.SMTP)
                 msg["From"], msg["To"], msg["Message-ID"] = formataddr((sender_name, sender)), recipient, f"<{message_id}@stock-predict-mailer.local>"
                 msg["Date"] = formatdate(localtime=False)
-                msg["Subject"] = "预测分析报告" + (" [MOCK]" if analysis["prediction"]["synthetic"] else "")
-                text, html = render(analysis, self.timezone, charts="cid" if chart_delivery == "inline" else "attachment")
+                msg["Subject"] = subject
                 msg.set_content(text)
                 msg.add_alternative(html, subtype="html")
-                for idx, chart in enumerate(analysis.get("charts", [])):
+                for idx, chart in enumerate(charts):
                     png = chart_png(chart)
                     if chart_delivery == "inline":
                         msg.get_payload()[-1].add_related(png, maintype="image", subtype="png",
@@ -134,13 +150,13 @@ class MailCore:
                 atomic_write(self.workspace / "agent-outbox" / f"{message_id}.eml", payload)
                 con.execute("INSERT INTO mail VALUES (?,?,?,?,'pending',0,?,NULL,?,?)",
                             (message_id, recipient, sender, transport, utcnow().isoformat(), digest(payload),
-                             json.dumps(analysis, ensure_ascii=False, allow_nan=False)))
+                             json.dumps(record, ensure_ascii=False, allow_nan=False)))
                 request = None
                 if transport == "mcp":
-                    text, html = render(analysis)
-                    request = {"recipient": recipient, "subject": "预测分析报告", "text": text, "html": html, "idempotency_key": message_id}
+                    mcp_subject, mcp_text, mcp_html = mcp_content
+                    request = {"recipient": recipient, "subject": mcp_subject, "text": mcp_text, "html": mcp_html, "idempotency_key": message_id}
                 self._put_binding(con, dict(con.execute("SELECT * FROM mail WHERE id=?", (message_id,)).fetchone()),
-                                  {"kind": "mcp" if transport == "mcp" else "analysis", "principal": "", "source_id": None,
+                                  {"kind": "mcp" if transport == "mcp" and kind == "analysis" else kind, "principal": "", "source_id": None,
                                    "report_id": None, "source_record": None, "profile": frozen_profile, "request": request})
         return self.public(self.get(message_id))
 
@@ -254,7 +270,7 @@ class MailCore:
         with process_lock(self.cfg):
             row = self.get(message_id)
             metadata = self.binding(message_id)
-            if not metadata or metadata["kind"] != "mcp" or not metadata["request"]:
+            if not metadata or metadata["kind"] not in ("mcp", "workflow") or not metadata["request"]:
                 raise ServiceError("MAIL_BINDING_REQUIRED", "缺少冻结 MCP 正文或端点")
             self._verify_binding(row, metadata, current_profile)
             if row["status"] == "sending":
@@ -264,7 +280,8 @@ class MailCore:
                 return self.public(row)
             if instant(row["next_attempt"]) > utcnow():
                 return {**self.public(row), "status": "not_due"}
-            validate_analysis(json.loads(row["analysis"]), self.analysis_settings)
+            if metadata["kind"] == "mcp":
+                validate_analysis(json.loads(row["analysis"]), self.analysis_settings)
             self.payload(row, metadata)
             authorize()
             attempts = row["attempts"] + 1
@@ -281,11 +298,12 @@ class MailCore:
             self.update(message_id, status, attempts, outcome.error)
             return self.public(self.get(message_id))
 
-    def deliver(self, message_id):
+    def deliver(self, message_id, *, authorize=None):
         with process_lock(self.cfg):
             row = self.get(message_id)
             metadata = self.binding(message_id)
-            if metadata and metadata["kind"] != "analysis":
+            workflow = metadata and metadata["kind"] == "workflow"
+            if metadata and metadata["kind"] != "analysis" and not (workflow and authorize):
                 raise ServiceError("MAIL_CONFIG", "该消息须经原有授权入口执行，不能由通用 send 投递")
             if row["status"] == "sending":
                 self.update(message_id, "uncertain", row["attempts"], "InterruptedDelivery")
@@ -295,7 +313,8 @@ class MailCore:
             if instant(row["next_attempt"]) > utcnow():
                 return {**self.public(row), "status": "not_due"}
             analysis = json.loads(row["analysis"])
-            validate_analysis(analysis, self.analysis_settings)
+            if not workflow:
+                validate_analysis(analysis, self.analysis_settings)
             payload = self.payload(row, metadata)
             if row["transport"] != self.settings.get("transport", "file"):
                 raise ServiceError("MAIL_CONFIG", "不能改变已入队消息的传输方式")
@@ -305,11 +324,14 @@ class MailCore:
             allowlist = self.settings.get("recipient_allowlist") or []
             if allowlist and row["recipient"] not in allowlist:
                 raise ServiceError("PERMISSION_DENIED", "投递前收件授权已撤销")
+            if authorize:
+                authorize()
             attempts = row["attempts"] + 1
             if row["transport"] == "file":
                 outcome = FileTransport(self.workspace).send(row, payload)
             else:
-                transport = SMTPTransport(self.settings, analysis, row, self.smtp_factory)
+                transport = SMTPTransport(self.settings, analysis, row, self.smtp_factory,
+                                          synthetic=analysis["synthetic"] if workflow else None)
                 self.update(message_id, "sending", attempts)
                 outcome = transport.send(row, payload)
             status = outcome.status

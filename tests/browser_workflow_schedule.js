@@ -59,7 +59,7 @@
     const saved=await wait(()=>[...document.querySelectorAll('.wfcat-card')].find(item=>item.textContent.includes(name)),
       'Saved card unavailable');
     assert(!button(saved,'在对话中使用'),'Schedule was exposed as a conversation entry');
-    press(saved,'打开画布');
+    saved.click();
     await wait(()=>graph().nodes[0]?.data.config.schedule?.time===time,'Saved schedule did not reopen');
     press(canvas(),'运行流程');
     const controls=await wait(()=>schedule()&&button(schedule(),'启用当前版本')&&schedule(),'Schedule controls not available');

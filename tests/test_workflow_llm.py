@@ -4,11 +4,19 @@ import threading
 import time
 import unittest
 import uuid
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import test_workflow_nodes as workflows
 from stock_predict_mailer.control.models import ReasoningSplitter, response_usage, workflow_response
 from test_workflow_chat import BASE, MODE
+
+
+@dataclass(frozen=True)
+class ModelReply:
+    content: str | tuple[str, ...] | None
+    finish_reason: str | None = None
+    completion_tokens: int | None = None
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -26,15 +34,21 @@ class Provider(BaseHTTPRequestHandler):
             self.end_headers()
             return
         usage = {"prompt_tokens": 8, "completion_tokens": 0, "total_tokens": 8}
+        finish_reason = None
+        if isinstance(action, ModelReply):
+            finish_reason, tokens, action = action.finish_reason, action.completion_tokens, action.content
+            usage = {} if tokens is None else {"prompt_tokens": 8, "completion_tokens": tokens, "total_tokens": 8 + tokens}
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream" if request.get("stream") else "application/json")
         self.end_headers()
         if not request.get("stream"):
             message = action if isinstance(action, dict) else {"content": action}
-            self.wfile.write(json.dumps({"choices": [{"message": message}], "usage": usage}).encode())
+            self.wfile.write(json.dumps({"choices": [{"message": message, "finish_reason": finish_reason}], "usage": usage}).encode())
             return
         try:
-            for piece in ("lead <th", "ink>reason", "</thi", "nk> answer"):
+            pieces = action if isinstance(action, tuple) else ("丢弃草稿",) if action == "interrupted" else (
+                "lead <th", "ink>reason", "</thi", "nk> answer")
+            for piece in pieces:
                 value = json.dumps({"choices": [{"delta": {"content": piece}}]})
                 event = f"data: {value}\r\n\r\n".encode()
                 self.wfile.write(event[:9])
@@ -43,6 +57,11 @@ class Provider(BaseHTTPRequestHandler):
                 if action == "slow":
                     self.server.started.set()
                     self.server.release.wait(4)
+            if action == "interrupted":
+                return
+            if finish_reason:
+                value = json.dumps({"choices": [{"delta": {}, "finish_reason": finish_reason}]})
+                self.wfile.write(f"data: {value}\n\n".encode())
             self.wfile.write(f'data: {json.dumps({"choices": [], "usage": usage})}\n\ndata: [DONE]\n\n'.encode())
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
@@ -180,6 +199,9 @@ class LLMWorkflowTests(unittest.TestCase):
         task = self.run_flow(flow, "stream")
         self.assertEqual(self.result(task), "lead  answer")
         events = self.events(task)
+        previews = [e for e in events if e["kind"] == "workflow_reply_delta"]
+        self.assertEqual("".join(e["delta"] for e in previews), "lead  answer")
+        self.assertTrue(all((e["step"], e["node"]) == ("llm", "ok") for e in previews))
         self.assertEqual("".join(e["delta"] for e in events if e["kind"] == "model_delta" and e["channel"] == "reasoning_content"), "reason")
         event = next(e for e in events if e["kind"] == "model_delta")
         replay = self.client.get(f"/api/tasks/{task['id']}/events?after={event['seq']}", headers=MODE).json()["events"]
@@ -190,7 +212,7 @@ class LLMWorkflowTests(unittest.TestCase):
         tid = self.submit(flow, payload)
         self.assertTrue(self.provider.started.wait(4))
         for _ in range(100):
-            if any(event["kind"] == "model_delta" for event in self.events({"id": tid})):
+            if any(event["kind"] == "workflow_reply_delta" for event in self.events({"id": tid})):
                 break
             time.sleep(.015)
         else:
@@ -201,8 +223,24 @@ class LLMWorkflowTests(unittest.TestCase):
         canceled = self.terminal(tid)
         self.assertEqual(canceled["status"]["state"], "canceled")
         self.assertFalse(canceled.get("artifacts"))
+        self.assertTrue(any(e["kind"] == "workflow_reply_reset" for e in self.events(canceled)))
         self.assertEqual(self.submit(flow, payload), tid)
         self.assertEqual(len(self.provider.requests), 2)
+
+    def test_automatic_reply_stream_resets_partial_retry(self):
+        model = self.model("reply-stream-automatic", capabilities=("stream",))
+        cfg = {"model": model["id"], "format": "text", "template": "{{start.message}}"}
+        flow = self.save("reply stream automatic", self.graph(cfg))
+        self.provider.actions[:] = ["interrupted", ("重试", "完成")]
+        task = self.run_flow(flow, "stream")
+        self.assertEqual(self.result(task), "重试完成")
+        events = [e for e in self.events(task) if e["kind"] in ("workflow_reply_delta", "workflow_reply_reset", "model_delta")]
+        self.assertEqual(
+            [(e["kind"], e.get("delta")) for e in events],
+            [("workflow_reply_delta", "丢弃草稿"), ("workflow_reply_reset", None),
+             ("workflow_reply_delta", "重试"), ("workflow_reply_delta", "完成")],
+        )
+        self.assertTrue(all(call["stream"] is True for call in self.provider.requests))
 
     def test_error_value_cannot_be_wired_to_the_success_exit(self):
         from stock_predict_mailer.control.workflow import workflow_issues

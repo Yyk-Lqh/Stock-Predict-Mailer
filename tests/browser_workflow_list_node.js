@@ -38,7 +38,7 @@
     await wait(()=>memoryKey && window.WorkflowChat,'Console did not start');
     applyTheme('light',false);DesktopWorkbench.setMode('focus');$('workflow-canvas-nav').click();
     if(sessionStorage.getItem(marker)){
-      click(await wait(directory,'Saved workflow missing'),'打开画布');await wait(()=>card('list'),'Saved list missing');
+      (await wait(directory,'Saved workflow missing')).click();await wait(()=>card('list'),'Saved list missing');
       assert(config().pipeline.selection.count===2 && config().pipeline.filter.ref==='start.threshold','Settings missing after refresh');
       select('list');$('workflow-node-runtime-tab').click();
       await wait(()=>runtime().textContent.includes('列表处理') && runtime().textContent.includes('SUCCESS'),'History missing after refresh');
@@ -90,7 +90,7 @@
     await stage('settings');
     $('desktop-workflow-save').click();
     await wait(()=>$('desktop-workflow-message').textContent.includes('已保存可运行版本'),'List graph was not runnable');
-    click(await wait(directory,'Saved workflow missing'),'打开画布');await wait(()=>card('list')?.offsetWidth,'Saved canvas missing');
+    (await wait(directory,'Saved workflow missing')).click();await wait(()=>card('list')?.offsetWidth,'Saved canvas missing');
     select('list');$('desktop-node-test').click();
     const debug=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open] form'),'Debug did not open');
     input(debug.elements.request,JSON.stringify({message:'',parameters:{values:[5,1,8,0,5],threshold:3}}));debug.requestSubmit();

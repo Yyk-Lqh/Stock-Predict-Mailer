@@ -1,0 +1,167 @@
+"""Exercise the built-in research paths through the saved workflow API."""
+import json
+import unittest
+import uuid
+from email import policy
+from email.parser import BytesParser
+from unittest.mock import patch
+
+import test_workflow_extended_nodes as extended
+import test_workflow_llm as llm
+from stock_predict_mailer.control.workflow_research import FLOW_ID
+from test_workflow_chat import BASE, MODE
+
+BARS = {"status": "ok", "symbol": "600519.SH", "source": "样例市场", "as_of": "2025-11-26",
+        "closes": [("2025-11-25", 1480.5), ("2025-11-26", 1490.0)]}
+
+
+class ResearchWorkflowTests(unittest.TestCase):
+    access = llm.LLMWorkflowTests.access
+    submit = llm.LLMWorkflowTests.submit
+    terminal = llm.LLMWorkflowTests.terminal
+    events = llm.LLMWorkflowTests.events
+    result = llm.LLMWorkflowTests.result
+    model = llm.LLMWorkflowTests.model
+    waiting = extended.ExtendedWorkflowTests.waiting
+
+    def setUp(self):
+        llm.LLMWorkflowTests.setUp(self)
+        model = self.model("research-fixture")
+        settings = self.server.store.settings()
+        settings.update(default_model_id=model["id"])
+        settings["mail"].update(transport="file", recipient_allowlist=["qa@example.invalid"])
+        self.server.store.save_settings(settings)
+        catalog = self.client.get(BASE, headers=MODE).json()["items"]
+        self.flow = next(flow for flow in catalog if flow["id"] == FLOW_ID)
+        self.assertTrue(self.flow["builtin"] and self.flow["runnable"], self.flow.get("issues"))
+        self.assertEqual({"system", "stock-qa", FLOW_ID}, {flow["id"] for flow in catalog})
+
+    def actions(self, *values):
+        self.provider.actions = [value if isinstance(value, str) else json.dumps(value) for value in values]
+
+    def start(self, message, **params):
+        return self.submit(self.flow, {"revision": self.flow["revision"], "key": uuid.uuid4().hex,
+                                      "message": message, "parameters": params})
+
+    def resume(self, tid, node, action, values=None, *, status=202):
+        waiting = self.waiting(tid, node)
+        response = self.client.post(f"/api/tasks/{tid}/continue", headers=MODE, json={
+            "node": node, "request_id": waiting["request_id"], "action": action, "values": values or {},
+        })
+        self.assertEqual(response.status_code, status, response.text)
+
+    def test_full_research_resumes_merges_evidence_and_replays_chart(self):
+        owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])
+        kb = self.server.engine.knowledge
+        kb.profile(owner, {**kb.profile(owner), "retrieval": "lexical"})
+        file = kb.upload(owner, "market-note.txt", b"Market inventory signal from the test disclosure. " + b"x" * 400 + b" END_MARKER",
+                         {"document_date": "2025-11-25", "available_date": "2025-11-26", "stock_codes": ["600519"]})
+        self.assertEqual(kb.process_one()["status"], "ready")
+        self.actions({"selected": "combined"}, {"args": {"symbol": "600519.SH", "chart": True}},
+                     {"final": "样例市场收盘价 1490.0，结合库存资料观察。"})
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=BARS) as market:
+            tid = self.start("600519.SH market inventory", review=True, focus="综合研究", files=[file["id"]], chart=True)
+            self.waiting(tid, "review")
+            self.assertFalse(self.provider.requests)
+            market.assert_not_called()
+            self.resume(tid, "review", "approve")
+            pending = self.waiting(tid, "mail_confirm")
+            self.assertEqual(pending["dialog"], "mail_confirm")
+            events = self.events({"id": tid})
+            self.assertTrue(any(event["kind"] == "workflow_reply" for event in events))
+            self.assertTrue(any(e.get("step") == "output" and e.get("status") == "completed" for e in events))
+            outbox = self.server.store.root / "agent-outbox"
+            self.assertEqual(list(outbox.glob("*.eml")), [])
+            self.resume(tid, "mail_confirm", "send")
+            self.resume(tid, "mail_recipient", "send", {"recipient": "invalid"}, status=400)
+            self.resume(tid, "mail_recipient", "send", {"recipient": "other@example.invalid"}, status=403)
+            self.assertEqual(list(outbox.glob("*.eml")), [])
+            self.resume(tid, "mail_recipient", "send", {"recipient": " qa@example.invalid "})
+            task = self.terminal(tid)
+            market.assert_called_once()
+        outcome = self.result(task)
+        self.assertEqual(outcome["topic"], "综合研究")
+        self.assertEqual(outcome["market"]["as_of"], "2025-11-26")
+        self.assertTrue(outcome["citations"], outcome)
+        self.assertIn("market-note.txt", json.dumps(outcome["documents"], ensure_ascii=False))
+        prompt = next(message["content"] for message in reversed(self.provider.requests[-1]["messages"]) if message["role"] == "user")
+        self.assertIn("Market inventory signal", prompt)
+        self.assertIn('"excerpts"', prompt)
+        events = self.events(task)
+        self.assertTrue(any(event["kind"] == "chart" and "600519.SH" in event["svg"] for event in events))
+        steps = {event.get("step") for event in events if event["kind"] == "node_result" and event["status"] == "completed"}
+        self.assertTrue({"review", "parameters", "market", "library", "select_docs", "documents", "excerpts", "evidence", "agent"} <= steps)
+        outputs = task["artifacts"][0]["parts"][0]["data"]["workflow_outputs"]
+        self.assertEqual(outputs[1]["receipt"]["status"], "simulated")
+        files = list(outbox.glob("*.eml"))
+        self.assertEqual(len(files), 1)
+        message = BytesParser(policy=policy.default).parsebytes(files[0].read_bytes())
+        self.assertEqual(message["To"], "qa@example.invalid")
+        self.assertIn("样例市场收盘价 1490.0", message.get_body(preferencelist=("plain",)).get_content())
+        receipt = self.client.get(f"{BASE}/{FLOW_ID}/runs/{tid}", headers=MODE).json()
+        self.assertEqual(receipt["version"], self.flow["revision"])
+        self.assertEqual(receipt["choices"]["reasoning_effort"], "ultra")
+
+    def test_routes_only_use_relevant_nodes(self):
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=BARS) as market:
+            for kind, topic, derived, active, inactive in (
+                ("market", "行情研判", [{"args": {"symbol": "600519.SH", "chart": False}}, {"final": "行情回答"}], "market", "library"),
+                ("material", "资料研读", [{"final": "本轮材料不足"}], "library", "market"),
+                ("concept", "概念解释", ["指标解释"], "concept", "agent"),
+                ("default", "默认出口", [], "clarify", "agent"),
+            ):
+                with self.subTest(kind=kind):
+                    self.actions({"selected": kind}, *derived)
+                    tid = self.start("测试研究路径", **({"files": []} if kind == "material" else {}))
+                    self.resume(tid, "mail_confirm", "skip")
+                    task = self.terminal(tid)
+                    self.assertEqual(self.result(task)["topic"], topic)
+                    events = self.events(task)
+                    self.assertTrue(any(e.get("step") == active and e.get("status") == "completed" for e in events))
+                    self.assertTrue(any(e.get("step") == inactive and e.get("status") == "skipped" for e in events))
+                    if kind == "material":
+                        self.assertNotIn("documents", self.result(task))
+                    self.assertFalse(any(e["kind"] == "chart" for e in events))
+                    self.assertFalse(any(e["kind"] == "mail" for e in events))
+            market.assert_called_once()
+
+    def test_research_retries_a_truncated_react_answer_without_repeating_market_lookup(self):
+        model_id = self.server.store.settings()["default_model_id"]
+        model = self.server.store.get("models", model_id)
+        self.server.store.put("models", {**model, "parameters": {"max_tokens": 1536}, "retries": 0}, model_id)
+        self.provider.actions = [
+            '{"selected":"market"}',
+            '{"args":{"symbol":"600519.SH","chart":true}}',
+            llm.ModelReply('{"final":"半截回答', completion_tokens=1536),
+            json.dumps({"final": "已按样例行情完成研判。"}),
+        ]
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=BARS) as market:
+            tid = self.start("600519.SH 下一交易日怎么看？请画走势图", chart=True)
+            self.resume(tid, "mail_confirm", "skip")
+            task = self.terminal(tid)
+            market.assert_called_once()
+        self.assertEqual(self.result(task)["market"]["as_of"], "2025-11-26")
+        self.assertEqual([call["max_tokens"] for call in self.provider.requests[-2:]], [1536, 3072])
+        self.assertEqual(self.provider.requests[-2]["messages"], self.provider.requests[-1]["messages"])
+        events = self.events(task)
+        self.assertEqual(sum(event["kind"] == "chart" for event in events), 1)
+        answer = task["artifacts"][0]["parts"][0]["data"]["workflow_replies"][0]["value"]
+        self.assertEqual(answer, "已按样例行情完成研判。")
+
+    def test_declining_confirmation_finishes_before_model_or_tool_calls(self):
+        tid = self.start("600519.SH 后市怎么看？", review=True)
+        self.resume(tid, "review", "cancel")
+        task = self.terminal(tid)
+        self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+        self.assertFalse(self.provider.requests)
+        self.assertFalse(any(event["kind"] == "tool" for event in self.events(task)))
+        self.assertIn("本轮研究已结束", task["artifacts"][0]["parts"][0]["data"]["workflow_replies"][0]["value"])
+
+    def test_recipient_form_can_be_canceled_without_erasing_the_answer(self):
+        self.actions({"selected": "concept"}, "指标解释")
+        tid = self.start("什么是成交量？")
+        self.resume(tid, "mail_confirm", "send")
+        self.resume(tid, "mail_recipient", "skip")
+        task = self.terminal(tid)
+        self.assertEqual(self.result(task)["topic"], "概念解释")
+        self.assertFalse(any(e["kind"] == "mail" for e in self.events(task)))

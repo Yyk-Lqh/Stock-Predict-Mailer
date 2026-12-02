@@ -44,7 +44,7 @@
     await wait(()=>memoryKey && window.WorkflowChat,'Console did not start');
     applyTheme('light',false);DesktopWorkbench.setMode('focus');$('workflow-canvas-nav').click();
     if(sessionStorage.getItem(marker)){
-      click(await wait(directory,'Saved workflow missing'),'打开画布');
+      (await wait(directory,'Saved workflow missing')).click();
       await wait(()=>card('repeat'),'Saved graph missing');
       assert(config('each').parallel===2 && config('repeat').variables[0].value===0,'Settings did not survive refresh');
       select('repeat');$('workflow-node-runtime-tab').click();
@@ -81,7 +81,7 @@
     click(panel(),'保存节点');panel().scrollTop=0;await stage('loop');
     $('desktop-workflow-save').click();
     await wait(()=>$('desktop-workflow-message').textContent.includes('已保存可运行版本'),'Repeat graph was not runnable');
-    click(await wait(directory,'Saved workflow missing'),'打开画布');await wait(()=>card('each')?.offsetWidth,'Saved canvas missing');
+    (await wait(directory,'Saved workflow missing')).click();await wait(()=>card('each')?.offsetWidth,'Saved canvas missing');
     for(const [id,trace] of [['each','第 2 项'],['repeat','已满足停止条件']]){
       select(id);$('desktop-node-test').click();
       const debug=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open] form'),'Debug did not open for '+id);

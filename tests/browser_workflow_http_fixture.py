@@ -9,7 +9,7 @@ from stock_predict_mailer.control.workflow_http import TARGETS_ENV
 
 HOST = "quotes.fixture.invalid"
 TARGETS = {"demo_QUOTES": {
-    "url": f"https://{HOST}/quote", "method": "GET", "headers": ["X-Workflow-Mode"], "show_endpoint": True,
+    "url": f"https://{HOST}/quote", "method": "GET", "headers": ["X-Workflow-Mode", "X-Api-Key"], "show_endpoint": True,
 }}
 
 
@@ -19,7 +19,7 @@ def respond(request):
     symbol = request.url.params.get("symbol")
     if symbol == "FAIL":
         return httpx.Response(503)
-    return httpx.Response(200, json={"quote": 27, "symbol": symbol})
+    return httpx.Response(200, json={"quote": 27, "symbol": symbol, "mode": request.headers.get("X-Workflow-Mode")})
 
 
 if __name__ == "__main__":

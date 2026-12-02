@@ -12,14 +12,16 @@ from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 
-from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
+from stock_predict_mailer.agent_service.adapters import MockContextAdapter, MockPredictionAdapter
 from stock_predict_mailer.agent_service.contracts import ServiceError
+from stock_predict_mailer.control.forecast_views import detail as forecast_detail
 from stock_predict_mailer.control.orchestrator import Orchestrator, a2a_task
 from stock_predict_mailer.control.store import Store
 from stock_predict_mailer.control.workflow import catalog, freeze
 from stock_predict_mailer.control.workflow_database import DEFAULTS, discover, inspect, query
 from stock_predict_mailer.control.workflow_runtime import preview
 from stock_predict_mailer.control.workflow_tools import authorized_mcp, call
+from test_forecast_tasks import inputs as forecast_inputs
 
 
 def graph():
@@ -199,6 +201,59 @@ class WorkflowTests(unittest.TestCase):
         self.assertGreaterEqual(event["duration_ms"], 0)
         self.assertFalse(any(e.get("step") == "report" for e in events))
 
+    def test_forecast_receipt_survives_downstream_failure_and_reuses_archive(self):
+        value = graph()
+        value["nodes"].append({"id": "archive", "data": {"type": "forecast", "label": "预测归档"}})
+        value["nodes"][3]["data"]["failurePolicy"] = "stop"
+        value["edges"][1]["target"] = "archive"
+        value["edges"].append({"source": "archive", "target": "mcp"})
+        prediction, evaluation = forecast_inputs()
+        request = self.request("archive-failed", value=value, prediction=prediction, evaluation_definition=evaluation)
+        with patch.object(self.engine.models, "generate", side_effect=ServiceError("TEST_MODEL_FAILED", "模拟模型失败")):
+            first = self.terminal(self.engine.submit(request)["id"])
+        self.assertEqual(first["status"]["state"], "failed")
+        self.assertEqual(first["metadata"]["error"]["code"], "TEST_MODEL_FAILED")
+        events = self.store.events(first["id"])
+        receipt = next(event for event in events if event["kind"] == "forecast")
+        self.assertEqual(receipt["step"], "archive")
+        self.assertTrue(receipt["created"])
+        detail = forecast_detail(self.store, first["id"])
+        self.assertEqual(detail["record"]["forecast_id"], receipt["forecast_id"])
+        self.assertEqual(self.engine.submit(request)["id"], first["id"])
+
+        request["workflow"]["key"] = "archive-retry"
+        second = self.terminal(self.engine.submit(request)["id"])
+        self.assertEqual(second["status"]["state"], "completed", second.get("metadata"))
+        summary = next(event["summary"] for event in self.store.events(second["id"])
+                       if event["kind"] == "node_result" and event["step"] == "archive")
+        self.assertEqual(summary, {"forecast_id": receipt["forecast_id"], "created": False})
+
+        request["workflow"].update(key="archive-debug", debug="report")
+        debug = self.terminal(self.engine.submit(request)["id"])
+        self.assertEqual(debug["status"]["state"], "completed", debug.get("metadata"))
+        self.assertTrue(any(event.get("step") == "archive" and event.get("status") == "skipped"
+                            for event in self.store.events(debug["id"])))
+        self.assertFalse(any(event["kind"] == "forecast" for event in self.store.events(debug["id"])))
+
+    def test_merge_accepts_the_same_forecast_from_two_archives(self):
+        kinds = {"input": "input", "validate": "validation", "archive-a": "forecast", "archive-b": "forecast",
+                 "main-a": "analysis", "main-b": "analysis", "merge": "merge", "report": "report"}
+        links = [("input", "validate"), ("validate", "archive-a"), ("validate", "archive-b"),
+                 ("archive-a", "main-a"), ("archive-b", "main-b"), ("main-a", "merge"), ("main-b", "merge"), ("merge", "report")]
+        value = {"version": 2, "nodes": [{"id": key, "data": {"type": kind, "label": key}} for key, kind in kinds.items()],
+                 "edges": [{"source": start, "target": end} for start, end in links]}
+        prediction, evaluation = forecast_inputs()
+        task = self.terminal(self.engine.submit(self.request("merge-archive", value=value, prediction=prediction,
+                                                             evaluation_definition=evaluation))["id"])
+        self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+        events = self.store.events(task["id"])
+        receipts = [event for event in events if event["kind"] == "forecast"]
+        self.assertEqual([(event["step"], event["created"]) for event in receipts], [("archive-a", True), ("archive-b", False)])
+        selected = next(event["selected"] for event in events if event["kind"] == "branch" and event["step"] == "merge")
+        self.assertEqual(selected, ["main-a", "main-b"])
+        result = task["artifacts"][0]["parts"][0]["data"]
+        self.assertEqual(result["analysis"]["forecast_evidence"]["forecast_id"], receipts[0]["forecast_id"])
+
     def test_database_options_filter_history_and_allow_single_node_debug(self):
         subject = self.request()["prediction"]["subject"]
         for tid, symbol, forecast in (("open", subject, None), ("private", subject, "private-id"),
@@ -335,6 +390,42 @@ class WorkflowTests(unittest.TestCase):
         for tool in options:
             with self.subTest(tool=tool):
                 self.assertEqual(call(self.engine, state, {"tool": tool, "required": False}, "tool")["tool"], tool)
+
+    def test_each_builtin_tool_debug_records_verified_business_output(self):
+        context = MockContextAdapter().fetch()
+        prediction = {**MockPredictionAdapter().fetch(), "confidence": 0}
+        recipient = "workflow-tools@example.invalid"
+        settings = self.store.settings()
+        settings["mail"].update(transport="file", recipient_allowlist=[recipient], allow_synthetic=True)
+        self.store.save_settings(settings)
+        self.store.task("archived", a2a_task("archived", "completed", mode="professional", brief={"subject": prediction["subject"]},
+                                            result={"analysis": {"forecast_evidence": {"forecast_id": "tool-fixture"}}}))
+        expected = {
+            "prediction_check": ("confidence", 0),
+            "facts_audit": ("sources", ["mock"]),
+            "series_audit": ("unit", "CNY"),
+            "forecast_history": ("row_count", 1),
+            "mail_check": ("authorized", 1),
+        }
+        self.assertEqual(set(expected), set(catalog()["nodes"]["tool"]["options"]))
+        for tool, (field, value) in expected.items():
+            with self.subTest(tool=tool):
+                workflow = graph()
+                workflow["nodes"].append({"id": "tool", "data": {"type": "tool", "label": tool,
+                                                                 "config": {"tool": tool, "required": True}}})
+                workflow["edges"][1]["target"] = "tool"
+                workflow["edges"].append({"source": "tool", "target": "mcp"})
+                request = self.request(f"debug-{tool}", value=workflow, prediction=prediction,
+                                       context={key: val for key, val in context.items() if key != "chart_data"},
+                                       chart_data=context["chart_data"], notify=True, recipient=recipient)
+                request["workflow"]["debug"] = "tool"
+                task = self.terminal(self.engine.submit(request)["id"])
+                self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+                result = task["artifacts"][0]["parts"][0]["data"]["summary"]
+                self.assertEqual((result["tool"], result["ready"], result[field]), (tool, True, value))
+                event = next(item for item in self.store.events(task["id"]) if item["kind"] == "node_result" and item["step"] == "tool")
+                self.assertEqual(event["summary"], result)
+        self.assertEqual(list((self.store.root / "sent").glob("*.eml")), [])
 
     def test_mcp_picker_exposes_only_main_role_enabled_read_tools(self):
         profile = self.store.put("mcp", {"name": "Fixture", "url": "http://127.0.0.1:9001/mcp",

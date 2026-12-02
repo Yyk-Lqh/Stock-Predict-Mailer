@@ -136,7 +136,7 @@
       press(layer, '确认恢复');
       entry = await wait(() => !dialog() && card(name), 'Restored card did not appear');
       assert(!card(laterName), 'Restore duplicated the workflow card');
-      press(entry, '打开画布');
+      entry.click();
       await wait(() => DesktopWorkbench.canvasSnapshot().graph.nodes.some(node => node.data.label === '原版摘要'), 'Restored canvas not loaded');
       $('workflow-canvas-nav').click();
       press(card(name), '在对话中使用');

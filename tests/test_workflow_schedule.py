@@ -32,6 +32,19 @@ class ScheduleTests(unittest.TestCase):
     terminal = test_workflow_chat.WorkflowChatTests.terminal
     history = test_workflow_chat.WorkflowChatTests.history
 
+    def test_deleted_workflow_does_not_run_when_its_previous_slot_arrives(self):
+        token = self.access()
+        flow = self.save("待删除的定时流程", graph())
+        scheduler = self.server.workflow_schedules
+        owner = self.server.engine.memory.owner(token)
+        before = timestamp("2029-02-01T00:59:30+00:00")
+        status = scheduler.set(owner, flow["id"], {"revision": flow["revision"], "enabled": True}, now=before)
+        path = f"{BASE}/{flow['id']}"
+        deleted = self.client.request("DELETE", path, headers=MODE, json={"base_revision": flow["revision"]})
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        scheduler.tick(timestamp(status["next_at"]))
+        self.assertEqual(self.history(flow), [])
+
     def test_chat_rejection_test_key_permissions_and_defaults(self):
         token = self.access()
         value = graph()

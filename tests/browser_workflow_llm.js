@@ -52,7 +52,7 @@
     await wait(()=>memoryKey&&window.WorkflowChat&&$('workflow-canvas-nav'),'Console did not initialize');
     if(sessionStorage.getItem('workflow-llm-saved')) {
       await wait(()=>flowCard()&&!flowCard().closest('.workflow-catalog').hidden,'Workflow directory did not restore');
-      click(flowCard(),'打开画布');
+      flowCard().click();
       const llm=await wait(()=>kind('llm'),'LLM was not restored');
       card(llm.id).click();settingsTab();
       assert(field('model').selectedOptions[0].textContent.includes('浏览器模型 B'),'Model binding lost after reload');
@@ -206,7 +206,7 @@
     set(dialog.querySelector('[name=name]'),flowName);dialog.querySelector('form').requestSubmit();
     const saved=await wait(()=>flowCard()&&button(flowCard(),'在对话中使用')&&flowCard(),'Saved flow unavailable in chat');
     click(saved,'在对话中使用');
-    await wait(()=>$('workflow-chat-title').textContent===flowName&&!$('workflow-chat-send').disabled,'Workflow chat unavailable');
+    await wait(()=>$('workflow-chat-choose').textContent===flowName&&!$('workflow-chat-send').disabled,'Workflow chat unavailable');
     set($('workflow-chat-message'),'对话校验');$('workflow-chat-send').click();
     await wait(()=>$('workflow-chat-messages').textContent.includes('回复 已分析 对话校验'),'Chat reply missing');
     await wait(()=>!$('workflow-chat-send').disabled,'Chat run did not settle');

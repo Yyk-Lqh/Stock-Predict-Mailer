@@ -52,13 +52,18 @@
     assert(choice,'Output variable unavailable '+ref);choice.click();
   };
   const save=()=>click(config(),'保存节点');
+  const retrieval=multi?'auto':'lexical';
+  const receipt=()=>{
+    assert(/"source_version":\s*"[^"]+"/.test(runtime().textContent),'Knowledge receipt lost the source version');
+    if(multi)assert(runtime().textContent.includes('未启用语义向量索引'),'Lexical downgrade warning not shown');
+  };
   window.workflowKnowledgeQA={stage:'starting'};
   (async()=>{
     await wait(()=>memoryKey && window.WorkflowChat && $('workflow-canvas-nav'),'Console did not initialize');
     DesktopWorkbench.setMode('focus');
     if(sessionStorage.getItem(marker)){
       $('workflow-canvas-nav').click();
-      click(await wait(inDirectory,'Saved workflow missing'),'打开画布');
+      (await wait(inDirectory,'Saved workflow missing')).click();
       const knowledge=await wait(()=>node(kind),'Knowledge node did not reopen');
       select(knowledge);
       await wait(()=>config().textContent.includes(first),'Saved library names did not reload');
@@ -66,11 +71,12 @@
         knowledge.data.config.metadata_mode==='automatic','Node controls did not persist');
       $('workflow-node-runtime-tab').click();
       await wait(()=>runtime().textContent.includes('SUCCESS') && runtime().textContent.includes('research-notes.txt'),'Saved run did not replay');
+      receipt();
       await stage('replay');
       sessionStorage.removeItem(marker);
       window.workflowKnowledgeQA={stage:'completed',checks:['query picker','library dialog','Top K and threshold',
-        'automatic metadata','result port','debug','workflow run','saved revision','history replay',
-        ...(multi?['runtime citation passed to LLM']:[])]};
+        'automatic metadata','result port','debug','workflow run','saved revision','history replay','source version',
+        ...(multi?['runtime citation passed to LLM','lexical downgrade warning']:[])]};
       return;
     }
     applyTheme('light',false);
@@ -100,7 +106,7 @@
     assert(config().textContent.includes(first) && config().textContent.includes(second),'Selected library rows missing');
     hit(button(config(),'☷ 召回设置'));
     const recall=await wait(()=>document.querySelector('.knowledge-recall:popover-open'),'Recall settings did not open');
-    set(recall.querySelector('select'),'lexical');
+    set(recall.querySelector('select'),retrieval);
     set(recall.querySelector('[data-config-key=limit]'),'3');
     recall.querySelector('input[type=checkbox]').click();
     set(recall.querySelector('[data-config-key=score_threshold]'),'0');
@@ -112,7 +118,7 @@
     save();
     const chosen=node(kind).data.config;
     assert(chosen.source===start.id+'.message' && chosen.limit===3 && chosen.score_threshold===0 &&
-      chosen.metadata_mode==='automatic' && chosen.retrieval==='lexical' && chosen.libraries.length===2,'Configured values were not saved');
+      chosen.metadata_mode==='automatic' && chosen.retrieval===retrieval && chosen.libraries.length===2,'Configured values were not saved');
     let modelNode;
     if(multi){
       const model=await api('models','POST',{name:'引用验收 Mock',provider:'mock',model:'mock'});
@@ -136,12 +142,13 @@
     set(debug.elements.request,JSON.stringify({message:'market inventory 000001.SZ',parameters:{}}));debug.requestSubmit();
     await wait(()=>runtime().textContent.includes('runtime-guide.txt') && runtime().textContent.includes('SUCCESS'),'Debug did not retrieve the first seeded document');
     assert(!runtime().textContent.includes('research-notes.txt'),'Automatic metadata filter did not limit the result');
+    receipt();
     await stage('debug');
     document.querySelector('[data-workflow-surface=edit]').click();
     $('desktop-workflow-save').click();
     const saveDialog=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open]'),'Workflow save dialog missing');
     set(saveDialog.querySelector('[name=name]'),name);saveDialog.querySelector('form').requestSubmit();
-    click(await wait(inDirectory,'Saved workflow missing'),'打开画布');
+    (await wait(inDirectory,'Saved workflow missing')).click();
     await wait(()=>card(knowledge)?.getBoundingClientRect().width,'Saved canvas missing');
     click($('desktop-focus'),'运行流程');
     const run=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Run dialog missing');

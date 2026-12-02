@@ -1,4 +1,4 @@
-"""Sequential child workflows for iteration and loop nodes."""
+"""Child workflows for iteration and loop nodes."""
 from __future__ import annotations
 
 import asyncio
@@ -132,6 +132,7 @@ async def evaluate(engine, kind, config, source, settings, budget, progress, key
     from . import workflow_values as values
 
     graph = config["body"]
+    locals_ = config.get("variables")
     field, counter = INPUTS[kind]
     entry = next(node["data"]["config"] for node in graph["nodes"] if node["data"]["type"] == "input")
     declared = next(item for item in entry["fields"] if item["name"] == field)
@@ -161,6 +162,11 @@ async def evaluate(engine, kind, config, source, settings, budget, progress, key
                 output = {name: value for name, value in output.items() if name != config["break_field"]}
             if kind == "loop":
                 values.check_value(declared, output, key, "WORKFLOW_VALUE")
+                if locals_ is not None:
+                    output = {row["name"]: output.get(row["name"], value[row["name"]]) for row in locals_}
+                    for row in locals_:
+                        values.check_value(row, output[row["name"]], key, "WORKFLOW_VALUE")
+                    values.check_value(declared, output, key, "WORKFLOW_VALUE")
         except asyncio.CancelledError:
             emit("canceled", code="CANCELLED")
             raise
@@ -207,7 +213,6 @@ async def evaluate(engine, kind, config, source, settings, budget, progress, key
     values.check_value(declared, source, key, "WORKFLOW_VALUE")
     until = (workflow_expression.compile_expression(config["until"], {field, counter}, key, "停止条件")
              if "until" in config else None)
-    locals_ = config.get("variables")
     break_reached = False
     for index in range(config["limit"] + 1):
         budget.check()
@@ -224,10 +229,4 @@ async def evaluate(engine, kind, config, source, settings, budget, progress, key
             reason = "break" if break_reached else "condition" if condition else "limit"
             progress.emit("workflow_subgraph_stop", step=key, reason=reason, rounds=index)
             return {"value": source, "rounds": index, **(source if locals_ is not None else {})}
-        update, break_reached = await execute(source, index)
-        if locals_ is None:
-            source = update
-        else:
-            source = {row["name"]: update.get(row["name"], source[row["name"]]) for row in locals_}
-            for row in locals_:
-                values.check_value(row, source[row["name"]], key, "WORKFLOW_VALUE")
+        source, break_reached = await execute(source, index)

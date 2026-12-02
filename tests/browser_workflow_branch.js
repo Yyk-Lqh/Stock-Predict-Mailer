@@ -50,7 +50,7 @@
     DesktopWorkbench.setMode('focus');
     if(sessionStorage.getItem('branch-saved')){
       $('workflow-canvas-nav').click();
-      click(await wait(inDirectory,'Saved workflow missing'),'打开画布');
+      (await wait(inDirectory,'Saved workflow missing')).click();
       const branch=await wait(()=>node('branch'),'Branch did not reopen');
       select(branch);
       const cases=branch.data.config.cases;
@@ -126,7 +126,7 @@
     $('desktop-workflow-save').click();
     const saveDialog=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open]'),'Workflow save dialog missing');
     set(saveDialog.querySelector('[name=name]'),name);saveDialog.querySelector('form').requestSubmit();
-    click(await wait(inDirectory,'Saved workflow missing'),'打开画布');
+    (await wait(inDirectory,'Saved workflow missing')).click();
     await wait(()=>card(branch)?.getBoundingClientRect().width,'Saved canvas missing');
     click($('desktop-focus'),'运行流程');
     const run=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Run dialog missing');

@@ -266,6 +266,8 @@ def make_server(root, port=8767, master_key=None, market=None):
                             self.output(workflow_chat.save(owner, self.body()), 201)
                         elif len(route) == 1 and method == "PUT":
                             self.output(workflow_chat.save(owner, self.body(), flow_id=route[0]))
+                        elif len(route) == 1 and method == "DELETE":
+                            self.output(workflow_chat.delete(owner, route[0], self.body()))
                         elif len(route) >= 2 and route[1] == "revisions":
                             if len(route) == 2 and method == "GET":
                                 query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
@@ -324,9 +326,10 @@ def make_server(root, port=8767, master_key=None, market=None):
                     elif method == "GET" and parts[2:] == ["catalog"]:
                         self.output(catalog())
                     elif method == "GET" and parts[2:] == ["tools", "mcp"]:
+                        from .workflow_stock import TOOL, TOOL_NAME
                         from .workflow_tools import authorized_mcp
 
-                        self.output({"bindings": authorized_mcp(store)})
+                        self.output({"bindings": authorized_mcp(store), "agent_tools": {TOOL: TOOL_NAME}})
                     elif method == "GET" and parts[2:] == ["database", "discover"]:
                         from .workflow_database import discover
 

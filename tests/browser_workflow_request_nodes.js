@@ -31,14 +31,28 @@
   const node=(id,type,label,x,config,y=135)=>({id,position:{x,y},data:{type,label,config}});
   const edge=(source,target,output='value')=>({source,target,output,condition:'always'});
   const config=id=>DesktopWorkbench.canvasSnapshot().graph.nodes.find(item=>item.id===id).data.config;
+  async function exportedGraph(){
+    const makeUrl=URL.createObjectURL, download=HTMLAnchorElement.prototype.click;
+    let file;
+    try{
+      URL.createObjectURL=blob=>{file=blob;return makeUrl(blob);};
+      HTMLAnchorElement.prototype.click=()=>{};
+      document.querySelector('[data-workflow-action=export]').click();
+    }finally{
+      URL.createObjectURL=makeUrl;HTMLAnchorElement.prototype.click=download;
+    }
+    assert(file,'The workflow did not export a file');
+    return JSON.parse(await file.text());
+  }
   window.workflowRequestQA={stage:'starting'};
   (async()=>{
     await wait(()=>memoryKey && window.WorkflowChat,'Console did not start');
     applyTheme('light',false);DesktopWorkbench.setMode('focus');$('workflow-canvas-nav').click();
     if(sessionStorage.getItem(marker)){
-      click(await wait(directory,'Saved workflow missing'),'打开画布');
+      (await wait(directory,'Saved workflow missing')).click();
       await wait(()=>card('request'),'Saved graph missing');
       assert(config('extract').fields.length===2 && config('request').retry.count===1,'Saved node settings missing after reload');
+      assert(config('request').headers[0].value==='QA','Authorized header did not survive reload');
       select('request');$('workflow-node-runtime-tab').click();
       await wait(()=>history().textContent.includes('异常出口') && history().textContent.includes('WORKFLOW_HTTP_STATUS'),'Error branch history missing after reload');
       await stage('replay');sessionStorage.removeItem(marker);
@@ -74,16 +88,21 @@
     click(panel(),'保存节点');assert(config('extract').fields.length===2,'Extraction fields not saved');
     select('request');click(panel(),'导入 cURL');
     const curl=await wait(()=>document.querySelector('.workflow-request-dialog[open]'),'cURL dialog not opened');
-    set(control(curl,'cURL 命令'),"curl 'https://quotes.fixture.invalid/quote?symbol={{extract.symbol}}' -H 'X-Workflow-Mode: QA'");
+    set(control(curl,'cURL 命令'),"curl 'https://quotes.fixture.invalid/quote?symbol={{extract.symbol}}' -H 'X-Workflow-Mode: QA' -H 'X-Api-Key: export-fixture-secret'");
     click(curl,'应用到节点');assert(!curl.open,curl.innerText);
     control(panel(),'启用重试').click();set(control(panel(),'重试次数'),'1');set(control(panel(),'间隔（毫秒）'),'0');
     set(control(panel(),'失败行为'),'branch');click(panel(),'保存节点');
     assert(config('request').query[0].value==='{{extract.symbol}}' && config('request').on_error.mode==='branch','HTTP form did not save');
+    assert(config('request').headers?.some(row=>row.name==='X-Workflow-Mode' && row.value==='QA'),'Authorized header was dropped from the canvas snapshot');
+    const exported=await exportedGraph();
+    const exportedHeaders=exported.nodes.find(item=>item.id==='request').data.config.headers;
+    assert(exportedHeaders.length===1 && exportedHeaders[0].name==='X-Workflow-Mode' &&
+      !JSON.stringify(exported).includes('export-fixture-secret'),'Export should retain the ordinary header and redact the credential');
     panel().scrollTop=0;await stage('http');
     control(panel(),'失败行为').scrollIntoView({block:'center'});await stage('http-options');
     $('desktop-workflow-save').click();
     await wait(()=>$('desktop-workflow-message').textContent.includes('已保存可运行版本'),'Workflow was not runnable');
-    click(await wait(directory,'Saved workflow missing'),'打开画布');await wait(()=>card('extract')?.offsetWidth,'Saved canvas missing');
+    (await wait(directory,'Saved workflow missing')).click();await wait(()=>card('extract')?.offsetWidth,'Saved canvas missing');
     for(const [id,trace] of [['extract','symbol'],['request','TEST']]){
       select(id);$('desktop-node-test').click();
       const dialog=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open] form'),'Debug did not open for '+id);
@@ -101,6 +120,7 @@
     }
     await run('{"symbol":"TEST","notify":false}','success');
     await wait(()=>history().textContent.includes('SUCCESS') && history().textContent.includes('TEST'),'Successful request trace missing');
+    assert(history().textContent.includes('"mode": "QA"'),'Authorized header did not reach the HTTP transport');
     await stage('success');
     document.querySelector('[data-workflow-surface=edit]').click();
     await run('{"symbol":"FAIL","notify":false}','failure');

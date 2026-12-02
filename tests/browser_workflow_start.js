@@ -159,7 +159,7 @@
     set(dialog.querySelector('[name=name]'),flowName);dialog.querySelector('form').requestSubmit();
     const saved=await wait(()=>[...window.document.querySelectorAll('.wfcat-card')].find(el=>el.textContent.includes(flowName)),'Saved card missing');
     press(saved,'在对话中使用');
-    await wait(()=>ui('title').textContent===flowName&&!ui('send').disabled,'Saved dialog flow unavailable');
+    await wait(()=>ui('choose').textContent===flowName&&!ui('send').disabled,'Saved dialog flow unavailable');
     await wait(()=>!ui('send').disabled&&[...ui('input-document').options].some(option=>option.value===file.id&&!option.disabled),
       'Chat file unavailable');
     assert(!ui('input-market'),'Prefill was exposed in chat');
@@ -169,7 +169,7 @@
       if(ui('feedback').classList.contains('warn')&&ui('feedback').textContent)throw Error(ui('feedback').textContent);
       return latest()?.textContent.includes('财报 {}')&&latest()?.textContent.includes('Reviewed synthetic reference.');
     },'Chat outputs missing');
-    assert(latest().querySelector('details[data-step="'+quote.id+'"]')?.textContent.includes('已跳过'),'Inactive path was not skipped');
+    assert(!latest().querySelector('details[data-step="'+quote.id+'"]'),'Inactive path appeared in the chat timeline');
     await stage('timeline');
     press(latest(),'在画布查看本次运行');
     await wait(()=>card(out.id)?.dataset.status==='completed','Saved run could not open from chat');
@@ -183,7 +183,7 @@
     DesktopWorkbench.setMode('focus');$('workflow-canvas-nav').click();
     const saved=await wait(()=>[...document.querySelectorAll('.wfcat-card')].find(el=>el.textContent.includes(name)&&!el.closest('.workflow-catalog').hidden),
       'Flow card not restored');
-    press(saved,'打开画布');
+    saved.click();
     await wait(()=>graph().nodes.some(node=>node.data.type==='aggregate'),'Saved aggregator not restored');
     assert(graph().nodes.find(node=>node.data.type==='aggregate').data.config.mode==='exclusive','Aggregation mode lost after reload');
     assert(graph().nodes.find(node=>node.data.type==='input').data.config.fields.some(field=>field.widget==='select'),'Input definition lost after reload');

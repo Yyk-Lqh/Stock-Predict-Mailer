@@ -20,6 +20,11 @@
   const waiting=()=>latest()?.querySelector('.workflow-human-action');
   const publishNode=(id,type,config)=>({id,data:{type,label:id,config}});
   const resumeKey='workflow-human-reload';
+  const pausedSteps=['start','each','sum','loop','approval'];
+  const expectSteps=(expected)=>{
+    const actual=[...latest().querySelectorAll('.wfchat-timeline details[data-step]')].map(step=>step.dataset.step);
+    assert(actual.join(',')===expected.join(','),'Unexpected chat timeline: '+actual.join(','));
+  };
   const launch=async (message,items)=>{
     await wait(()=>!ui('send').disabled,'Chat send did not become available');
     const old=latest()?.dataset.run;
@@ -77,8 +82,10 @@
     await wait(()=>memoryKey&&window.WorkflowChat,'Console did not initialize');
     if(sessionStorage.getItem(resumeKey)){
       const form=await wait(waiting,'Waiting task did not restore after page reload');
-      set(form.querySelector('input'),'浏览器复核');form.requestSubmit();
+      expectSteps(pausedSteps);
+      set(form.querySelector('textarea'),'浏览器复核');form.requestSubmit();
       await wait(()=>latest()?.querySelector('.wfchat-output')?.textContent.includes('浏览器复核'),'Original task did not resume');
+      expectSteps([...pausedSteps,'output']);
       sessionStorage.removeItem(resumeKey);
       const results=await prediction();
       window.workflowLifecycleQA={stage:'passed',...results};
@@ -93,17 +100,20 @@
       publishNode('approval','human',{prompt:'填写合成数据复核人',wait_seconds:150,fields:[{name:'reviewer',type:'text',required:true}]}),
       publishNode('output','output',{source:'approval.reviewer',format:'text'})
     ];
-    const graph={version:2,nodes,edges:nodes.slice(1).map((node,i)=>({source:nodes[i].id,target:node.id}))};
+    const graph=WorkflowNodeUpgrade.graph({version:2,nodes,
+      edges:nodes.slice(1).map((node,i)=>({source:nodes[i].id,target:node.id}))});
     const flow=await create('循环与人工介入验收',graph);
     await WorkflowChat.openDefinition(flow.id);
     await launch('上限验收',[0,0]);
     await wait(()=>latest()?.textContent.includes('达到 3 轮上限'),'Loop failure missing from history');
+    expectSteps(pausedSteps.slice(0,-1));
     await launch('取消验收',[2,3]);
     await wait(waiting,'Human continuation was not offered');
     button(latest(),'取消运行').click();
     await wait(()=>latest()?.querySelector('.wfchat-run-head strong')?.textContent==='已取消','Cancellation not acknowledged');
     await launch('',[2,3]);
     await wait(waiting,'Second human continuation was not offered');
+    expectSteps(pausedSteps);
     sessionStorage.setItem(resumeKey,'1');
     window.workflowLifecycleQA={stage:'reload'};
   }

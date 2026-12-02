@@ -26,7 +26,7 @@
     const row = await wait(() => [...(dialog()?.querySelectorAll('.wfchat-choice') || [])].find(node => node.querySelector('strong').textContent === name),
       'Missing flow ' + name);
     row.click();
-    await wait(() => ui('title').textContent === name, 'Selected flow did not appear');
+    await wait(() => ui('choose').textContent === name, 'Selected flow did not appear');
   };
   const stage = async (name, extra) => {
     window.workflowChatQA = {stage:name, ...extra};
@@ -48,7 +48,7 @@
     await wait(() => ui('nav') && memoryKey && document.body.dataset.view === 'analysis', 'Workbench did not mount');
     const reset = JSON.parse(sessionStorage.getItem(key) || 'null');
     if (reset) {
-      await wait(() => ! $('workflow-chat').hidden && ui('title').textContent === reset.name && id() === reset.running,
+      await wait(() => ! $('workflow-chat').hidden && ui('choose').textContent === reset.name && id() === reset.running,
         'Refresh did not restore selected flow and run');
       await wait(() => status() === '已完成' && trace('report'), 'Restored run did not complete');
       input(ui('message'),'刷新后保留这条待办');
@@ -65,7 +65,7 @@
       window.DesktopWorkbench.setMode('hall');
       await wait(() => $('workflow-chat').hidden && $('conversation-message').value === '普通模式独立问题', 'Standard draft did not restore');
       window.DesktopWorkbench.setMode('focus');
-      await wait(() => !$('workflow-chat').hidden && ui('title').textContent === reset.name, 'Professional surface did not restore');
+      await wait(() => !$('workflow-chat').hidden && ui('choose').textContent === reset.name, 'Professional surface did not restore');
       assert(ui('message').value === '刷新后保留这条待办', 'Changing mode lost workflow chat draft');
       sessionStorage.removeItem(key);
       window.workflowChatNarrow = async () => {

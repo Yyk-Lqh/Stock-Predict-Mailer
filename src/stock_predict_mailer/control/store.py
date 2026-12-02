@@ -192,12 +192,13 @@ class Store:
             con.execute("UPDATE state SET body=? WHERE id='settings'", (json.dumps(value),))
         return value
 
-    def task(self, tid, value=None):
+    def task(self, tid, value=None, *, keep_terminal=False):
         with self.db() as con:
             if value is not None:
                 # Task pagination uses rowid as the submission-order cursor.
-                con.execute("INSERT INTO tasks (id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
-                            (tid, json.dumps(value, ensure_ascii=False)))
+                con.execute("""INSERT INTO tasks (id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body
+                    WHERE NOT ? OR json_extract(tasks.body,'$.status.state') NOT IN ('completed','failed','canceled')""",
+                            (tid, json.dumps(value, ensure_ascii=False), keep_terminal))
             row = con.execute("SELECT body FROM tasks WHERE id=?", (tid,)).fetchone()
         if row is None:
             raise ServiceError("NOT_FOUND", "任务不存在")

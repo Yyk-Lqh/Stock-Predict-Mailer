@@ -4,6 +4,7 @@ import json
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from copy import deepcopy
@@ -70,6 +71,25 @@ class WorkflowTests(unittest.TestCase):
         completed = [event["step"] for event in events if event["kind"] == "step" and event["status"] == "completed"]
         self.assertEqual(completed, ["input", "validate", "main", "charts", "report"])
         self.assertNotIn("mail", [step["id"] for step in next(event for event in events if event["kind"] == "plan")["steps"]])
+
+    def test_canceled_workflow_ignores_a_late_worker_error(self):
+        entered = threading.Event()
+
+        async def analysis(*args):
+            entered.set()
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                raise ServiceError("MODEL_CONNECTION", "模型连接已断开") from None
+
+        request = self.request()
+        request["workflow"] = {"mode": "system", "key": "cancel-late-error"}
+        with patch.object(self.engine, "analyze", side_effect=analysis):
+            tid = self.engine.submit(request)["id"]
+            self.assertTrue(entered.wait(5))
+            canceled = self.engine.cancel(tid)
+            self.assertEqual(canceled["status"]["state"], "canceled")
+            self.assertEqual(self.terminal(tid), canceled)
 
     def test_conditional_branch_changes_execution_and_version(self):
         request = self.request()

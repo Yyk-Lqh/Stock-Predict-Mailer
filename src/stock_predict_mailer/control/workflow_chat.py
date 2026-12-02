@@ -1,6 +1,4 @@
 """Saved workflow revisions and the conversation entry point to the task runner."""
-import base64
-import binascii
 import json
 import re
 import uuid
@@ -10,6 +8,7 @@ from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
 from . import workflow_entry, workflow_research, workflow_stock
 from .execution import PRESETS
+from .images import IMAGE_LIMIT, IMAGE_TYPES, image_value
 from .memory import LOCAL_KNOWLEDGE_OWNER
 from .modes import PROFESSIONAL, TASK_MODE_SQL
 from .workflow import STEP_ID, check_system_analysis, freeze, workflow_issues
@@ -33,40 +32,10 @@ FIELDS = {
 DEFAULT_INPUTS = {"prediction": True, "context": False, "chart_data": False, "constraints": False,
                   "knowledge_query": False, "knowledge_to_model": False}
 IDENT = re.compile(r"[A-Za-z0-9_-]{1,64}")
-IMAGE_LIMIT = 512 * 1024
-IMAGE_TYPES = {
-    "image/png": (b"\x89PNG\r\n\x1a\n",),
-    "image/jpeg": (b"\xff\xd8\xff",),
-    "image/webp": (b"RIFF", b"WEBP"),
-}
 BUILTIN_DEFINITIONS = {
     workflow_stock.FLOW_ID: workflow_stock.definition,
     workflow_research.FLOW_ID: workflow_research.definition,
 }
-
-
-def image_value(raw):
-    if raw is None:
-        return None
-    if not isinstance(raw, dict) or set(raw) != {"mime", "data"}:
-        raise ServiceError("INVALID_INPUT", "流程图像需要 mime 和 base64 data")
-    mime, encoded = raw["mime"], raw["data"]
-    signatures = IMAGE_TYPES.get(mime)
-    if signatures is None or not isinstance(encoded, str) or len(encoded) > IMAGE_LIMIT * 2:
-        raise ServiceError("INVALID_INPUT", "仅支持不超过 512 KiB 的 PNG、JPEG 或 WebP 图像")
-    try:
-        decoded = base64.b64decode(encoded, validate=True)
-    except (ValueError, binascii.Error):
-        raise ServiceError("INVALID_INPUT", "流程图像不是有效的 base64 内容") from None
-    if len(decoded) > IMAGE_LIMIT:
-        raise ServiceError("INVALID_INPUT", "流程图像不能超过 512 KiB")
-    if mime == "image/webp":
-        valid = len(decoded) >= 12 and decoded[:4] == b"RIFF" and decoded[8:12] == b"WEBP"
-    else:
-        valid = any(decoded.startswith(signature) for signature in signatures)
-    if not valid:
-        raise ServiceError("INVALID_INPUT", "流程图像内容与声明格式不匹配")
-    return {"mime": mime, "data": encoded}
 
 
 def input_schema(raw):
@@ -293,7 +262,7 @@ class WorkflowChat:
             value = {"id": flow_id or uuid.uuid4().hex, "mode": "custom", "name": name.strip(),
                      "description": description.strip(), "graph": saved, "graph_version": version,
                      "start": start["id"] if start else None, "inputs": inputs,
-                     "image": image_value(raw.get("image", current.get("image") if current else None)),
+                     "image": image_value(raw.get("image", current.get("image") if current else None), label="流程图像"),
                      "updated_at": utcnow().isoformat(), **({"fields": variables} if typed else {}),
                      **({"draft": True, "issues": problems} if problems else {}),
                      **({"draft_edits": pending} if pending else {}),

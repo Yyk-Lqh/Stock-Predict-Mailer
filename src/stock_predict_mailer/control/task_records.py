@@ -9,7 +9,13 @@ ACTIVE = ("submitted", "working")
 STATES = (*ACTIVE, "completed", "failed", "canceled")
 CURSOR = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)?\|(\d{1,19})")
 STATE = "json_extract(t.body,'$.status.state')"
-UPDATED = "COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(t.body,'$.status.timestamp')), '')"
+TIMESTAMP = "json_extract(t.body,'$.status.timestamp')"
+UPDATED = f"COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',{TIMESTAMP}), '')"
+DAY = f"date({TIMESTAMP})"
+MAIN_RUN = """
+    json_extract(t.body,'$.metadata.workflow.debug') IS NULL
+    AND coalesce(nullif(json_extract(t.body,'$.contextId'), ''), t.id)=t.id
+"""
 MAIL = """COALESCE(json_extract(t.body,'$.artifacts[0].parts[0].data.mail.status'),
     (SELECT json_extract(e.body,'$.status') FROM task_events e
      WHERE e.task_id=t.id AND json_extract(e.body,'$.kind')='mail'
@@ -33,8 +39,7 @@ ELIGIBLE = f"""
     WHERE (m.owner IS NULL OR m.owner=:owner)
       AND (:header IS NULL OR {TASK_MODE_SQL}=:header)
       AND (:mode='all' OR {TASK_MODE_SQL}=:mode)
-      AND json_extract(t.body,'$.metadata.workflow.debug') IS NULL
-      AND coalesce(nullif(json_extract(t.body,'$.contextId'), ''), t.id)=t.id
+      AND {MAIN_RUN}
       AND (:q='' OR ({" OR ".join(f"instr(record_fold({field}), :q)>0" for field in SEARCH)}))
 """
 

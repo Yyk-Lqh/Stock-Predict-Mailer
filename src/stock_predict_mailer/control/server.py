@@ -415,7 +415,8 @@ def make_server(root, port=8767, master_key=None, market=None):
                     except ValueError:
                         raise ServiceError("INVALID_INPUT", "分页参数须为整数") from None
                     owner = engine.memory.owner(self.headers["X-Memory-Key"]) if self.headers.get("X-Memory-Key") else None
-                    self.output(forecast_listing(store, owner, before=before, limit=limit, state=query.get("state", ["all"])[0]))
+                    self.output(forecast_listing(store, owner, before=before, limit=limit,
+                                                 state=query.get("state", ["all"])[0], mode=self.request_mode()))
                     return
                 if kind == "knowledge":
                     owner = self.knowledge_owner()

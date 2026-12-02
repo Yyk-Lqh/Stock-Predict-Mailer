@@ -284,6 +284,8 @@ class Orchestrator:
                 request = {**prepare(workflow["graph"], raw, knowledge_owner, self.knowledge), "_mode": mode, "_owner": owner}
             else:
                 request = self.prepare(raw, owner, knowledge_owner=knowledge_owner, mode=mode)
+                if workflow and owner:
+                    request["_owner"] = owner
             brief = task_brief(request)
             submitted = a2a_task(tid, "submitted", brief=brief, workflow=workflow, mode=mode)
             if (cid := request["conversation_id"]) and not (workflow and (workflow["debug"] or variables)):
@@ -291,9 +293,9 @@ class Orchestrator:
                 if previous.get("task") in self.active:
                     raise ServiceError("BUSY", "会话任务正在收尾", True)
                 self.memory.begin(owner, cid, tid, request, submitted)
+            elif cid or (workflow and owner):
+                self.memory.bind_child(owner, cid or "", tid, task=submitted)
             else:
-                if cid or variables:
-                    self.memory.bind_child(owner, cid or "", tid)
                 self.store.task(tid, submitted)
             self._launch(tid, request, workflow, settings)
         return self.store.task(tid)
@@ -778,11 +780,13 @@ class Orchestrator:
             budget.check()
             started = time.monotonic()
             child_id = uuid.uuid4().hex
-            if cid:
-                self.memory.bind_child(owner, cid, child_id)
             child = {"id": child_id, "role": role, "status": "working", "depth": request["depth"] + 1,
                      "tools": [], "data_fields": ["prediction", "facts"]}
-            self.store.task(child_id, a2a_task(child_id, "working", context_id=tid, mode=request.get("_mode", STANDARD)))
+            child_task = a2a_task(child_id, "working", context_id=tid, mode=request.get("_mode", STANDARD))
+            if owner:
+                self.memory.bind_child(owner, cid or "", child_id, task=child_task)
+            else:
+                self.store.task(child_id, child_task)
             progress.steps += 1
             progress.emit("step", step=role, status="running", label=f"{role} 子 Agent 通过 A2A 分析", child_id=child_id)
             try:

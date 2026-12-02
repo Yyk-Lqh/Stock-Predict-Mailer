@@ -638,8 +638,9 @@ def make_server(root, port=8767, master_key=None, market=None):
                         payload = self.body()
                         workflow = payload.get("workflow")
                         graph = workflow.get("graph") if isinstance(workflow, dict) else None
-                        scoped = payload.get("conversation_id") is not None or dataflow(graph)
-                        owner = engine.memory.owner(self.headers.get("X-Memory-Key", "")) if scoped else None
+                        token = self.headers.get("X-Memory-Key", "")
+                        scoped = payload.get("conversation_id") is not None or dataflow(graph) or (workflow is not None and token)
+                        owner = engine.memory.owner(token) if scoped else None
                         knowledge_graph = graph
                         if needs_knowledge(graph) and isinstance(workflow.get("debug"), str):
                             knowledge_graph = ancestor_graph(draft_graph(graph), workflow["debug"])

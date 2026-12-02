@@ -813,6 +813,7 @@ window.WorkflowChat = (() => {
       } else if (event.kind === 'extraction') {
         item.note = '已提取 '+event.extracted.length+' 项 · 待补齐 '+event.missing.length+' 项';
       } else if (event.kind === 'node_result' && type === 'report') item.note = '分析报告已生成';
+      else if (event.kind === 'market_observation') item.note = [event.label, event.reason].filter(Boolean).join(' · ');
       else if (event.reason || ['tool','report','knowledge','forecast'].includes(event.kind)) item.note = event.reason || event.label;
     }
     const remember = (key, value) => {
@@ -845,7 +846,8 @@ window.WorkflowChat = (() => {
       for (const event of node.events) {
         const sections = [['输入摘要', event.input_summary], ['输出摘要', event.summary], ['来源', event.source],
           ['字段提取',event.kind==='extraction'?{'已提取':event.extracted,'待补齐':event.missing,'校验失败':event.invalid}:null],
-          ['工具调用', event.kind==='tool'?WorkflowNodeUI.toolEvent(event):null], ['原因', event.reason], ['错误', event.code]];
+          ['工具调用', event.kind==='tool'?WorkflowNodeUI.toolEvent(event):null],
+          ['行情依据', event.kind==='market_observation'?event.label:null], ['原因', event.reason], ['错误', event.code]];
         for (const [label,value] of sections) if (value != null && value !== '') {
           text(details, 'span', label, 'wfchat-detail-label');
           text(details, typeof value === 'object' ? 'pre' : 'p', typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value));

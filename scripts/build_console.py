@@ -3,9 +3,9 @@ import json
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1] / "src" / "stock_predict_mailer" / "control" / "web"
-MODULES = ("memory", "tools-center", "workspace", "knowledge", "knowledge-import", "pony-door", "pony-model", "pony-screen", "pony-reference", "pony-rig", "pony-children", "pony-progress", "hall-data", "hall-wall", "market-feed", "plugin-board", "pony-office", "analysis-input", "mail-recipients", "composer-controls", "observation-preview", "forecasts", "workflow-node-ui", "workflow-node-upgrade", "workflow-canvas-ui", "desktop-workbench", "desktop-report", "desktop-library", "desktop-settings", "desktop-records", "desktop-poll", "desktop-sessions", "desktop-interactions", "workflow-chat", "console-guide")
+MODULES = ("memory", "tools-center", "workspace", "knowledge", "knowledge-import", "pony-door", "pony-model", "pony-screen", "pony-reference", "pony-rig", "pony-children", "pony-progress", "hall-data", "hall-wall", "market-feed", "plugin-board", "pony-office", "analysis-input", "mail-recipients", "composer-controls", "observation-preview", "forecasts", "workflow-node-ui", "workflow-node-upgrade", "workflow-canvas-ui", "desktop-workbench", "desktop-report", "desktop-library", "desktop-settings", "desktop-records", "desktop-poll", "desktop-sessions", "desktop-interactions", "workflow-chat", "console-guide","relative-picker")
 # Include workflow configuration, chart previews, workflow management, live replies, and report downloads.
-BUDGETS = {"memory.js": 2_580_000, "app.js": 105_000, "style.css": 296_100}
+BUDGETS = {"memory.js": 2_650_000, "app.js": 105_000, "style.css": 296_100}
 
 
 def build():

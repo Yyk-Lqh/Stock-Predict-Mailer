@@ -3,7 +3,7 @@
 ## 未发布
 
 ### 新增
-
+- 分析台新增「相对强弱名单」选择器：展开后读 `GET /api/relative`（`side=both&top=35`，只读），点选一只即回填标的、方向、模型版本、持有区间与有效期，并附带一条 `F-RS-01` 事实；`observed_at` 取点选时刻，避免 24 小时保鲜期把它判成过期。新增 `GET /api/relative/status`，只报告名单与预测缓存的存在性和落后情况。
 - 新增第四种插件用途 `exporter`（数据导出）与三个实现：`export_csv`、`export_jsonl`、`export_parquet`（后者声明 `requires=("pyarrow",)` 与 `extra="research"`）。新增 `legacy dataset-export <快照> --format csv|json|parquet --output <路径>`，按已声明的导出插件解析格式；列名与列序取自快照，导出器不得重命名、重排或改类型。
 - `plugins-list` 与 `GET /api/plugins` 现在列出 8 个插件、4 种用途；控制台插件面板补上「数据导出」的用途标签。
 
@@ -47,14 +47,15 @@
 - 插件失败一律显式报错并返回 `PLUGIN_*` 错误码：未声明的 id、用途不符、接口版本不符、声明能力未实现、缺可选依赖，都不降级、不跳过。
 
 ### 变更
-
+- `.gitignore` 忽略 `*.pkl`、`*.joblib` 与两套数据面的 CSV；已在版本库里的两个交付模型不受影响（`git` 不追踪忽略规则对已跟踪文件的适用）。
 - 界面去掉黄铜强调色，改为随主题反相的单色方案：深色底用白、浅色底用黑。文字、描边、实心填充共用 `--accent`（原 `--brass` 系列变量已改名），实心填充上的文字用 `--accent-on`，柔和底用 `--accent-soft` / `--accent-wash`，悬停展开色用 `--accent-hover`；浅色主题下主按钮为黑底白字。
 - 主按钮、当前标签、已完成步骤、勾选框、进度段、运行中圆点、焦点环与 `::selection` 同步改为黑白，字面黄铜色（`#c3a97a`、`#d2b98c`、`#684b1e`、`#ddc79a` 与 `rgba(195,169,122,…)`）全部收编为变量；数据接入中心使用同一套规则。
 - 语义色不参与改造：涨跌红绿、`--danger` 与 `--warn`（琥珀告警条、`dirty-flag`、行情墙连接状态）保持原样。
 - 控制台样式预算 `style.css` 129KB → 130KB：强调色从 3 个黄铜变量扩成 8 个中性变量（深浅各一套），文件由 128,542 B 增至 129,370 B，按既有做法上调 1KB。
 
 ### 修复
-
+- 主 Agent 把 `MODEL_UNVERIFIED` 一类不确定码写进 `conclusion_codes` 时，校验改为把它归位到 `uncertainty_codes`，而不是整份结果判失败；降级提示同时带上具体原因，不再只报错误码。
+- 大股池模型文件名统一为 `random_forest_model.pkl`：`模型落盘.py` 与 `datamart_core.py` 此前都按 `random_forest_modle.pkl` 查找，导致训练每次重新出文件、MCP 也读不到模型。
 - 数据面出名单脚本支持 --data-dir 与 STOCK_PREDICT_MAILER_DATAMART_BIG_DIR 指定数据目录，默认仍取脚本同级，缓存缺失时给出可读提示。
 - `GET /api/registry` 在缺少 `research` 依赖（numpy）时不再抛 500：改为返回 `NOT_READY` 并说明缺哪个包。CI 的 agent-only 任务不装额外依赖，`test_control` 曾因此整体失败。
 - 自采文档的依赖命令：`import-csv`/`update-bars` 用 pyarrow 写 Parquet，属于 `research` extra，原文只写 `uv sync --extra trees`，照做会在导入时报缺模块。改为 `--extra research --extra trees` 并注明用途。

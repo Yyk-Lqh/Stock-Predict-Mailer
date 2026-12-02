@@ -16,6 +16,11 @@ reports/
 logs/
 backups/
 *.spmbak
+*.joblib
+*.pkl
+src/数据面/*.csv
+src/数据面（大股池）/*.csv
+src/数据面（大股池）/*/*.csv
 *.log
 *.sqlite
 *.sqlite3

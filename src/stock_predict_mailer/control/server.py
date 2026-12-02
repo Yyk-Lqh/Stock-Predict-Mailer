@@ -776,6 +776,31 @@ def make_server(root, port=8767, master_key=None, market=None):
                     else:
                         raise ServiceError("NOT_FOUND", "行情接口不存在")
                     return
+                if kind == "relative":
+                    try:
+                        from mcp_server import relative_core
+                    except ImportError as exc:
+                        raise ServiceError("NOT_READY", f"相对强弱需要数据面额外依赖（缺少 {exc.name}）") from None
+                    route = parts[2:]
+                    if method != "GET" or route not in ([], ["status"]):
+                        raise ServiceError("NOT_FOUND", "相对强弱接口不存在")
+                    if route:
+                        payload = json.loads(relative_core.status())
+                    else:
+                        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                        if set(query) - {"side", "top", "as_of", "limit"} or any(
+                            len(values) != 1 for values in query.values()):
+                            raise ServiceError("INVALID_INPUT", "相对强弱查询参数无效")
+                        try:
+                            top, limit = int(query.get("top", ["35"])[0]), int(query.get("limit", ["0"])[0])
+                        except ValueError:
+                            raise ServiceError("INVALID_INPUT", "top 与 limit 须为整数") from None
+                        payload = json.loads(relative_core.listing(
+                            query.get("side", ["both"])[0], top, query.get("as_of", [None])[0] or None, True, limit))
+                    if not payload.get("ok"):
+                        raise ServiceError(payload["error"]["code"], payload["error"]["message"])
+                    self.output(payload)
+                    return
                 if kind not in ("models", "mcp", "agents"):
                     raise ServiceError("NOT_FOUND", "配置集合不存在")
                 if method == "GET" and len(parts) == 2:

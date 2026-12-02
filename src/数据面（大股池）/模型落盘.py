@@ -35,7 +35,7 @@ def 找文件(名称):
 FEATS = ['收益率', '均线偏移', '动量_20日',
          '量价相关_10日', '波动率_60日', '价格位置_20日',
          'roe_delta_r', 'eps_yoy_r']
-模型文件 = os.path.join(BASE_DIR, 'random_forest_modle.pkl')
+模型文件 = os.path.join(BASE_DIR, 'random_forest_model.pkl')
 
 # ========== 1. 量价数据 → 月频 ==========
 print('[1/6] 读取量价数据（大文件，约 1~2 分钟）…')

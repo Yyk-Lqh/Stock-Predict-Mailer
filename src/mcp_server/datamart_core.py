@@ -60,7 +60,7 @@ DATASETS = {
         label="数据面（大股池，沪深300 ∪ 中证A500）",
         env="STOCK_PREDICT_MAILER_DATAMART_BIG_DIR",
         default_dir=_src_root() / "数据面（大股池）",
-        models=("random_forest_modle.pkl",),
+        models=("random_forest_model.pkl",),
         stages={
             "universe": "拉取指数成分.py",
             "history": "历史股票数据爬虫_步骤(2).py",

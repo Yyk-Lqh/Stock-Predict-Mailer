@@ -240,6 +240,9 @@ Do not invent numbers, confidence, causal explanations, or facts. Return one JSO
 {"conclusion_codes":[],"evidence_ids":[],"uncertainty_codes":[],"delegate_roles":[]}.
 Allowed conclusion codes: MODEL_UP, MODEL_DOWN, MODEL_FLAT, INSUFFICIENT, DATA_LIMITED, MARKET_RISK, VERIFY, WAIT, DIVERSIFY.
 Allowed uncertainty codes: NO_CONFIDENCE, NO_CONTEXT, MODEL_UNVERIFIED.
+Use NO_CONFIDENCE only when data.prediction.confidence is null; NO_CONTEXT only when data.facts is empty.
+When facts are present but thin, put MODEL_UNVERIFIED in uncertainty_codes, never in conclusion_codes.
+conclusion_codes accepts only the nine codes above; copy evidence_ids verbatim from data.allowed_evidence_ids.
 Allowed delegate roles: prediction, risk, advice. Reference only supplied evidence IDs. MODEL_* must match supplied direction.
 evidence_ids must be a non-empty subset of data.allowed_evidence_ids, including for INSUFFICIENT. The prediction itself is input evidence;
 citing prediction:<prediction_id> identifies the forecast being assessed and does not certify its accuracy. Never cite recalled memory as current evidence.

@@ -60,6 +60,7 @@ class TaskRequest(Closed):
     knowledge_to_model: bool = False
 
 
+
 def validate_result(raw, role, p, facts, knowledge_ids=()):
     fields = {"conclusion_codes", "evidence_ids", "uncertainty_codes", "delegate_roles"}
     allowed = set(INFERENCES) | set(RECOMMENDATIONS) | set(RISK_TEXT)
@@ -68,6 +69,10 @@ def validate_result(raw, role, p, facts, knowledge_ids=()):
     for k in fields:
         if not isinstance(raw[k], list) or len(raw[k]) > 20 or any(not isinstance(v, str) for v in raw[k]):
             raise ServiceError("INVALID_AGENT_RESULT", "Agent 返回必须为有限字符串数组")
+    stray = [code for code in raw["conclusion_codes"] if code in UNCERTAINTY]
+    if stray:
+        raw = {**raw, "conclusion_codes": [code for code in raw["conclusion_codes"] if code not in UNCERTAINTY],
+               "uncertainty_codes": list(dict.fromkeys([*raw["uncertainty_codes"], *stray]))}
     references = {"prediction:" + p["prediction_id"], *(f["id"] for f in facts), *knowledge_ids}
     if not raw["conclusion_codes"] or set(raw["conclusion_codes"]) - allowed or set(raw["evidence_ids"]) - references:
         raise ServiceError("INVALID_AGENT_RESULT", "Agent 结论或依据不在允许范围内")
@@ -546,9 +551,10 @@ class Orchestrator:
                                      model_name=profile["name"], provider=profile["provider"], model=profile["model"],
                                      model_source="node" if local_only else "main" if conf["model_id"] else "workspace")
             raw = await self.models.generate(mid, role, data, settings, budget)
-        budget.check()
-        return validate_result(raw, role, data["prediction"], data.get("facts", []),
-                               [r["citation_id"] for r in data.get("source_material", {}).get("results", [])] if role == "main" else [])
+            budget.check()
+            return validate_result(raw, role, data["prediction"], data.get("facts", []),
+                                   [r["citation_id"] for r in
+                                    data.get("source_material", {}).get("results", [])] if role == "main" else [])
 
     async def peer(self, role, data, inline=None):
         if role not in ("prediction", "risk", "advice"):
@@ -764,7 +770,7 @@ class Orchestrator:
             results.append(main)
         except ServiceError as exc:
             main = {"delegate_roles": []}
-            notes.append(exc.code + "：主 Agent 降级为确定性分析。")
+            notes.append(f"{exc.code} ：主 Agent 降级为确定性分析。({exc.message})")
             progress.emit("adjustment", label=notes[-1], step="main")
         complexity = request["complexity"]
         complex_task = complexity == "complex" or (complexity == "auto" and (len(facts) > 1 or bool(p["metrics"])))

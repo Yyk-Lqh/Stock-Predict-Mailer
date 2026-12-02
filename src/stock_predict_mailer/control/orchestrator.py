@@ -297,7 +297,11 @@ class Orchestrator:
                 self.memory.bind_child(owner, cid or "", tid, task=submitted)
             else:
                 self.store.task(tid, submitted)
-            self._launch(tid, request, workflow, settings)
+            try:
+                self._launch(tid, request, workflow, settings)
+            except RuntimeError:
+                error = ServiceError("TASK_START_FAILED", "任务执行器暂无法启动，请重试", True).as_dict()["error"]
+                self.store.task(tid, a2a_task(tid, "failed", error=error, brief=brief, workflow=workflow, mode=mode))
         return self.store.task(tid)
 
     def _launch(self, tid, request, workflow, settings, *, pending=None, resume=None):

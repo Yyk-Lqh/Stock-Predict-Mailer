@@ -60,6 +60,19 @@ class WorkflowTests(unittest.TestCase):
             time.sleep(.025)
         self.fail(f"Task timed out: {task['status']}; events: {[(e.get('step'), e.get('status')) for e in self.store.events(tid)]}")
 
+    def test_worker_start_failure_leaves_a_retryable_receipt(self):
+        request = self.request("startup-error")
+        with patch("threading.Thread.start", side_effect=RuntimeError("can't start new thread")):
+            failed = self.engine.submit(request)
+        self.assertEqual(failed["status"]["state"], "failed")
+        self.assertEqual(failed["metadata"]["error"]["code"], "TASK_START_FAILED")
+        self.assertTrue(failed["metadata"]["error"]["retryable"])
+        self.assertNotIn(failed["id"], self.engine.active)
+        self.assertEqual(self.engine.submit(request), failed)
+        retried = self.engine.submit(self.request("startup-retry"))
+        self.assertNotEqual(retried["id"], failed["id"])
+        self.assertEqual(self.terminal(retried["id"])["status"]["state"], "completed")
+
     def test_system_default_uses_real_anchor_and_skips_optional_steps(self):
         request = self.request()
         request["workflow"] = {"mode": "system", "key": "system"}

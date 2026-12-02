@@ -135,7 +135,7 @@ window.ConsoleNavigation = (() => {
   function navigate(value, {analysisMode, panel, replace = false, focus = false} = {}) {
     if (!pages.has(value) && !Object.hasOwn(surfaces, value)) return;
     const surface = surfaces[value], nextMode = surface ? 'professional' : analysisMode;
-    const activePanel = value === 'settings' ? panel || document.querySelector('.subnav [aria-pressed="true"]')?.dataset.panel || 'models' : null;
+    const activePanel = value === 'settings' ? window.SettingsNavigation.resolve(panel) : null;
     const shouldFocus = focus || drawerOpen();
     applying = true;
     try {

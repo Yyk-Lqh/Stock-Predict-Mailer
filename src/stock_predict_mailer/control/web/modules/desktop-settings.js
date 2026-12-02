@@ -3,7 +3,6 @@ window.DesktopSettings = (() => {
   const tests = new Map();
   const pending = new Set();
   const make = (tag, value, cls) => { const node=document.createElement(tag); if(value!=null)node.textContent=value; if(cls)node.className=cls; return node; };
-  const button = (label, callback, cls='btn tiny') => { const node=make('button',label,cls); node.type='button'; node.onclick=callback; return node; };
   const status = (id,message,error=false) => { $(id).textContent=message; $(id).classList.toggle('error-text',error); };
   const feedback = (id,parent) => { const node=make('p',null,'hint desktop-config-feedback'); node.id=id; node.setAttribute('role','status'); parent.prepend(node); return node; };
   const label = id => $(id).closest('label');
@@ -27,6 +26,7 @@ window.DesktopSettings = (() => {
   const remoteHint=make('p','测试真实服务会发起推理请求并可能计费。密钥留空保留已保存值；保存不会自动测试。','hint'); remote.append(remoteHint);
 
   function reveal(field,message) {
+    window.SettingsNavigation.reveal(field);
     for(let parent=field.parentElement;parent;parent=parent.parentElement) { if(parent.tagName==='DETAILS')parent.open=true; if(parent.dataset.desktopConditional)parent.hidden=false; }
     field.setAttribute('aria-invalid','true'); field.focus(); field.scrollIntoView({block:'center'});
     if(message)status('desktop-model-feedback',message,true);
@@ -64,18 +64,10 @@ window.DesktopSettings = (() => {
     status('desktop-model-feedback','模型已保存；继续保存会更新同一配置。测试与设为默认可在模型列表单独操作。');
   }
 
-  const groups=[...$('settings-form').querySelectorAll(':scope > details')];
-  if(groups.length)groups[0].open=true;
-  const nav=make('nav',null,'desktop-settings-groups'); nav.setAttribute('aria-label','协作设置分组');
-  function focusGroup(title){
-    const group=groups.find(item=>item.querySelector('summary').textContent===title);
-    if(!group)return;
-    group.open=true;group.scrollIntoView({block:'start'});
-    group.querySelector('input:not(:disabled):not([type="hidden"]),select:not(:disabled)')?.focus({preventScroll:true});
-  }
-  for(const group of groups){const title=group.querySelector('summary').textContent;nav.append(button(title,()=>focusGroup(title)));}
-  const edits=make('p',null,'hint'); edits.id='desktop-settings-edits'; edits.setAttribute('role','status'); nav.append(edits); $('settings-form').prepend(nav);
-  const draft=make('div',null,'desktop-settings-draft'); draft.append(make('h3','当前表单预览'),make('p','修改后需保存才生效；运行上限还需以具体任务回执为准。','hint')); const draftText=make('p'); draftText.id='desktop-settings-draft-values'; draft.append(draftText); nav.after(draft);
+  const edits=make('p',null,'hint'); edits.id='desktop-settings-edits'; edits.setAttribute('role','status');
+  const draft=make('div',null,'desktop-settings-draft'); draft.append(make('h3','当前表单预览'),edits);
+  const draftText=make('p'); draftText.id='desktop-settings-draft-values'; draft.append(draftText);
+  $('settings-form').querySelector('.submit-bar').before(draft);
   const mailFields=[['smtp',['mail-host','mail-port','mail-tls']],['mcp',['mail-mcp-server','mail-mcp-tool']]];
   for(const [type,ids]of mailFields)for(const id of ids)label(id).dataset.desktopConditional=type;
   function edited(event){
@@ -83,7 +75,17 @@ window.DesktopSettings = (() => {
     event.target.closest('label')?.querySelector('.settings-field-error')?.remove();preview();
   }
   $('settings-form').addEventListener('input',edited); $('settings-form').addEventListener('change',edited);
-  $('settings-form').addEventListener('invalid',event=>{if(event.target.closest('details'))event.target.closest('details').open=true;},true);
+  let reporting = false;
+  $('settings-form').addEventListener('invalid',event=>{
+    event.preventDefault();
+    if(reporting)return;
+    reporting=true;
+    queueMicrotask(()=>{
+      reporting=false;
+      reveal(event.target);
+      status('settings-receipt',event.target.validationMessage,true);
+    });
+  },true);
   function preview() {
     if(!settings)return;
     status('desktop-settings-edits',settingsDirty?`未保存修改 · ${settingsEdits.size} 项字段`:'当前协作设置已保存。');
@@ -121,7 +123,7 @@ window.DesktopSettings = (() => {
     if(active)pending.add(kind);else pending.delete(kind);
   }
   modelFields();refresh();
-  return {refresh,modelFields,modelSaved,focusGroup,mockMode:()=>$('model-provider').value==='mock',modelError:message=>status('desktop-model-feedback','保存失败：'+message+'。当前输入已保留。',true),
+  return {refresh,modelFields,modelSaved,mockMode:()=>$('model-provider').value==='mock',modelError:message=>status('desktop-model-feedback','保存失败：'+message+'。当前输入已保留。',true),
     modelTest(profile,value,error) {
       if(value?.config_revision!=null&&value.config_revision!==profile.config_revision)return;
       tests.set(profile.id,{signature:signature(profile),error:Boolean(error),message:error||value?.message||'测试完成',at:fmt(new Date())});paintTests();

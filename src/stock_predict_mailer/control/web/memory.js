@@ -136,7 +136,7 @@ window.ConsoleNavigation = (() => {
   function navigate(value, {analysisMode, panel, replace = false, focus = false} = {}) {
     if (!pages.has(value) && !Object.hasOwn(surfaces, value)) return;
     const surface = surfaces[value], nextMode = surface ? 'professional' : analysisMode;
-    const activePanel = value === 'settings' ? panel || document.querySelector('.subnav [aria-pressed="true"]')?.dataset.panel || 'models' : null;
+    const activePanel = value === 'settings' ? window.SettingsNavigation.resolve(panel) : null;
     const shouldFocus = focus || drawerOpen();
     applying = true;
     try {
@@ -211,6 +211,74 @@ window.ConsoleNavigation = (() => {
       if (!applying && route === 'settings') history.replaceState({...history.state, panel}, '', location.href);
     }
   };
+})();
+
+/* Dedicated account pages keep the existing settings form and local identity. */
+window.SettingsNavigation = (() => {
+  const nav = $('settings-nav'), search = $('settings-search');
+  const buttons = [...nav.querySelectorAll('button')];
+  const panels = [...document.querySelectorAll('.settings-content > .panel')];
+  const groups = [...$('settings-form').querySelectorAll('[data-settings-group]')];
+  const controls = new Map(buttons.filter(button => button.dataset.panel).map(button => [button.dataset.panel, button]));
+  let active = 'models';
+
+  function resolve(id) { return controls.has(id) ? id : active; }
+  function show(id) {
+    active = resolve(id);
+    const current = controls.get(active), group = current.dataset.configGroup;
+    for (const panel of panels) panel.hidden = panel.id !== (group ? 'settings' : active);
+    for (const section of groups) section.hidden = section.dataset.settingsGroup !== group;
+    for (const [key, button] of controls) {
+      button.classList.toggle('active', key === active);
+      if (key === active) button.setAttribute('aria-current', 'location');
+      else button.removeAttribute('aria-current');
+    }
+    $('settings-panel-heading').textContent = current.textContent.trim();
+    $('settings-panel-description').textContent = current.dataset.summary;
+    window.ConsoleNavigation?.panelChanged(active);
+  }
+
+  function filter() {
+    const terms = search.value.normalize('NFKC').trim().toLowerCase().split(/\s+/);
+    for (const button of buttons) {
+      const content = `${button.textContent} ${button.dataset.keywords}`.toLowerCase();
+      button.hidden = !terms.every(term => content.includes(term));
+    }
+    for (const group of nav.children) group.hidden = !group.querySelector('button:not([hidden])');
+    $('settings-search-empty').hidden = buttons.some(button => !button.hidden);
+  }
+  function clearSearch() {
+    if (!search.value) return;
+    search.value = '';
+    filter();
+  }
+  search.addEventListener('input', filter);
+  search.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && search.value) {
+      event.preventDefault();
+      clearSearch();
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      buttons.find(button => !button.hidden)?.click();
+    }
+  });
+  for (const [id, button] of controls) button.onclick = () => {
+    show(id);
+    const heading = $('settings-panel-heading');
+    heading.focus({preventScroll: true});
+    heading.scrollIntoView({block: 'start', behavior: 'instant'});
+  };
+  for (const button of document.querySelectorAll('[data-console-link]')) button.onclick = () => {
+    window.ConsoleNavigation.navigate(button.dataset.consoleLink, {focus: true});
+    const tab = button.dataset.toolsSection;
+    if (tab) document.querySelector(`[data-tools-tab="${tab}"]`)?.click();
+  };
+  function reveal(field) {
+    const group = field.closest('[data-settings-group]')?.dataset.settingsGroup;
+    if (group) show(group === 'defaults' ? 'settings' : group);
+  }
+  return {resolve, show, reveal, clearSearch};
 })();
 
 async function refreshMemory() {
@@ -1422,12 +1490,6 @@ window.Workbench = (() => {
   const executionTitle = document.createElement('summary'); executionTitle.textContent = '执行详情 · 阶段、调用与事件';
   execution.append(executionTitle, $('execution-plan'), $('execution-events'));
   $('runviz').after(execution);
-  // Settings remain one form, with the existing complete-object save behavior.
-  document.querySelectorAll('#settings-form > .setting-group').forEach(card => {
-    const title = card.querySelector('h2'); if (!title) return;
-    const details = document.createElement('details'); details.className = 'input-editor';
-    text(details, 'summary', title.textContent); card.before(details); details.append(card);
-  });
   const form = $('task-form');
   const cards = [...form.querySelectorAll(':scope > .card')].filter(card => !card.classList.contains('forecast-editor'));
   for (const [index, card] of cards.entries()) {
@@ -14214,7 +14276,6 @@ window.DesktopSettings = (() => {
   const tests = new Map();
   const pending = new Set();
   const make = (tag, value, cls) => { const node=document.createElement(tag); if(value!=null)node.textContent=value; if(cls)node.className=cls; return node; };
-  const button = (label, callback, cls='btn tiny') => { const node=make('button',label,cls); node.type='button'; node.onclick=callback; return node; };
   const status = (id,message,error=false) => { $(id).textContent=message; $(id).classList.toggle('error-text',error); };
   const feedback = (id,parent) => { const node=make('p',null,'hint desktop-config-feedback'); node.id=id; node.setAttribute('role','status'); parent.prepend(node); return node; };
   const label = id => $(id).closest('label');
@@ -14238,6 +14299,7 @@ window.DesktopSettings = (() => {
   const remoteHint=make('p','测试真实服务会发起推理请求并可能计费。密钥留空保留已保存值；保存不会自动测试。','hint'); remote.append(remoteHint);
 
   function reveal(field,message) {
+    window.SettingsNavigation.reveal(field);
     for(let parent=field.parentElement;parent;parent=parent.parentElement) { if(parent.tagName==='DETAILS')parent.open=true; if(parent.dataset.desktopConditional)parent.hidden=false; }
     field.setAttribute('aria-invalid','true'); field.focus(); field.scrollIntoView({block:'center'});
     if(message)status('desktop-model-feedback',message,true);
@@ -14275,18 +14337,10 @@ window.DesktopSettings = (() => {
     status('desktop-model-feedback','模型已保存；继续保存会更新同一配置。测试与设为默认可在模型列表单独操作。');
   }
 
-  const groups=[...$('settings-form').querySelectorAll(':scope > details')];
-  if(groups.length)groups[0].open=true;
-  const nav=make('nav',null,'desktop-settings-groups'); nav.setAttribute('aria-label','协作设置分组');
-  function focusGroup(title){
-    const group=groups.find(item=>item.querySelector('summary').textContent===title);
-    if(!group)return;
-    group.open=true;group.scrollIntoView({block:'start'});
-    group.querySelector('input:not(:disabled):not([type="hidden"]),select:not(:disabled)')?.focus({preventScroll:true});
-  }
-  for(const group of groups){const title=group.querySelector('summary').textContent;nav.append(button(title,()=>focusGroup(title)));}
-  const edits=make('p',null,'hint'); edits.id='desktop-settings-edits'; edits.setAttribute('role','status'); nav.append(edits); $('settings-form').prepend(nav);
-  const draft=make('div',null,'desktop-settings-draft'); draft.append(make('h3','当前表单预览'),make('p','修改后需保存才生效；运行上限还需以具体任务回执为准。','hint')); const draftText=make('p'); draftText.id='desktop-settings-draft-values'; draft.append(draftText); nav.after(draft);
+  const edits=make('p',null,'hint'); edits.id='desktop-settings-edits'; edits.setAttribute('role','status');
+  const draft=make('div',null,'desktop-settings-draft'); draft.append(make('h3','当前表单预览'),edits);
+  const draftText=make('p'); draftText.id='desktop-settings-draft-values'; draft.append(draftText);
+  $('settings-form').querySelector('.submit-bar').before(draft);
   const mailFields=[['smtp',['mail-host','mail-port','mail-tls']],['mcp',['mail-mcp-server','mail-mcp-tool']]];
   for(const [type,ids]of mailFields)for(const id of ids)label(id).dataset.desktopConditional=type;
   function edited(event){
@@ -14294,7 +14348,17 @@ window.DesktopSettings = (() => {
     event.target.closest('label')?.querySelector('.settings-field-error')?.remove();preview();
   }
   $('settings-form').addEventListener('input',edited); $('settings-form').addEventListener('change',edited);
-  $('settings-form').addEventListener('invalid',event=>{if(event.target.closest('details'))event.target.closest('details').open=true;},true);
+  let reporting = false;
+  $('settings-form').addEventListener('invalid',event=>{
+    event.preventDefault();
+    if(reporting)return;
+    reporting=true;
+    queueMicrotask(()=>{
+      reporting=false;
+      reveal(event.target);
+      status('settings-receipt',event.target.validationMessage,true);
+    });
+  },true);
   function preview() {
     if(!settings)return;
     status('desktop-settings-edits',settingsDirty?`未保存修改 · ${settingsEdits.size} 项字段`:'当前协作设置已保存。');
@@ -14332,7 +14396,7 @@ window.DesktopSettings = (() => {
     if(active)pending.add(kind);else pending.delete(kind);
   }
   modelFields();refresh();
-  return {refresh,modelFields,modelSaved,focusGroup,mockMode:()=>$('model-provider').value==='mock',modelError:message=>status('desktop-model-feedback','保存失败：'+message+'。当前输入已保留。',true),
+  return {refresh,modelFields,modelSaved,mockMode:()=>$('model-provider').value==='mock',modelError:message=>status('desktop-model-feedback','保存失败：'+message+'。当前输入已保留。',true),
     modelTest(profile,value,error) {
       if(value?.config_revision!=null&&value.config_revision!==profile.config_revision)return;
       tests.set(profile.id,{signature:signature(profile),error:Boolean(error),message:error||value?.message||'测试完成',at:fmt(new Date())});paintTests();
@@ -14790,7 +14854,7 @@ window.DesktopInteractions=(()=>{
   document.addEventListener('keydown',event=>{
     if(!desktop.matches)return;
     if(['Home','End'].includes(event.key)&&event.target.closest('.analysis-tabs [role="tab"]')){event.preventDefault();event.stopImmediatePropagation();const pane=event.key==='Home'?'input':'report';AnalysisInput.open(pane);$('analysis-tab-'+pane).focus();return;}
-    if(event.key!=='Escape' || event.target.closest('#desktop-focus,.wfcat-context-menu'))return;
+    if(event.key!=='Escape' || event.target.closest('#desktop-focus,.wfcat-context-menu,#settings-search'))return;
     event.stopImmediatePropagation();
     if(document.querySelector('dialog[open]'))return; // Keep native cancel and its saving guard.
     const popup=$('composer-popover');
@@ -16275,9 +16339,8 @@ window.ConsoleGuide = (() => {
   function modelSettings() {
     const selected=model();
     if(selected?.enabled&&!modelConfigured(selected)){route('settings','models');editModel(selected);}
-    else if(profiles.some(profile=>profile.enabled&&modelConfigured(profile))) {
-      route('settings','settings');window.DesktopSettings.focusGroup('默认模型与生成参数');
-    } else route('settings','models');
+    else if(profiles.some(profile=>profile.enabled&&modelConfigured(profile))) route('settings','settings');
+    else route('settings','models');
   }
   function records(tab='tasks') { showView('records');window.DesktopRecords.selectTab(tab); }
   const professional = chat => window.ConsoleNavigation.navigate(chat ? 'workflow-chat' : 'workflow-catalog');
@@ -16301,15 +16364,15 @@ window.ConsoleGuide = (() => {
     const taskLine=latest?`${taskBrief(latest).subject || latest.metadata?.workflow?.flow?.name || '分析任务'} · ${TASK_STATE[latest.status.state]||latest.status.state} · ${shortTime(latest.status.timestamp)}`
       : taskError?'任务状态暂未读取。':loading?'正在读取任务状态…':'提交后，在任务详情查看进度、报告、证据与失败原因。';
     const steps=[
-      ['检查运行配置', ready?'默认模型可用。知识库、工具和邮件可按需配置。':'启用模型并在协作与邮箱选择默认模型。', ready,
-        [['模型服务',()=>route('settings','models')],['协作与邮箱',()=>{route('settings','settings');window.DesktopSettings.focusGroup('默认模型与生成参数');}]]],
+      ['检查运行配置', ready?'默认模型可用。知识库、工具和邮件可按需配置。':'启用模型后，在「默认参数」中选择默认模型。', ready,
+        [['模型服务',()=>route('settings','models')],['默认参数',()=>route('settings','settings')]]],
       ['在普通模式提供预测与问题',draft.prediction?'预测草稿已就绪，可以继续补充问题或约束。':'填写或导入上游预测，再输入问题与约束。示例使用合成数据。',draft.prediction,
         [[draft.existing?'继续普通模式草稿':'打开分析工作台',async()=>{await normal();if(guideVisible())showView('analysis');}]]],
       ['在专业模式编排并运行流程',pro?'已有专业模式运行记录。':'在画布新建或打开流程，保存并校验后，在流程对话中选择该流程并提交。',Boolean(pro),
         [['打开画布',()=>professional(false)],['打开流程对话',()=>professional(true)]]],
       ['查看执行与结果',taskLine,Boolean(finished),
         [['任务记录',()=>records()],...(latest?[['查看最近任务',()=>window.DesktopRecords.openDetail(latest)]]:[]),
-          ['预测归档',()=>records('forecasts')],['邮件设置',()=>{route('settings','settings');window.DesktopSettings.focusGroup('邮件与授权');}]]],
+          ['预测归档',()=>records('forecasts')],['邮件设置',()=>route('settings','delivery')]]],
     ];
     $('steps-count').textContent=`${steps.filter(step=>step[2]).length} / ${steps.length} 已完成`;
     const host=$('steps'); host.replaceChildren();
@@ -16331,7 +16394,7 @@ window.ConsoleGuide = (() => {
       ['知识库',knowledge?.data?`${knowledge.data.counts.ready||0} 份可检索 · ${knowledge.data.waiting||0} 份待处理`:unavailable,'可选',()=>route('knowledge')],
       ['工具中心',configured()?`${tools} 个已授权工具`:unavailable,'可选',()=>route('tools')],
       ['邮件',configured()?`${mailLabel} · ${mail.recipient_allowlist.length} 个授权地址`:unavailable,'可选',
-        ()=>{route('settings','settings');window.DesktopSettings.focusGroup('邮件与授权');}],
+        ()=>route('settings','delivery')],
     ]){
       const row=text(vitals,'div','','vital');
       text(row,'span',title,'label');text(row,'span',value,'value');

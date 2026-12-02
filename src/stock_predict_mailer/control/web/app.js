@@ -437,6 +437,7 @@ function showView(name) {
   AccountMenu.close();
   const previous = document.body.dataset.view;
   if (previous === 'records' && name !== previous) window.DesktopRecords?.remember();
+  if (previous === 'settings' && name !== previous) window.SettingsNavigation?.clearSearch();
   document.querySelectorAll('[data-view-pane]').forEach(el => { el.hidden = el.dataset.viewPane !== name; });
   window.scrollTo({top: 0});
   window.Workbench?.view(name);
@@ -446,13 +447,7 @@ function showView(name) {
   window.ToolsCenter?.view(name);
 }
 function showPanel(id) {
-  document.querySelectorAll('[data-view-pane="settings"] > .panel').forEach(el => { el.hidden = el.id !== id; });
-  document.querySelectorAll('.subnav [data-panel]').forEach(el => {
-    const selected = el.dataset.panel === id;
-    el.classList.toggle('active', selected);
-    el.setAttribute('aria-pressed', String(selected));
-  });
-  window.ConsoleNavigation?.panelChanged(id);
+  window.SettingsNavigation?.show(id);
 }
 
 const AccountMenu = (() => {
@@ -675,7 +670,6 @@ globalThis.openToolsAction = function openToolsAction(kind) {
   } catch (error) { return openToolsFallback(kind, error); }
   return openToolsFallback(kind);
 };
-document.querySelectorAll('.subnav [data-panel]').forEach(el => { el.onclick = () => showPanel(el.dataset.panel); });
 document.addEventListener('click', event => {
   const goto = event.target.closest('[data-goto]');
   if (goto) {

@@ -518,12 +518,6 @@ window.Workbench = (() => {
   const executionTitle = document.createElement('summary'); executionTitle.textContent = '执行详情 · 阶段、调用与事件';
   execution.append(executionTitle, $('execution-plan'), $('execution-events'));
   $('runviz').after(execution);
-  // Settings remain one form, with the existing complete-object save behavior.
-  document.querySelectorAll('#settings-form > .setting-group').forEach(card => {
-    const title = card.querySelector('h2'); if (!title) return;
-    const details = document.createElement('details'); details.className = 'input-editor';
-    text(details, 'summary', title.textContent); card.before(details); details.append(card);
-  });
   const form = $('task-form');
   const cards = [...form.querySelectorAll(':scope > .card')].filter(card => !card.classList.contains('forecast-editor'));
   for (const [index, card] of cards.entries()) {

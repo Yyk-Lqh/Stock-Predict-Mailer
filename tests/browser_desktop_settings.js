@@ -39,9 +39,9 @@
     checks.push('Mock connection test has a real per-page receipt; setting default remains an explicit separate write');
 
     document.querySelector('[data-panel="settings"]').click();
-    assert(document.querySelectorAll('.desktop-settings-groups > button').length===5,'Settings group navigation is incomplete');
-    document.querySelectorAll('.desktop-settings-groups > button')[1].click();
-    assert($('role-settings').closest('details').open,'Group navigation did not reveal role settings');
+    assert($('settings-nav').querySelectorAll('[data-config-group]').length===5,'Settings group navigation is incomplete');
+    $('settings-nav').querySelector('[data-panel="roles"]').click();
+    assert($('role-settings').checkVisibility()&&!$('global-temperature').checkVisibility(),'Group navigation did not reveal only role settings');
     const saved=await api('settings');saved.mail.user_env='BROWSER_SMTP_USER';saved.mail.password_env='BROWSER_SMTP_PASSWORD';
     await api('settings','PUT',saved);await refresh();
     set('global-temperature','0.4');set('role-main-temperature','0.8');

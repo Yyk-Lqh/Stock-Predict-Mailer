@@ -95,7 +95,9 @@
       await openAccountItem('使用指引');
       await wait(() => location.hash === '#overview' && visible(byId('guide-heading')), 'Guide did not open');
       await openAccountItem('个人资料');
-      await wait(() => byId('account-profile').open, 'Profile did not open');
+      await wait(() => location.hash === '#profile' && visible(byId('profile-heading')) && !byId('profile-edit').disabled, 'Profile did not open');
+      byId('profile-edit').click();
+      assert(byId('account-profile').open, 'Profile editor did not open');
       byId('account-profile-close').click();
       await openAccountItem('退出登入');
       assert(byId('account-exit').open, 'Exit explanation did not open');

@@ -11,6 +11,7 @@ import time
 import unittest
 from base64 import b64encode
 from copy import deepcopy
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -19,11 +20,11 @@ import httpx
 from cryptography.fernet import Fernet
 
 from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
-from stock_predict_mailer.agent_service.contracts import ServiceError
+from stock_predict_mailer.agent_service.contracts import ServiceError, utcnow
 from stock_predict_mailer.control.a2a import A2AClient, A2AService, message
 from stock_predict_mailer.control.mcp_layer import MCPLayer, schema_check
 from stock_predict_mailer.control.models import Budget, ModelAdapter, effective_temperature
-from stock_predict_mailer.control.orchestrator import Orchestrator
+from stock_predict_mailer.control.orchestrator import Orchestrator, a2a_task
 from stock_predict_mailer.control.schemas import Settings
 from stock_predict_mailer.control.server import make_server
 from stock_predict_mailer.control.store import Store
@@ -607,6 +608,28 @@ class OrchestrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(methods, ["message/send", "tasks/get"])
         self.assertIn("MARKET_RISK", result["conclusion_codes"])
 
+    async def test_external_a2a_result_is_normalized_and_validated(self):
+        endpoint = self.f.store.put("agents", {"name": "Risk peer", "url": "http://127.0.0.1:1/a2a/risk",
+                                               "cost_ceiling_usd": 0.0})
+        self.f.settings["agents"]["risk"]["endpoint_id"] = endpoint["id"]
+        data = {"prediction": self.prediction, "facts": []}
+        raw = {
+            "conclusion_codes": ["MARKET_RISK", "NO_CONTEXT"],
+            "evidence_ids": ["prediction:" + self.prediction["prediction_id"]],
+            "uncertainty_codes": [],
+            "delegate_roles": [],
+        }
+        with patch.object(self.engine.a2a, "delegate", return_value=raw) as delegate:
+            result = await self.engine.role("risk", data, self.f.settings, Budget(self.f.settings["limits"]))
+        delegate.assert_awaited_once()
+        self.assertEqual(result["role"], "risk")
+        self.assertEqual(result["conclusions"], ["MARKET_RISK"])
+        self.assertEqual(result["uncertainty"], ["NO_CONTEXT"])
+        with patch.object(self.engine.a2a, "delegate", return_value={**raw, "evidence_ids": ["bogus"]}):
+            with self.assertRaises(ServiceError) as raised:
+                await self.engine.role("risk", data, self.f.settings, Budget(self.f.settings["limits"]))
+        self.assertEqual(raised.exception.code, "INVALID_AGENT_RESULT")
+
     async def test_external_a2a_budget_cleanup(self):
         endpoint = self.f.store.put("agents", {"name": "Async peer", "url": "http://127.0.0.1:1/a2a/risk", "cost_ceiling_usd": 0.0})
         methods = []
@@ -686,6 +709,10 @@ class ConsoleAPITests(unittest.TestCase):
         self.assertIsNone(profile["avatar"])
         data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEYQAAAAASUVORK5CYII="
         avatar = {"mime": "image/png", "data": data}
+        with self.server.store.db() as con:
+            con.execute("INSERT INTO state VALUES (?,?)", ("account_profile:" + first["owner"],
+                        self.server.engine.memory.seal(avatar).decode()))
+        self.assertEqual(self.client.get(path, headers=owner).json(), {**profile, "avatar": avatar})
         refused = self.client.put(path, headers={**owner, "X-CSRF-Token": ""}, json={"avatar": avatar})
         self.assertEqual(refused.status_code, 403)
         saved = self.client.put(path, headers=owner, json={"avatar": avatar})
@@ -698,14 +725,51 @@ class ConsoleAPITests(unittest.TestCase):
                         {"mime": [], "data": data},
                         {"mime": "image/png", "data": b64encode(b"x" * (512 * 1024 + 1)).decode()}):
             self.assertEqual(self.client.put(path, headers=owner, json={"avatar": invalid}).status_code, 400)
-        self.assertEqual(self.client.put(path, headers=owner, json={"name": "another name"}).status_code, 400)
+        for invalid in (None, "line\nbreak", "股" * 41):
+            self.assertEqual(self.client.put(path, headers=owner, json={"name": invalid}).status_code, 400)
+        updated = self.client.put(path, headers=owner, json={"name": "  研究员  "}).json()
+        self.assertEqual(updated, {**saved.json(), "name": "研究员", "custom_name": "研究员"})
+        self.assertEqual(self.client.get(path, headers={**owner, "X-Analysis-Mode": "professional"}).json(), updated)
         other = self.client.post("/api/memory/access").json()["key"]
         separate = self.client.get(path, headers={"X-Memory-Key": other}).json()
         self.assertNotEqual(separate["name"], profile["name"])
         self.assertIsNone(separate["avatar"])
-        self.assertEqual(self.client.get(path, headers=owner).json(), saved.json())
-        self.assertEqual(self.client.put(path, headers=owner, json={"avatar": None}).json(), profile)
+        self.assertEqual(self.client.get(path, headers=owner).json(), updated)
+        self.assertEqual(self.client.put(path, headers=owner, json={"avatar": None}).json(), {**updated, "avatar": None})
+        self.assertEqual(self.client.put(path, headers=owner, json={"name": ""}).json(), profile)
         self.assertEqual(self.client.get(path, headers=owner).json(), profile)
+
+    def test_profile_activity_is_private_mode_scoped_and_limited_to_recent_parent_tasks(self):
+        path = "/api/memory/profile/activity"
+        self.assertEqual(self.client.get(path).status_code, 403)
+        first = self.server.engine.memory.create_owner()
+        second = self.server.engine.memory.create_owner()
+        now = utcnow()
+        for tid, mode, status, owner, age, parent, workflow in (
+            ("complete", "standard", "completed", first, 0, None, None),
+            ("older", "standard", "failed", first, 27, None, None),
+            ("expired", "standard", "completed", first, 28, None, None),
+            ("paused", "professional", "input-required", first, 0, None, None),
+            ("child", "standard", "completed", first, 0, "complete", None),
+            ("debug", "professional", "completed", first, 0, None, {"debug": {"node": "n"}}),
+            ("other", "standard", "working", second, 0, None, None),
+            ("public", "standard", "completed", None, 0, None, None),
+        ):
+            task = a2a_task(tid, status, context_id=parent, workflow=workflow, mode=mode)
+            task["status"]["timestamp"] = (now - timedelta(days=age)).isoformat()
+            self.server.store.task(tid, task)
+            if owner:
+                with self.server.store.db() as con:
+                    con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, owner["owner"], "fixture"))
+
+        headers = {"X-Memory-Key": first["key"]}
+        standard = self.client.get(path, headers=headers).json()
+        self.assertEqual((standard["mode"], standard["completed"], standard["running"]), ("standard", 1, 0))
+        self.assertEqual([day["count"] for day in standard["days"]], [1] + [0] * 26 + [1])
+        professional = self.client.get(path, headers={**headers, "X-Analysis-Mode": "professional"}).json()
+        self.assertEqual((professional["mode"], professional["completed"], professional["running"]), ("professional", 0, 1))
+        self.assertEqual(sum(day["count"] for day in professional["days"]), 1)
+        self.assertEqual(self.client.get(path, headers={**headers, "X-Analysis-Mode": "all"}).status_code, 400)
 
     def test_disconnected_client_response_closes_without_second_response(self):
         for error in (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -852,8 +916,6 @@ class ConsoleAPITests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/tasks?order=desc&limit=1").json()["items"][0]["id"], "recent-34")
 
     def test_task_records_counts_and_search_respect_owner_mode_and_run_type(self):
-        from stock_predict_mailer.control.orchestrator import a2a_task
-
         owner = self.server.engine.memory.create_owner()
         other = self.server.engine.memory.create_owner()
         for tid, parent, debug, private in (("hidden", None, False, True), ("child", "hidden", False, False),
@@ -880,6 +942,58 @@ class ConsoleAPITests(unittest.TestCase):
             self.assertEqual(page["counts"]["all"], 0)
         page = self.client.get(endpoint, params={"mode": "legacy", "state": "canceled"}).json()
         self.assertEqual([task["id"] for task in page["items"]], ["legacy"])
+
+    def test_daily_task_records_match_profile_activities_and_keep_owner_mode_and_paging(self):
+        endpoint = "/api/tasks/records"
+        owner = self.server.engine.memory.create_owner()
+        other = self.server.engine.memory.create_owner()
+        day = utcnow().date() - timedelta(days=2)
+        next_day = day + timedelta(days=1)
+        for tid, mode, stamp, bound, parent, workflow in (
+            ("early", "standard", f"{day}T08:00:00+08:00", owner, None, None),
+            ("late", "standard", f"{next_day}T00:15:00+02:00", owner, "", None),
+            ("previous", "standard", f"{day}T07:59:59+08:00", owner, None, None),
+            ("next", "standard", f"{next_day}T00:00:00Z", owner, None, None),
+            ("other", "standard", f"{day}T01:00:00Z", other, None, None),
+            ("public", "standard", f"{day}T01:00:00Z", None, None, None),
+            ("child", "standard", f"{day}T01:00:00Z", owner, "early", None),
+            ("professional", "professional", f"{day}T01:00:00Z", owner, None, None),
+            ("debug", "professional", f"{day}T01:00:00Z", owner, None, {"debug": {"node": "fixture"}}),
+            ("legacy", "legacy", f"{day}T01:00:00Z", owner, None, None),
+        ):
+            task = a2a_task(tid, "completed", mode=mode, workflow=workflow)
+            task["status"]["timestamp"] = stamp
+            if parent is not None:
+                task["contextId"] = parent
+            self.server.store.task(tid, task)
+            if bound:
+                with self.server.store.db() as con:
+                    con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, bound["owner"], "records-day-test"))
+
+        headers = {"X-Memory-Key": owner["key"], "X-Analysis-Mode": "standard"}
+        activity = self.client.get("/api/memory/profile/activity", headers=headers).json()
+        expected_count = next(value["count"] for value in activity["days"] if value["date"] == str(day))
+        self.assertEqual(expected_count, 2)
+        query = {"day": str(day), "limit": 1}
+        page = self.client.get(endpoint, headers=headers, params=query).json()
+        self.assertEqual([item["id"] for item in page["items"]], ["late"])
+        self.assertEqual(page["counts"]["all"], expected_count)
+        self.assertIsNotNone(page["next_before"])
+        page = self.client.get(endpoint, headers=headers, params={**query, "before": page["next_before"]}).json()
+        self.assertEqual([item["id"] for item in page["items"]], ["early"])
+        self.assertEqual(page["counts"]["completed"], expected_count)
+        self.assertIsNone(page["next_before"])
+
+        for mode in ("professional", "legacy"):
+            page = self.client.get(endpoint, headers={**headers, "X-Analysis-Mode": mode}, params=query).json()
+            self.assertEqual([item["id"] for item in page["items"]], [mode])
+            self.assertEqual(page["counts"]["all"], 1)
+        page = self.client.get(endpoint, headers={**headers, "X-Memory-Key": other["key"]}, params=query).json()
+        self.assertEqual([item["id"] for item in page["items"]], ["other"])
+        self.assertEqual(self.client.get(endpoint, params=query).json()["counts"]["all"], 0)
+        self.assertEqual(self.client.get(endpoint, headers=headers, params={**query, "mode": "legacy"}).json()["items"], [])
+        for invalid in ("day=", "day=2024-2-29", "day=20240229", "day=2025-02-29", "day=2024-02-29&day=2024-02-29"):
+            self.assertEqual(self.client.get(endpoint + "?" + invalid, headers=headers).status_code, 400, invalid)
 
     def test_session_csrf_origin_and_no_secret_response(self):
         bad = self.client.post("/api/models", json={"name": "Bad"}, headers={"X-CSRF-Token": "bad"})

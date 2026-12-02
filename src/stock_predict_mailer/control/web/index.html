@@ -91,7 +91,7 @@
     <svg aria-hidden="true" viewBox="0 0 24 24"><path id="account-person" d="M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 20a8 6 0 0 1 16 0"/></svg>
   </button>
   <div id="account-menu" class="canvas-context-menu" popover="auto" role="menu" aria-label="账号菜单">
-    <button type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#account-person"/></svg>个人资料</button>
+    <button type="button" id="account-personal" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#account-person"/></svg>个人资料</button>
     <button type="button" id="account-settings" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h6m4 0h6M4 17h10m4 0h2M10 4v6m4 4v6"/></svg>设置</button>
     <button type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 15a8 8 0 1 1-11-11 7 7 0 0 0 11 11Z"/></svg>个性化</button>
     <button type="button" id="account-guide" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.2 1.8c-1 .8-1.7 1.2-1.7 2.7m0 3h.01"/></svg>使用指引</button>
@@ -104,16 +104,18 @@
 
 <dialog id="account-profile" class="plugin-dialog account-dialog" aria-labelledby="account-profile-title">
   <form class="stack">
-    <h2 id="account-profile-title">个人资料</h2>
+    <h2 id="account-profile-title">编辑个人资料</h2>
     <div class="actions">
       <span class="account-face" aria-hidden="true"><img alt="" hidden><span hidden></span><svg viewBox="0 0 24 24"><use href="#account-person"/></svg></span>
       <strong id="account-name">本机用户</strong>
     </div>
-    <label class="field"><span>选择头像图片</span><input type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="account-image-hint"></label>
+    <label class="field"><span>显示名称</span><input id="account-display-name" autocomplete="nickname" placeholder="留空使用本机默认名称" aria-describedby="account-name-hint"></label>
+    <small id="account-name-hint" class="hint">最多 40 个字符，普通模式和专业模式共享。</small>
+    <label class="field"><span>选择头像图片</span><input id="account-image" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="account-image-hint"></label>
     <small id="account-image-hint" class="hint">PNG、JPEG 或 WebP，最大 512 KiB。</small>
     <p id="account-profile-status" class="hint" role="status"></p>
     <div class="actions">
-      <button type="submit" class="btn primary" disabled>保存头像</button>
+      <button type="submit" class="btn primary" disabled>保存资料</button>
       <button type="button" id="account-remove" class="btn" disabled>移除头像</button>
       <button type="button" id="account-profile-close" class="btn">关闭</button>
     </div>
@@ -428,16 +430,89 @@
     </section>
   </section>
 
-  <section class="view" data-view-pane="settings" hidden>
-    <div class="page-head">
-      <h1 id="settings-heading" tabindex="-1">设置</h1>
+  <section class="view profile-page" data-view-pane="profile" hidden aria-labelledby="profile-heading">
+    <div class="profile-top">
+      <h1 id="profile-heading" tabindex="-1">个人资料</h1>
+      <button type="button" class="btn" data-console-link="settings">打开设置</button>
     </div>
+    <header class="profile-hero">
+      <span class="profile-avatar account-face" aria-hidden="true"><img alt="" hidden><span hidden></span><svg viewBox="0 0 24 24"><use href="#account-person"/></svg></span>
+      <div class="profile-identity">
+        <p class="profile-scope">本机工作区</p>
+        <h2 id="profile-display-name">本机用户</h2>
+        <p id="profile-identity-status" class="hint" role="status"></p>
+      </div>
+      <button type="button" id="profile-edit" class="btn primary" disabled>编辑资料</button>
+    </header>
+    <section class="profile-activity" aria-labelledby="profile-activity-heading">
+      <div class="profile-activity-head">
+        <div>
+          <h2 id="profile-activity-heading">任务活动</h2>
+          <p class="hint"><span id="profile-activity-mode"></span> · 最近 28 天 · 按任务更新时间（UTC）</p>
+        </div>
+        <button type="button" class="btn" data-console-link="records">查看任务记录</button>
+      </div>
+      <p class="hint" id="profile-activity-status" role="status"></p>
+      <div id="profile-activity-content" hidden>
+        <dl class="profile-metrics">
+          <div><dt>任务总数</dt><dd id="profile-task-total"></dd></div>
+          <div><dt>已完成</dt><dd id="profile-task-completed"></dd></div>
+          <div><dt>进行中</dt><dd id="profile-task-running"></dd></div>
+          <div><dt>活跃天数</dt><dd id="profile-task-days"></dd></div>
+        </dl>
+        <div class="profile-timeline" id="profile-timeline" hidden>
+          <label class="field profile-day-picker"><span>按日期查看任务</span><select id="profile-day-picker" aria-controls="profile-day-section"></select></label>
+          <ol id="profile-activity-days" role="list" aria-label="每日更新的任务数"></ol>
+          <div class="profile-timeline-dates hint"><time id="profile-activity-start"></time><time id="profile-activity-end"></time></div>
+        </div>
+        <section class="profile-day-section" id="profile-day-section" aria-labelledby="profile-day-heading" hidden>
+          <div class="section-head">
+            <h3 id="profile-day-heading"></h3>
+            <span class="hint" id="profile-day-count" role="status"></span>
+          </div>
+          <p class="hint" id="profile-day-status" role="status"></p>
+          <div class="task-list" id="profile-day-list"></div>
+          <div class="actions">
+            <button type="button" class="btn" id="profile-day-retry" hidden>重试</button>
+            <button type="button" class="btn" id="profile-day-more" hidden>载入更多任务</button>
+          </div>
+        </section>
+      </div>
+    </section>
+  </section>
 
-    <div class="subnav" role="group" aria-label="设置分类">
-      <button type="button" data-panel="models" class="active" aria-pressed="true">模型服务</button>
-      <button type="button" data-panel="settings" aria-pressed="false">协作与邮箱</button>
-      <button type="button" data-panel="appearance" aria-pressed="false">界面</button>
-    </div>
+  <section class="view settings-page" data-view-pane="settings" hidden>
+    <aside class="settings-side" aria-label="设置分类">
+      <h1 id="settings-heading" tabindex="-1">设置</h1>
+      <input id="settings-search" type="search" placeholder="搜索设置" aria-label="搜索设置" aria-controls="settings-nav" autocomplete="off">
+      <nav id="settings-nav" class="settings-nav" aria-label="设置分类">
+        <div class="settings-nav-group">
+          <p>账号与界面</p>
+          <button type="button" data-console-link="profile" data-keywords="账号 头像 名称 昵称 任务活动">个人资料</button>
+          <button type="button" data-panel="appearance" data-summary="选择当前浏览器使用的主题。" data-keywords="个性化 界面 浅色 深色 主题">外观</button>
+        </div>
+        <div class="settings-nav-group">
+          <p>分析配置</p>
+          <button type="button" data-panel="models" class="active" aria-current="location" data-summary="管理工作区的模型连接、密钥和能力。" data-keywords="API Key Mock 提供商 服务 价格">模型服务</button>
+          <button type="button" data-panel="settings" data-config-group="defaults" data-summary="配置默认模型、温度和推理强度。" data-keywords="模型 温度 推理 默认 生成 settings 协作">默认参数</button>
+          <button type="button" data-panel="roles" data-config-group="roles" data-summary="为主 Agent 和其他角色设置模型及参数覆盖。" data-keywords="主 Agent 子 Agent 协作 专家">角色协作</button>
+          <button type="button" data-panel="endpoints" data-config-group="endpoints" data-summary="配置外部 Agent 的连接和费用预留。" data-keywords="A2A 地址 认证 token">外部 Agent</button>
+          <button type="button" data-panel="limits" data-config-group="limits" data-summary="设置调用次数、运行时间和费用预算。" data-keywords="预算 超时 次数 上限 运行边界">运行边界</button>
+        </div>
+        <div class="settings-nav-group">
+          <p>投递与集成</p>
+          <button type="button" data-panel="delivery" data-config-group="delivery" data-summary="选择投递通道并管理收件人授权。" data-keywords="邮箱 SMTP MCP 邮箱 发送 投递 通知 允许列表">邮件与授权</button>
+          <button type="button" data-console-link="tools" data-tools-section="plugin" data-keywords="工具 MCP 插件 集成">工具与插件<span aria-hidden="true">↗</span></button>
+          <button type="button" data-console-link="memory" data-keywords="隐私 数据 长期记忆">记忆管理<span aria-hidden="true">↗</span></button>
+        </div>
+      </nav>
+      <p id="settings-search-empty" class="hint" role="status" hidden>没有匹配的设置。</p>
+    </aside>
+    <div class="settings-content">
+      <header class="settings-page-head">
+        <h2 id="settings-panel-heading" tabindex="-1">模型服务</h2>
+        <p id="settings-panel-description" class="hint">管理工作区的模型连接、密钥和能力。</p>
+      </header>
 
     <section id="models" class="panel">
       <div class="section-head">
@@ -493,14 +568,14 @@
         </div>
         <div class="submit-bar">
           <button type="submit" class="btn primary">保存模型</button>
-          <span class="hint grow">保存成功不代表已设为默认，默认模型在「协作与邮箱」里选。</span>
+          <span class="hint grow">在「默认参数」中选择工作区默认模型。</span>
         </div>
       </form>
     </section>
 
     <section id="settings" class="panel" hidden>
       <form id="settings-form">
-        <div class="setting-group">
+        <div class="setting-group" data-settings-group="defaults">
           <h2>默认模型与生成参数</h2>
           <p class="hint">所有角色默认继承这里的模型。温度只影响生成随机性，与预测准确率无关。</p>
           <div class="grid-3">
@@ -521,13 +596,13 @@
           </div>
         </div>
 
-        <div class="setting-group">
+        <div class="setting-group" data-settings-group="roles">
           <h2>主 Agent 与角色覆盖</h2>
           <p class="hint">留空即继承。子 Agent 当前只接收已校验的预测与事实，不开放工具。</p>
           <div id="role-settings"></div>
         </div>
 
-        <div class="setting-group">
+        <div class="setting-group" data-settings-group="endpoints">
           <h2>A2A 外部 Agent</h2>
           <p class="hint">协议为 A2A 0.3 非流式子集，主 Agent 编排仍在本机。</p>
           <div id="endpoint-list"></div>
@@ -543,7 +618,7 @@
           <div class="actions mt-12"><button type="button" id="endpoint-save" class="btn tiny">保存外部 Agent</button></div>
         </div>
 
-        <div class="setting-group">
+        <div class="setting-group" data-settings-group="limits">
           <h2>运行边界</h2>
           <p class="hint">所有模型调用、工具调用与委派都计入调用次数与费用预留。</p>
           <div class="grid-3">
@@ -558,7 +633,7 @@
           </div>
         </div>
 
-        <div class="setting-group">
+        <div class="setting-group" data-settings-group="delivery">
           <h2>邮件与授权</h2>
           <p class="hint">这里决定「谁能收」。具体某一次要不要发，在分析页单独勾选——保存授权不会发信。</p>
           <div class="grid-3">
@@ -627,6 +702,7 @@
         <p id="theme-effective" class="hint mt-14" role="status" aria-live="polite"></p>
       </div>
     </section>
+    </div>
   </section>
 
   <section class="view" data-view-pane="memory" hidden>

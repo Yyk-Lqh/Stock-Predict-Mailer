@@ -10,9 +10,8 @@ window.ConsoleGuide = (() => {
   function modelSettings() {
     const selected=model();
     if(selected?.enabled&&!modelConfigured(selected)){route('settings','models');editModel(selected);}
-    else if(profiles.some(profile=>profile.enabled&&modelConfigured(profile))) {
-      route('settings','settings');window.DesktopSettings.focusGroup('默认模型与生成参数');
-    } else route('settings','models');
+    else if(profiles.some(profile=>profile.enabled&&modelConfigured(profile))) route('settings','settings');
+    else route('settings','models');
   }
   function records(tab='tasks') { showView('records');window.DesktopRecords.selectTab(tab); }
   const professional = chat => window.ConsoleNavigation.navigate(chat ? 'workflow-chat' : 'workflow-catalog');
@@ -36,15 +35,15 @@ window.ConsoleGuide = (() => {
     const taskLine=latest?`${taskBrief(latest).subject || latest.metadata?.workflow?.flow?.name || '分析任务'} · ${TASK_STATE[latest.status.state]||latest.status.state} · ${shortTime(latest.status.timestamp)}`
       : taskError?'任务状态暂未读取。':loading?'正在读取任务状态…':'提交后，在任务详情查看进度、报告、证据与失败原因。';
     const steps=[
-      ['检查运行配置', ready?'默认模型可用。知识库、工具和邮件可按需配置。':'启用模型并在协作与邮箱选择默认模型。', ready,
-        [['模型服务',()=>route('settings','models')],['协作与邮箱',()=>{route('settings','settings');window.DesktopSettings.focusGroup('默认模型与生成参数');}]]],
+      ['检查运行配置', ready?'默认模型可用。知识库、工具和邮件可按需配置。':'启用模型后，在「默认参数」中选择默认模型。', ready,
+        [['模型服务',()=>route('settings','models')],['默认参数',()=>route('settings','settings')]]],
       ['在普通模式提供预测与问题',draft.prediction?'预测草稿已就绪，可以继续补充问题或约束。':'填写或导入上游预测，再输入问题与约束。示例使用合成数据。',draft.prediction,
         [[draft.existing?'继续普通模式草稿':'打开分析工作台',async()=>{await normal();if(guideVisible())showView('analysis');}]]],
       ['在专业模式编排并运行流程',pro?'已有专业模式运行记录。':'在画布新建或打开流程，保存并校验后，在流程对话中选择该流程并提交。',Boolean(pro),
         [['打开画布',()=>professional(false)],['打开流程对话',()=>professional(true)]]],
       ['查看执行与结果',taskLine,Boolean(finished),
         [['任务记录',()=>records()],...(latest?[['查看最近任务',()=>window.DesktopRecords.openDetail(latest)]]:[]),
-          ['预测归档',()=>records('forecasts')],['邮件设置',()=>{route('settings','settings');window.DesktopSettings.focusGroup('邮件与授权');}]]],
+          ['预测归档',()=>records('forecasts')],['邮件设置',()=>route('settings','delivery')]]],
     ];
     $('steps-count').textContent=`${steps.filter(step=>step[2]).length} / ${steps.length} 已完成`;
     const host=$('steps'); host.replaceChildren();
@@ -66,7 +65,7 @@ window.ConsoleGuide = (() => {
       ['知识库',knowledge?.data?`${knowledge.data.counts.ready||0} 份可检索 · ${knowledge.data.waiting||0} 份待处理`:unavailable,'可选',()=>route('knowledge')],
       ['工具中心',configured()?`${tools} 个已授权工具`:unavailable,'可选',()=>route('tools')],
       ['邮件',configured()?`${mailLabel} · ${mail.recipient_allowlist.length} 个授权地址`:unavailable,'可选',
-        ()=>{route('settings','settings');window.DesktopSettings.focusGroup('邮件与授权');}],
+        ()=>route('settings','delivery')],
     ]){
       const row=text(vitals,'div','','vital');
       text(row,'span',title,'label');text(row,'span',value,'value');

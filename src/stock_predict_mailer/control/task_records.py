@@ -1,6 +1,7 @@
 """Owner-scoped search and updated-time pagination for the task records page."""
 import json
 import re
+from datetime import date
 
 from ..agent_service.contracts import ServiceError
 from .modes import LEGACY, MODES, TASK_MODE_SQL, with_task_mode
@@ -9,7 +10,13 @@ ACTIVE = ("submitted", "working")
 STATES = (*ACTIVE, "completed", "failed", "canceled")
 CURSOR = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)?\|(\d{1,19})")
 STATE = "json_extract(t.body,'$.status.state')"
-UPDATED = "COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(t.body,'$.status.timestamp')), '')"
+TIMESTAMP = "json_extract(t.body,'$.status.timestamp')"
+UPDATED = f"COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',{TIMESTAMP}), '')"
+DAY = f"date({TIMESTAMP})"
+MAIN_RUN = """
+    json_extract(t.body,'$.metadata.workflow.debug') IS NULL
+    AND coalesce(nullif(json_extract(t.body,'$.contextId'), ''), t.id)=t.id
+"""
 MAIL = """COALESCE(json_extract(t.body,'$.artifacts[0].parts[0].data.mail.status'),
     (SELECT json_extract(e.body,'$.status') FROM task_events e
      WHERE e.task_id=t.id AND json_extract(e.body,'$.kind')='mail'
@@ -33,15 +40,15 @@ ELIGIBLE = f"""
     WHERE (m.owner IS NULL OR m.owner=:owner)
       AND (:header IS NULL OR {TASK_MODE_SQL}=:header)
       AND (:mode='all' OR {TASK_MODE_SQL}=:mode)
-      AND json_extract(t.body,'$.metadata.workflow.debug') IS NULL
-      AND coalesce(nullif(json_extract(t.body,'$.contextId'), ''), t.id)=t.id
+      AND {MAIN_RUN}
+      AND (:day IS NULL OR (m.owner=:owner AND {DAY}=:day))
       AND (:q='' OR ({" OR ".join(f"instr(record_fold({field}), :q)>0" for field in SEARCH)}))
 """
 
 
 def listing(store, owner, header_mode, query):
-    if set(query) - {"mode", "state", "q", "before", "limit"} or any(len(values) != 1 for values in query.values()):
-        raise ServiceError("INVALID_INPUT", "任务记录仅接受单个模式、状态、搜索词、游标及分页大小")
+    if set(query) - {"mode", "state", "q", "day", "before", "limit"} or any(len(values) != 1 for values in query.values()):
+        raise ServiceError("INVALID_INPUT", "任务记录仅接受单个模式、状态、搜索词、日期、游标及分页大小")
     filters = {key: values[0] for key, values in query.items()}
     mode, state = filters.get("mode", "all"), filters.get("state", "all")
     term = filters.get("q", "").strip()
@@ -49,6 +56,13 @@ def listing(store, owner, header_mode, query):
         raise ServiceError("INVALID_INPUT", "任务记录模式或状态无效")
     if len(term) > 128 or any(ord(char) < 32 for char in term):
         raise ServiceError("INVALID_INPUT", "搜索词应为 128 字以内的单行文字")
+    day = filters.get("day")
+    if day is not None:
+        try:
+            if date.fromisoformat(day).isoformat() != day:
+                raise ValueError()
+        except ValueError:
+            raise ServiceError("INVALID_INPUT", "任务日期须为 YYYY-MM-DD 格式的 UTC 日期") from None
     try:
         limit = int(filters.get("limit", "30"))
         if not 1 <= limit <= 100:
@@ -63,7 +77,7 @@ def listing(store, owner, header_mode, query):
     except ValueError:
         raise ServiceError("INVALID_INPUT", "任务记录分页大小或游标无效") from None
 
-    params = {"owner": owner, "header": header_mode, "mode": mode, "state": state,
+    params = {"owner": owner, "header": header_mode, "mode": mode, "state": state, "day": day,
               "q": term.casefold(), "updated": updated, "rowid": rowid, "limit": limit + 1}
     with store.db() as con:
         con.create_function("record_fold", 1, lambda value: "" if value is None else str(value).casefold(),

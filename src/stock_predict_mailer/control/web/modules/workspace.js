@@ -26,9 +26,7 @@ window.Workbench = (() => {
       reader: window.DesktopReport?.snapshot(),
       dismissed: document.body.classList.contains('report-dismissed'),
       expanded: document.body.classList.contains('inspector-expanded'),
-      history: $('analysis-composer').classList.contains('desktop-history-open'),
-      sidebar: document.body.classList.contains('sidebar-open'),
-      sessions: $('session-menu').open
+      history: $('analysis-composer').classList.contains('desktop-history-open')
     });
   }
   function restoreUI(ui) {
@@ -39,9 +37,6 @@ window.Workbench = (() => {
     document.body.classList.toggle('report-dismissed', Boolean(ui.dismissed) || !ui.report);
     expandReport(Boolean(ui.expanded));
     window.DesktopWorkbench?.historyOpen(Boolean(ui.history));
-    document.body.classList.toggle('sidebar-open', Boolean(ui.sidebar));
-    $('sidebar-toggle').setAttribute('aria-expanded', String(Boolean(ui.sidebar)));
-    $('session-menu').open = Boolean(ui.sessions);
   }
   function inspector(open) {
     if (open && matchMedia('(min-width: 761px)').matches && document.body.dataset.view && document.body.dataset.view !== 'analysis') open = false;
@@ -350,18 +345,14 @@ window.Workbench = (() => {
     if (name !== 'analysis') document.body.classList.remove('analysis-composer-visible');
     else document.body.classList.add('analysis-composer-visible');
     document.body.classList.toggle('dify-knowledge-view', name === 'knowledge');
-    if (name === 'knowledge') document.body.classList.remove('desktop-nav-collapsed');
-    $('session-menu').open = false;
     window.PonyOffice?.view(name);
     document.body.dataset.view = name;
     window.DesktopPoll?.view(name);
-    document.body.classList.remove('sidebar-open');
-    $('sidebar-toggle').setAttribute('aria-expanded', 'false');
     if (name !== 'analysis') inspector(false);
     else if (previous !== 'analysis' && AnalysisMode.read('ui')) restoreUI(AnalysisMode.read('ui'));
     else if (displayed && !document.body.classList.contains('report-dismissed') && !$('report-open').disabled) inspector(true);
     if (name === 'knowledge') window.KnowledgeUI?.load();
-    const titles = {records: '任务记录', settings: '设置', memory: '记忆', knowledge: '知识库', overview: '使用引导', tools: '工具中心'};
+    const titles = {records: '任务记录', settings: '设置', memory: '记忆', knowledge: '知识库', overview: '使用指引', tools: '工具中心'};
     $('workspace-title').textContent = titles[name] || $('analysis-title').textContent;
   }
   function saveFile(value, filename) {
@@ -566,18 +557,22 @@ window.Workbench = (() => {
     $('report-expand').setAttribute('aria-pressed', String(expanded)); $('report-expand').textContent = expanded ? '收起' : '展开';
   }
   $('report-expand').onclick = () => expandReport(!document.body.classList.contains('inspector-expanded'));
-  $('sidebar-toggle').onclick = () => $('sidebar-toggle').setAttribute('aria-expanded', String(document.body.classList.toggle('sidebar-open')));
   $('conversation-id').onchange = safe(() => {
     const id = $('conversation-id').value;
     $('conversation-id').value = selected;
     return id ? select(id) : newAnalysis();
   });
   for (const id of ['task-complexity', 'task-goal', 'task-effort']) $(id).addEventListener('change', () => { taskControlsDirty = true; });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') { inspector(false); document.body.classList.add('report-dismissed'); document.body.classList.remove('sidebar-open'); $('sidebar-toggle').setAttribute('aria-expanded', 'false'); } });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') { inspector(false); document.body.classList.add('report-dismissed'); } });
   document.addEventListener('click', event => {
-    if (!event.target.closest?.('[data-desktop-mode]') && !$('session-menu').contains(event.target)) $('session-menu').open = false;
+    const menu = $('session-menu');
+    if (menu.open && !menu.contains(event.target)) {
+      menu.open = false;
+      if (menu.contains(document.activeElement) || document.activeElement === document.body) {
+        window.ConsoleNavigation.focusEntry(menu.querySelector('summary'));
+      }
+    }
   });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') $('session-menu').open = false; });
   function persist() {
     if (!ready) return;
     saveDraft(); rememberPosition();

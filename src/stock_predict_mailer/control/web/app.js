@@ -1,38 +1,77 @@
 /* Stock-Predict-Mailer · 预测分析控制台 */
 /* ---------- theme ---------- */
-/* One preference drives both the topbar orb and the settings radios: 浅色 / 深色 /
-   跟随系统. The choice is stored locally per browser; the rendered attribute is
-   always a concrete light|dark so the stylesheet keeps a single contract, and the
-   system preference is re-read only while the stored choice is 跟随系统. */
+/* The settings store a preference. The button and stylesheet use its resolved theme. */
 const THEME_KEY = 'stock_predict_mailer.console.theme';
 const THEME_MODES = ['light', 'dark', 'system'];
 const DEFAULT_THEME = 'light';
 const THEME_LABELS = {light: '浅色', dark: '深色'};
 const SYSTEM_THEME = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 const THEME_MOTION = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+const THEME_DURATION = 1740;
+const themeToggle = document.getElementById('theme-toggle');
+const themeBodies = ['moon', 'sun'].map(body => themeToggle?.querySelector(`[data-body="${body}"]`));
 let themeMode = DEFAULT_THEME;
+let themeFlight = [];
 
 function systemTheme() { return SYSTEM_THEME && SYSTEM_THEME.matches ? 'dark' : 'light'; }
 function resolvedTheme() { return themeMode === 'system' ? systemTheme() : themeMode; }
-function themeName(mode) { return mode === 'system' ? '跟随系统' : `固定${THEME_LABELS[mode]}`; }
+function oppositeTheme(theme) { return theme === 'dark' ? 'light' : 'dark'; }
 
-/* The orb is the only quick switch, so it carries two facts at once: its material
-   shows the theme in effect (a pale orb on the graphite page, a deep one on the
-   light page) and its label names the stored choice plus what a press would give. */
 function syncThemeButton(theme) {
-  const button = document.getElementById('theme-toggle');
-  if (!button) return;
-  const next = THEME_MODES[(THEME_MODES.indexOf(themeMode) + 1) % THEME_MODES.length];
+  if (!themeToggle) return;
+  const next = THEME_LABELS[oppositeTheme(theme)];
   const current = themeMode === 'system' ? `跟随系统（当前${THEME_LABELS[theme]}）` : `${THEME_LABELS[theme]}主题`;
-  button.setAttribute('aria-label', `界面主题：${current}。按下切换为${themeName(next)}。`);
-  button.title = `界面主题：${current}｜点击切换为${themeName(next)}`;
+  themeToggle.dataset.state = theme;
+  themeToggle.setAttribute('aria-label', `界面主题：${current}。按下切换为${next}。`);
+}
+
+function themeOrbit(side, spin, rising) {
+  return Array.from({length: 31}, (_, step) => {
+    const offset = step / 30;
+    const progress = rising ? Math.max(0, (offset - .36) / .64) : Math.min(1, offset / .65);
+    // Rising bodies overshoot the centre slightly before settling.
+    const travel = rising ? -2.4 * (progress - 1) ** 3 - 1.4 * (progress - 1) ** 2 : progress ** 3;
+    const angle = travel * Math.PI / 2;
+    const x = side * 115 * Math.sin(angle), y = 115 * (1 - Math.cos(angle));
+    const opacity = rising ? Math.min(1, progress / .3) : Math.min(1, (1 - progress) / .45);
+    return {offset, opacity, transform: `translate(${x}%, ${y}%) rotate(${side * spin * travel}deg) scale(${rising ? 1 - .28 * travel : 1})`};
+  });
+}
+
+function clearThemeFlight() {
+  const animations = themeFlight;
+  themeFlight = [];
+  animations.forEach(animation => animation.cancel());
+}
+
+function animateTheme(theme) {
+  if (THEME_MOTION?.matches) return;
+  if (!themeBodies.every(body => typeof body?.animate === 'function')) return;
+  if (themeFlight.some(animation => animation.playState === 'finished')) clearThemeFlight();
+  if (themeFlight.length) {
+    themeFlight.forEach(animation => animation.reverse());
+    return;
+  }
+  const flight = themeBodies.map((body, index) => body.animate(
+    themeOrbit(index === 0 ? -1 : 1, index === 0 ? 25 : 120, index === 0 ? theme === 'dark' : theme === 'light'),
+    {duration: THEME_DURATION, fill: 'both'},
+  ));
+  themeFlight = flight;
+  flight[0].onfinish = () => {
+    if (themeFlight === flight && flight[0].playState === 'finished') clearThemeFlight();
+  };
 }
 
 function applyTheme(mode, options) {
-  const {persist = false, announce = false} = options || {};
+  const {persist = false, announce = false, animate = true} = options || {};
   themeMode = THEME_MODES.includes(mode) ? mode : DEFAULT_THEME;
   const theme = resolvedTheme();
   const root = document.documentElement;
+  const changed = root.dataset.theme !== theme;
+  if (changed) {
+    if (animate) animateTheme(theme);
+    root.classList.add('theme-switching');
+  }
   root.dataset.theme = theme;
   root.dataset.themeMode = themeMode;
   document.querySelectorAll('[data-theme-choice]').forEach(choice => {
@@ -42,6 +81,11 @@ function applyTheme(mode, options) {
     choice.closest('.theme-option')?.classList.toggle('is-selected', selected);
   });
   syncThemeButton(theme);
+  if (changed) {
+    // Apply the new colors before restoring normal hover and focus transitions.
+    root.getBoundingClientRect();
+    root.classList.remove('theme-switching');
+  }
   const note = document.getElementById('theme-effective');
   if (note) {
     note.textContent = themeMode === 'system'
@@ -59,38 +103,14 @@ function applyTheme(mode, options) {
   }
 }
 
-const themeToggle = document.getElementById('theme-toggle');
-if (themeToggle) {
-  themeToggle.addEventListener('click', () => {
-    const next = THEME_MODES[(THEME_MODES.indexOf(themeMode) + 1) % THEME_MODES.length];
-    applyTheme(next, {persist: true, announce: true});
-  });
-  /* The eyes lean toward the pointer while it is over the orb; under reduced
-     motion they stay centred. Offsets stay under two pixels, so it reads as calm. */
-  const orb = themeToggle.querySelector('.theme-orb');
-  const gaze = (x, y) => {
-    if (!orb) return;
-    orb.style.setProperty('--gaze-x', `${x.toFixed(2)}px`);
-    orb.style.setProperty('--gaze-y', `${y.toFixed(2)}px`);
-  };
-  themeToggle.addEventListener('pointermove', event => {
-    if (!orb || (THEME_MOTION && THEME_MOTION.matches)) return;
-    const rect = orb.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const clamp = value => Math.max(-1, Math.min(1, value));
-    gaze(clamp((event.clientX - (rect.left + rect.width / 2)) / (rect.width / 2)) * 1.4,
-      clamp((event.clientY - (rect.top + rect.height / 2)) / (rect.height / 2)) * 1.2);
-  });
-  themeToggle.addEventListener('pointerleave', () => gaze(0, 0));
-  themeToggle.addEventListener('blur', () => gaze(0, 0));
-}
+themeToggle?.addEventListener('click', () => applyTheme(oppositeTheme(resolvedTheme()), {persist: true, announce: true}));
 
 document.querySelectorAll('[data-theme-choice]').forEach(choice => {
   const pick = () => applyTheme(choice.dataset.themeChoice, {persist: true, announce: true});
   if (choice.tagName === 'INPUT') choice.addEventListener('change', pick);
   else choice.addEventListener('click', pick);
 });
-try { applyTheme(localStorage.getItem(THEME_KEY)); } catch (_) { applyTheme(DEFAULT_THEME); }
+try { applyTheme(localStorage.getItem(THEME_KEY), {animate: false}); } catch (_) { applyTheme(DEFAULT_THEME, {animate: false}); }
 /* Follow the OS only while the user asked us to; an explicit choice wins. */
 const followSystem = () => { if (themeMode === 'system') applyTheme('system', {announce: true}); };
 if (SYSTEM_THEME) {
@@ -99,28 +119,9 @@ if (SYSTEM_THEME) {
 }
 window.addEventListener('storage', event => { if (event.key === THEME_KEY) applyTheme(event.newValue); });
 
-/* Occasional blink, so the orb reads as alive without drawing attention. Paused
-   for reduced motion and for hidden tabs; the eyes stay put when it is skipped. */
-(function startOrbBlink() {
-  const orb = document.querySelector('.theme-orb');
-  if (!orb) return;
-  let timer = 0;
-  const schedule = () => {
-    clearTimeout(timer);
-    orb.classList.remove('is-blinking');
-    if ((THEME_MOTION && THEME_MOTION.matches) || document.visibilityState === 'hidden') return;
-    timer = setTimeout(() => {
-      orb.classList.add('is-blinking');
-      timer = setTimeout(() => { orb.classList.remove('is-blinking'); schedule(); }, 140);
-    }, 4800 + Math.random() * 5200);
-  };
-  schedule();
-  if (THEME_MOTION) {
-    if (THEME_MOTION.addEventListener) THEME_MOTION.addEventListener('change', schedule);
-    else if (THEME_MOTION.addListener) THEME_MOTION.addListener(schedule);
-  }
-  document.addEventListener('visibilitychange', schedule);
-})();
+THEME_MOTION?.addEventListener?.('change', event => {
+  if (event.matches) clearThemeFlight();
+});
 const $ = id => document.getElementById(id);
 let csrf = '', profiles = [], servers = [], endpoints = [], settings = null, currentTask = null;
 let taskControlsDirty = false;
@@ -388,13 +389,13 @@ const fmt = value => {
 
 /* ---------- views ---------- */
 function showView(name) {
+  AccountMenu.close();
   const previous = document.body.dataset.view;
   if (previous === 'records' && name !== previous) window.DesktopRecords?.remember();
   document.querySelectorAll('[data-view-pane]').forEach(el => { el.hidden = el.dataset.viewPane !== name; });
-  document.querySelectorAll('.nav [data-view]').forEach(el => el.classList.toggle('active', el.dataset.view === name));
-  if (location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name);
   window.scrollTo({top: 0});
   window.Workbench?.view(name);
+  window.ConsoleNavigation?.viewChanged(name);
   if (name === 'overview') window.ConsoleGuide?.load();
   if (name === 'records') window.DesktopRecords?.view(previous !== name);
   window.ToolsCenter?.view(name);
@@ -406,7 +407,177 @@ function showPanel(id) {
     el.classList.toggle('active', selected);
     el.setAttribute('aria-pressed', String(selected));
   });
+  window.ConsoleNavigation?.panelChanged(id);
 }
+
+const AccountMenu = (() => {
+  const trigger = $('account-toggle'), menu = $('account-menu');
+  const items = [...menu.querySelectorAll('[role="menuitem"]')];
+  const editor = $('account-profile'), form = editor.querySelector('form');
+  const file = form.querySelector('input[type="file"]'), save = form.querySelector('[type="submit"]');
+  const remove = $('account-remove'), dismiss = $('account-profile-close'), status = $('account-profile-status');
+  const preview = form.querySelector('.account-face');
+  const opened = () => menu.matches(':popover-open');
+  let profile, profileKey, pending, fetchError, draft, busy;
+
+  function draw(face, name, avatar) {
+    const [image, initial, icon] = face.children;
+    initial.textContent = name?.match(/[\p{L}\p{N}]/u)?.[0].toLocaleUpperCase() || '';
+    initial.hidden = !initial.textContent;
+    icon.toggleAttribute('hidden', !initial.hidden);
+    image.hidden = true;
+    image.onload = () => { image.hidden = false; initial.hidden = true; icon.setAttribute('hidden', ''); };
+    image.onerror = () => {
+      image.hidden = true;
+      initial.hidden = !initial.textContent;
+      icon.toggleAttribute('hidden', !initial.hidden);
+    };
+    if (avatar) {
+      const source = `data:${avatar.mime};base64,${avatar.data}`;
+      if (image.src !== source) image.src = source;
+      if (image.currentSrc === source && image.naturalWidth) image.onload();
+    } else image.removeAttribute('src');
+  }
+  function refresh() {
+    const key = memoryKey;
+    if (key === profileKey && (profile || pending)) return pending || Promise.resolve(profile);
+    if (editor.open && key !== profileKey) editor.close();
+    profileKey = key;
+    profile = fetchError = pending = null;
+    draw(trigger);
+    if (!key) return Promise.resolve(null);
+    const request = api('memory/profile', 'GET', undefined, AbortSignal.timeout(8000), {key}).then(value => {
+      if (pending !== request) return null;
+      profile = value;
+      draw(trigger, value.name, value.avatar);
+      return value;
+    }).catch(error => {
+      if (pending === request) fetchError = error.status === 404 ? '请重启本机控制台以启用个人资料。' : error.message;
+      return null;
+    }).finally(() => { if (pending === request) pending = null; });
+    return pending = request;
+  }
+  function position() {
+    if (!opened()) return;
+    window.ConsoleNavigation.placePopup(menu, trigger, 'end');
+  }
+  function open(index = 0) {
+    window.ConsoleNavigation.hideTooltip();
+    $('session-menu').open = false;
+    if (!opened()) menu.showPopover({source: trigger});
+    position();
+    trigger.setAttribute('aria-expanded', 'true');
+    items[index].focus({preventScroll: true});
+  }
+  function close(restore = false) {
+    if (opened()) menu.hidePopover();
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restore) trigger.focus({preventScroll: true});
+  }
+  trigger.onclick = event => { event.preventDefault(); opened() ? close(true) : open(); };
+  trigger.onkeydown = event => {
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    open(event.key === 'ArrowDown' ? 0 : items.length - 1);
+  };
+  menu.addEventListener('toggle', () => {
+    trigger.setAttribute('aria-expanded', String(opened()));
+    if (!opened() && document.activeElement === document.body && !trigger.closest('[inert]')) trigger.focus({preventScroll: true});
+  });
+  menu.onkeydown = event => {
+    if (event.key === 'Tab') { close(true); return; }
+    const index = items.indexOf(document.activeElement);
+    const next = {ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    items[(next + items.length) % items.length].focus();
+  };
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && opened()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close(true);
+    }
+  }, true);
+  window.addEventListener('resize', position);
+  window.visualViewport?.addEventListener('resize', position);
+  window.visualViewport?.addEventListener('scroll', position);
+
+  const current = key => editor.open && key === memoryKey;
+  const visibleAvatar = () => draft === undefined ? profile?.avatar : draft;
+  function renderEditor(message = '') {
+    draw(preview, profile?.name, visibleAvatar());
+    $('account-name').textContent = profile?.name || '本机用户';
+    status.textContent = message;
+    file.disabled = busy || !profile;
+    save.disabled = busy || draft === undefined;
+    remove.disabled = busy || !visibleAvatar();
+    dismiss.disabled = busy;
+  }
+  async function showProfile() {
+    const key = memoryKey, request = refresh();
+    draft = undefined; busy = !profile; file.value = '';
+    renderEditor(busy ? '正在读取个人资料…' : '');
+    editor.showModal();
+    await request;
+    if (!current(key)) return;
+    busy = false;
+    renderEditor(profile ? '' : fetchError || '当前工作区身份尚未就绪。');
+  }
+  file.onchange = async () => {
+    const image = file.files[0], key = memoryKey;
+    if (!image) return;
+    file.value = '';
+    if (!file.accept.split(',').includes(image.type) || image.size > 512 * 1024) {
+      renderEditor('请选择不超过 512 KiB 的 PNG、JPEG 或 WebP 图片。');
+      return;
+    }
+    busy = true; renderEditor('正在读取图片…');
+    let message;
+    try {
+      const url = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(image);
+      });
+      const candidate = new Image(); candidate.src = url;
+      await candidate.decode();
+      if (current(key)) draft = {mime: image.type, data: url.split(',')[1]};
+      message = '已生成预览，请保存头像。';
+    } catch (_) { message = '无法读取这张图片，请换一张重试。'; }
+    if (current(key)) { busy = false; renderEditor(message); }
+  };
+  remove.onclick = () => {
+    draft = profile.avatar ? null : undefined;
+    renderEditor(draft === null ? '保存后移除头像。' : '已清除预览。');
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const key = memoryKey;
+    busy = true; renderEditor('正在保存头像…');
+    let message;
+    try {
+      const value = await api('memory/profile', 'PUT', {avatar: draft}, AbortSignal.timeout(8000), {key});
+      if (!current(key)) return;
+      profile = value; draft = undefined;
+      draw(trigger, value.name, value.avatar);
+      message = value.avatar ? '头像已保存。' : '头像已移除。';
+    } catch (error) { message = '保存失败。' + error.message; }
+    if (current(key)) { busy = false; renderEditor(message); }
+  };
+  dismiss.onclick = () => editor.close();
+  editor.oncancel = event => { if (busy) event.preventDefault(); };
+  const exit = $('account-exit');
+  editor.onclose = exit.onclose = () => window.ConsoleNavigation.focusEntry(trigger);
+  const settingsPage = panel => window.ConsoleNavigation.navigate('settings', {panel, focus: true});
+  const guidePage = () => window.ConsoleNavigation.navigate('overview', {focus: true});
+  const entries = [showProfile, () => settingsPage('models'), () => settingsPage('appearance'), guidePage, () => exit.showModal()];
+  items.forEach((item, index) => { item.onclick = () => { close(); entries[index](); }; });
+  return {close, refresh};
+})();
+
 function openToolsFallback(kind, cause) {
   const titles = {mcp: '添加 MCP 服务请求', custom: '创建自定义工具', plugin: '添加插件'};
   const dialog = document.createElement('dialog');
@@ -459,7 +630,6 @@ globalThis.openToolsAction = function openToolsAction(kind) {
   } catch (error) { return openToolsFallback(kind, error); }
   return openToolsFallback(kind);
 };
-document.querySelectorAll('.nav [data-view]').forEach(el => { el.onclick = () => showView(el.dataset.view); });
 document.querySelectorAll('.subnav [data-panel]').forEach(el => { el.onclick = () => showPanel(el.dataset.panel); });
 document.addEventListener('click', event => {
   const goto = event.target.closest('[data-goto]');
@@ -2018,7 +2188,6 @@ function recordRow(task) {
 }
 function openRecord(task) {
   if (task.metadata?.workflow?.flow?.id && window.WorkflowChat) return window.WorkflowChat.openTask(task);
-  if (taskMode(task) === 'professional') window.WorkflowChat?.showCanvas();
   return window.Workbench?.record(task);
 }
 function displayTask(task) {
@@ -2057,18 +2226,12 @@ $('record-query').oninput = () => {
     if (document.readyState === 'loading' || document.readyState === 'interactive') {
       await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, {once:true}));
     }
-    const initial = location.hash.replace('#', '');
     await ensureBrowserMemory().catch(() => { /* The memory page shows the status and recovery action. */ });
+    AccountMenu.refresh();
     await refresh().catch(error => notice(error.message, true));
     await window.Workbench?.init();
     window.WorkflowChat?.init();
-    const view = initial === 'mcp' ? 'tools' : ['overview', 'analysis', 'records', 'settings', 'memory', 'knowledge', 'tools'].includes(initial) ? initial : 'analysis';
-    showView(view);
-    const panel = {models: 'models', collab: 'settings'}[initial];
-    if (panel) {
-      showView('settings');
-      showPanel(panel);
-    }
+    window.ConsoleNavigation.restore();
   } catch (error) {
     notice(error.message, true);
   }

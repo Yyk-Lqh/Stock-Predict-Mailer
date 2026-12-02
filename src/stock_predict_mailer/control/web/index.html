@@ -8,34 +8,133 @@
 </head>
 <body>
 
-<header class="topbar" id="sidebar">
-  <a class="wordmark" href="#"><span class="wordmark-name">Stock-Predict-Mailer</span><i>预测分析控制台</i></a>
-  <nav class="nav" aria-label="主导航">
-    <button type="button" id="new-analysis" class="new-analysis">＋ 新建分析</button>
-    <button type="button" data-view="analysis" class="active">分析工作台</button>
-    <button type="button" data-view="knowledge">知识库</button>
-    <button type="button" data-view="records">任务记录</button>
-    <button type="button" data-view="overview">使用引导</button>
-    <button type="button" data-view="settings">设置</button>
-    <button type="button" data-view="tools">工具中心</button>
-    <button type="button" data-view="memory">记忆</button>
+<div class="rail-mobile-header">
+  <button type="button" id="sidebar-toggle" class="rail-button" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m-3-11v6"/></svg>
+  </button>
+  <div class="rail-brand"><span class="wordmark-name">Stock-Predict-Mailer</span></div>
+</div>
+<div id="rail-backdrop" aria-hidden="true"></div>
+<header class="site-rail" id="sidebar">
+  <nav class="nav rail-nav" aria-label="主导航">
+    <div class="rail-group" id="rail-primary">
+      <button type="button" id="new-analysis" class="rail-button new-analysis" aria-label="新建分析">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button type="button" class="rail-button" data-view="analysis" aria-label="分析工作台">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20h-6v-6H9v6H3z"/></svg>
+      </button>
+      <button type="button" class="rail-button" data-view="knowledge" aria-label="知识库">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v13m0-13C9 4 6 4 3 5v13c3-1 6-1 9 1m0-13c3-2 6-2 9-1v13c-3-1-6-1-9 1"/></svg>
+      </button>
+      <button type="button" class="rail-button" data-view="records" aria-label="任务记录">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg>
+      </button>
+      <details class="sidebar-history" id="session-menu">
+        <summary class="rail-button" aria-label="分析会话">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15a2 2 0 0 1-2 2h-7l-4 3v-3H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2zM8 9h8m-8 4h5"/></svg>
+        </summary>
+        <div class="session-menu-content"><div class="section-head"><span class="eyebrow">分析会话</span><button id="sessions-refresh" type="button" class="btn tiny" aria-label="刷新会话">刷新</button></div><div id="sidebar-sessions"></div><button id="sessions-more" type="button" class="btn tiny" hidden>更早的会话</button></div>
+      </details>
+    </div>
+    <div class="rail-group" id="rail-tools">
+      <button type="button" class="rail-button" data-view="tools" aria-label="工具中心">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7 17 10l3-3a5 5 0 0 1-6.5 6.5l-6.2 6.2a2.1 2.1 0 0 1-3-3l6.2-6.2A5 5 0 0 1 17 4z"/></svg>
+      </button>
+      <button type="button" class="rail-button" data-view="memory" aria-label="记忆">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9v11h14V9m-9 4h4"/><rect x="3" y="4" width="18" height="5" rx="1"/></svg>
+      </button>
+    </div>
+    <div class="rail-group" id="rail-modes" role="group" aria-label="分析模式">
+      <button type="button" class="rail-button" data-desktop-mode="hall" aria-label="普通模式" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M8 21h8m-4-4v4m-4-8 3-3 2 2 3-4"/></svg>
+      </button>
+      <button type="button" class="rail-button" data-desktop-mode="focus" aria-label="专业模式" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg>
+      </button>
+    </div>
+    <div class="rail-group" id="rail-professional" hidden>
+      <button type="button" class="rail-button" id="workflow-chat-nav" aria-label="流程对话" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v7l4-2h8a2 2 0 0 0 2-2m3-2v9l-3-2h-6a2 2 0 0 1-2-2"/></svg>
+      </button>
+      <button type="button" class="rail-button" id="workflow-canvas-nav" aria-label="流程目录" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4m-6 4v-4h12v4"/></svg>
+      </button>
+    </div>
   </nav>
-  <button type="button" id="theme-toggle" class="theme-toggle" aria-label="界面主题：浅色主题。按下切换为固定深色。" title="界面主题：浅色主题｜点击切换为固定深色">
-    <span class="theme-orb" aria-hidden="true"><i class="theme-orb-eye"></i><i class="theme-orb-eye"></i></span>
+  <div class="rail-preferences">
+  <button type="button" id="theme-toggle" class="rail-button theme-toggle" data-slot="theme-toggle" data-state="light" aria-label="界面主题：浅色主题。按下切换为深色。" data-rail-label="界面主题">
+    <span class="theme-sky" data-sky="night" aria-hidden="true">
+      <svg viewBox="0 0 40 40" width="100%" height="100%" fill="#fff">
+        <circle cx="9.6" cy="8.8" r="1.6"/><circle cx="26.4" cy="6.4" r="1.2"/>
+        <circle cx="32" cy="16.8" r="1.8"/><circle cx="15.2" cy="23.2" r="1.1"/>
+        <circle cx="23.2" cy="29.6" r="1.4"/><circle cx="5.6" cy="28.8" r="1.2"/>
+      </svg>
+    </span>
+    <span class="theme-sky" data-sky="day" aria-hidden="true"></span>
+    <span class="theme-body" data-body="moon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6.5 6.5 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>
+      </svg>
+    </span>
+    <span class="theme-body" data-body="sun" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>
+      </svg>
+    </span>
   </button>
   <p id="theme-status" class="sr-only" role="status" aria-live="polite"></p>
-  <details class="sidebar-history" id="session-menu"><summary>分析会话</summary><div class="session-menu-content"><div class="section-head"><span class="eyebrow">分析会话</span><button id="sessions-refresh" type="button" class="btn tiny" aria-label="刷新会话">刷新</button></div><div id="sidebar-sessions"></div><button id="sessions-more" type="button" class="btn tiny" hidden>更早的会话</button></div></details>
-  <span class="meta">本机工作区 <span id="workspace-health">正在连接</span></span>
+  <span class="sr-only" id="workspace-health">正在连接</span>
+  <button type="button" id="account-toggle" class="rail-button account-face" popovertarget="account-menu" aria-haspopup="menu" aria-controls="account-menu" aria-expanded="false" aria-label="打开账号菜单" data-rail-label="账号菜单">
+    <img alt="" hidden><span hidden></span>
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path id="account-person" d="M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 20a8 6 0 0 1 16 0"/></svg>
+  </button>
+  <div id="account-menu" class="canvas-context-menu" popover="auto" role="menu" aria-label="账号菜单">
+    <button type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#account-person"/></svg>个人资料</button>
+    <button type="button" id="account-settings" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h6m4 0h6M4 17h10m4 0h2M10 4v6m4 4v6"/></svg>设置</button>
+    <button type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 15a8 8 0 1 1-11-11 7 7 0 0 0 11 11Z"/></svg>个性化</button>
+    <button type="button" id="account-guide" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.2 1.8c-1 .8-1.7 1.2-1.7 2.7m0 3h.01"/></svg>使用指引</button>
+    <hr role="separator">
+    <button type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 5H5v14h6m-1-7h10m-4-4 4 4-4 4"/></svg>退出登入</button>
+  </div>
+  </div>
 </header>
+<div id="rail-tooltip" popover="manual" aria-hidden="true"></div>
 
-<div class="workspace-bar"><button id="sidebar-toggle" type="button" class="btn quiet" aria-controls="sidebar" aria-expanded="false">☰ <span>导航</span></button><span id="workspace-title">新建分析</span><span class="workspace-label">预测分析工作台</span></div>
+<dialog id="account-profile" class="plugin-dialog account-dialog" aria-labelledby="account-profile-title">
+  <form class="stack">
+    <h2 id="account-profile-title">个人资料</h2>
+    <div class="actions">
+      <span class="account-face" aria-hidden="true"><img alt="" hidden><span hidden></span><svg viewBox="0 0 24 24"><use href="#account-person"/></svg></span>
+      <strong id="account-name">本机用户</strong>
+    </div>
+    <label class="field"><span>选择头像图片</span><input type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="account-image-hint"></label>
+    <small id="account-image-hint" class="hint">PNG、JPEG 或 WebP，最大 512 KiB。</small>
+    <p id="account-profile-status" class="hint" role="status"></p>
+    <div class="actions">
+      <button type="submit" class="btn primary" disabled>保存头像</button>
+      <button type="button" id="account-remove" class="btn" disabled>移除头像</button>
+      <button type="button" id="account-profile-close" class="btn">关闭</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="account-exit" class="plugin-dialog account-dialog" aria-labelledby="account-exit-title">
+  <form method="dialog" class="stack">
+    <h2 id="account-exit-title">退出登入</h2>
+    <p>当前使用自动恢复的本机工作区身份。独立登录和退出需要账号登录服务。关闭此页后，重新打开仍会恢复当前工作区。</p>
+    <div class="actions"><button type="submit" class="btn primary">知道了</button></div>
+  </form>
+</dialog>
 
-<main class="wrap">
+<div class="workspace-bar"><span id="workspace-title">新建分析</span><span class="workspace-label">预测分析工作台</span></div>
+
+<main class="wrap" id="main-content" tabindex="-1">
   <div id="notice" role="status" aria-live="polite" hidden></div>
 
   <section class="view" data-view-pane="overview">
     <div class="page-head guide-start">
-      <div><h1>使用引导</h1><p id="guide-readiness" class="hint" role="status">正在读取运行配置…</p></div>
+      <div><h1 id="guide-heading" tabindex="-1">使用指引</h1><p id="guide-readiness" class="hint" role="status">正在读取运行配置…</p></div>
       <div class="actions">
         <button type="button" class="btn primary" id="start-analysis">开始一次分析</button>
         <button type="button" class="btn" id="try-sample">用示例预测试一遍</button>
@@ -311,7 +410,7 @@
       <input id="record-query" type="search" aria-label="搜索任务" autocomplete="off" maxlength="128" placeholder="标的、任务、流程或错误码">
     </div>
 
-    <p id="desktop-record-scope" class="hint">搜索和筛选覆盖当前工作区内有权访问的全部任务记录。</p>
+    <p id="desktop-record-scope" class="hint">搜索和筛选覆盖当前模式内有权访问的任务记录。</p>
     <div id="record-list" class="task-list"></div>
     <div class="actions mt-16" id="record-more-wrap" hidden>
       <button type="button" id="record-more" class="btn tiny">载入更早的记录</button>
@@ -331,7 +430,7 @@
 
   <section class="view" data-view-pane="settings" hidden>
     <div class="page-head">
-      <h1>设置</h1>
+      <h1 id="settings-heading" tabindex="-1">设置</h1>
     </div>
 
     <div class="subnav" role="group" aria-label="设置分类">
@@ -615,6 +714,6 @@
 </aside>
 
 <script src="/app.js" defer></script>
-<script src="/memory.js?v=20261126-workflow-chat" defer></script>
+<script src="/memory.js?v=left-navigation" defer></script>
 </body>
 </html>

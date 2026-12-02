@@ -8,6 +8,7 @@ window.WorkflowChat = (() => {
     failed:'失败', skipped:'已跳过', canceled:'已取消', degraded:'已降级', waiting:'等待执行', needs_input:'等待用户处理'};
   const reachedStates = new Set(['running', 'needs_input', 'completed', 'degraded', 'failed', 'canceled']);
   const flows = new Map(), workspaces = new Map(), runs = new Map(), articles = new Map();
+  const surfaces = new Set(['directory', 'chat', 'canvas']);
   const canvasSaves = new Set();
   const replyTargets = new WeakMap(), reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let root, directoryRoot, shortcut, canvasShortcut, current = '', fields = {}, timer, catalogRequest, identity = '', failedCatalog = '';
@@ -95,8 +96,22 @@ window.WorkflowChat = (() => {
     if (active()) renderFeedback();
     return request.promise;
   }
-  function setSurface(value) { write('surface', value); syncView(); }
-  function showDirectory() { if (AnalysisMode.active() !== mode) return; write('surface', 'directory'); syncView(); loadCatalog(); }
+  function surface() {
+    const saved = read('surface');
+    return surfaces.has(saved) ? saved : 'directory';
+  }
+  function navigate(value) {
+    if (AnalysisMode.active() !== mode || !surfaces.has(value)) return false;
+    write('surface', value);
+    syncView();
+    if (value === 'directory') loadCatalog();
+    if (value === 'canvas') window.DesktopWorkbench?.checkWorkflow();
+    return true;
+  }
+  function setSurface(value) {
+    if (navigate(value)) window.ConsoleNavigation?.workflowChanged(value);
+  }
+  function showDirectory() { setSurface('directory'); }
   function flowImage(item) {
     const image = item?.image;
     return image?.mime && image?.data ? 'data:' + image.mime + ';base64,' + image.data : '';
@@ -218,10 +233,11 @@ window.WorkflowChat = (() => {
   }
   function syncView() {
     if (!root) return;
-    const professional = AnalysisMode.active() === mode && document.body.dataset.view === 'analysis';
-    const surface = read('surface') || 'directory';
-    const show = professional && surface === 'chat';
-    const showDirectory = professional && surface === 'directory';
+    const professional = AnalysisMode.active() === mode;
+    const onAnalysis = professional && document.body.dataset.view === 'analysis';
+    const selectedSurface = surface();
+    const show = onAnalysis && selectedSurface === 'chat';
+    const showDirectory = onAnalysis && selectedSurface === 'directory';
     const changed = identity !== memoryKey;
     if (changed) {
       stopSpeech(); closeContextMenu();
@@ -231,11 +247,14 @@ window.WorkflowChat = (() => {
       for (const dialog of document.querySelectorAll('.workflow-chat-dialog[open]')) dialog.close();
     }
     if (menuAnchor && !(show && root.contains(menuAnchor) || showDirectory && directoryRoot.contains(menuAnchor))) closeContextMenu();
-    document.body.classList.toggle('workflow-mobile-canvas', professional && surface === 'canvas');
+    const canvas = onAnalysis && selectedSurface === 'canvas';
+    const wasCanvas = document.body.classList.contains('workflow-mobile-canvas');
+    document.body.classList.toggle('workflow-mobile-canvas', canvas);
     shortcut.hidden = !professional;
-    shortcut.setAttribute('aria-pressed', String(show));
     canvasShortcut.hidden = !professional;
-    canvasShortcut.setAttribute('aria-pressed', String(showDirectory));
+    $('rail-professional').hidden = !professional;
+    if (canvas && (!wasCanvas || changed)) window.DesktopWorkbench?.resumeWorkspace();
+    if (wasCanvas && !canvas) window.DesktopWorkbench?.closeDialogs();
     if (!changed && show === !root.hidden && showDirectory === !directoryRoot.hidden) return;
     if (!show) stopSpeech();
     root.hidden = !show;
@@ -258,7 +277,6 @@ window.WorkflowChat = (() => {
       if (active()) renderFeedback(); return;
     }
     setSurface('canvas');
-    window.DesktopWorkbench?.checkWorkflow();
     if (matchMedia('(max-width: 760px)').matches) requestAnimationFrame(window.DesktopWorkbench.fitCanvas);
     return true;
   }
@@ -1185,9 +1203,7 @@ window.WorkflowChat = (() => {
 
   async function openTask(task) {
     const id = task.metadata.workflow.flow.id;
-    window.DesktopWorkbench.setMode('focus');
-    showView('analysis');
-    setSurface('chat');
+    window.ConsoleNavigation.navigate('workflow-chat');
     const context = scope();
     await loadCatalog();
     if (!AnalysisMode.current(context) || !active()) return;
@@ -1342,6 +1358,7 @@ window.WorkflowChat = (() => {
     document.querySelector('[data-view-pane="analysis"]').prepend(root);
     directoryRoot = mk('section', 'workflow-catalog');
     directoryRoot.hidden = true;
+    directoryRoot.tabIndex = -1;
     directoryRoot.setAttribute('aria-label', '流程目录');
     directoryRoot.innerHTML = '<main class="wfcat-main"><p class="wfcat-status hint" role="status"></p><div class="wfcat-grid"></div></main>';
     contextMenu = mk('div', 'canvas-context-menu wfcat-context-menu');
@@ -1350,11 +1367,8 @@ window.WorkflowChat = (() => {
     window.addEventListener('resize', closeContextMenu);
     document.addEventListener('scroll', closeContextMenu, true);
     document.querySelector('[data-view-pane="analysis"]').prepend(directoryRoot);
-    shortcut = button('流程对话', () => setSurface('chat'), 'wfchat-nav');
-    shortcut.id = 'workflow-chat-nav';
-    canvasShortcut = button('流程目录', showDirectory, 'wfchat-nav');
-    canvasShortcut.id = 'workflow-canvas-nav';
-    document.querySelector('.nav')?.append(shortcut, canvasShortcut);
+    shortcut = $('workflow-chat-nav');
+    canvasShortcut = $('workflow-canvas-nav');
     el('choose').onclick = choose;
     el('edit').onclick = () => enterCanvas(flow());
     el('resume').onclick = () => send();
@@ -1381,6 +1395,6 @@ window.WorkflowChat = (() => {
     window.addEventListener('pagehide', () => { if (active()) persist(); });
     syncView();
   }
-  return {init, syncView, saveCanvas, openTask, openDefinition, showTaskReport, hasResearchReport, downloadResearchReport,
-    showCanvas:() => {setSurface('canvas');window.DesktopWorkbench?.checkWorkflow();}, showDirectory};
+  return {init, syncView, navigate, surface, saveCanvas, openTask, openDefinition, showTaskReport, hasResearchReport,
+    downloadResearchReport, showCanvas:() => setSurface('canvas'), showDirectory};
 })();

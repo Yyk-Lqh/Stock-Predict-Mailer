@@ -296,7 +296,7 @@ window.PonyOffice = (() => {
     const matrix=svg.getScreenCTM();if(!matrix||matrix.a<=0||matrix.d<=0)return;
     const left=innerWidth<=760?12:16,bottom=innerWidth<=760?8:20;
     const edge=document.getElementById('analysis-composer')?.getBoundingClientRect().bottom||innerHeight-bottom;
-    const x=(left-matrix.e)/matrix.a,y=(edge-matrix.f)/matrix.d-PonyDoor.frame.height;
+    const x=(office.getBoundingClientRect().left+left-matrix.e)/matrix.a,y=(edge-matrix.f)/matrix.d-PonyDoor.frame.height;
     floor.relocateDoor(x,y);
     const transform=`translate(${x} ${y})`;door.setAttribute('transform',transform);frontDoor.setAttribute('transform',transform);
     svg.querySelector('#pony-portal-clip path').setAttribute('d',`M${x+8} ${y+6}H${x+74}V${y+122}H${x+8}ZM${x+80} 0H960V${Math.max(700,y+128)}H${x+80}Z`);

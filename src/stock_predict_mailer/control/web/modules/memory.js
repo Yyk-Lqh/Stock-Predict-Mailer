@@ -69,6 +69,7 @@ async function useMemoryKey(key) {
   const previous = memoryKey;
   memoryKey = key;
   try {
+    AccountMenu.refresh();
     await refreshMemory();
     currentTask = null;
     $('conversation-id').value = '';

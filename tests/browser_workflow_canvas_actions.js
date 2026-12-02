@@ -54,14 +54,20 @@
     right(board(),area(.994,.992));
     const rect=menu().getBoundingClientRect();
     assert(rect.right<=canvas.right+1&&rect.bottom<=canvas.bottom+1&&rect.width>0,'Menu is clipped');
+    keys(document.activeElement,'Escape');
+    focus();keys(board(),'F10',{shiftKey:true});
+    assert(!menu().hidden && menu().contains(document.activeElement),'Keyboard did not open or focus the menu');
     const first=document.activeElement;keys(first,'ArrowDown');
     assert(document.activeElement!==first,'Arrow key did not move in the menu');
-    keys(document.activeElement,'Escape');assert(menu().hidden,'Escape did not close the menu');
+    keys(document.activeElement,'Escape');assert(menu().hidden && document.activeElement===board(),'Escape did not close the menu and return focus');
+    const edge=board().querySelector('[data-edge-id]');
+    edge.focus();keys(edge,'Enter');
+    assert(document.activeElement.dataset.edgeId===edge.dataset.edgeId,'Redrawing the selected connection lost keyboard focus');
     tool('note').click();
     const formats=board().querySelector('.canvas-note-tools').getBoundingClientRect();
     assert(formats.width>0&&formats.right<=canvas.right+1&&formats.bottom<=canvas.bottom+1,'Annotation toolbar is clipped');
     keys(body(),'Escape');
-    return {width:innerWidth,menu:true,toolbar:true};
+    return {width:innerWidth,menu:true,toolbar:true,edgeFocus:true};
   };
   window.canvasQA={stage:'starting'};
   (async()=>{

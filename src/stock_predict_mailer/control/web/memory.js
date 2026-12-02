@@ -10620,6 +10620,7 @@ window.DesktopWorkbench = (() => {
   function renderEdges(movedId) {
     const layer = $('desktop-workflow-edge-paths');
     if (!layer) return;
+    const focused=layer.contains(document.activeElement) && document.activeElement.dataset.edgeId;
     const paths = [];
     for (const edge of shownGraph().edges) {
       if (movedId && edge.source !== movedId && edge.target !== movedId) continue;
@@ -10657,7 +10658,10 @@ window.DesktopWorkbench = (() => {
       }
       paths.push(group);
     }
-    if (!movedId) layer.replaceChildren(...paths);
+    if (!movedId) {
+      layer.replaceChildren(...paths);
+      if(focused)(layer.querySelector(`[data-edge-id="${CSS.escape(focused)}"]`) || $('desktop-workflow-canvas')).focus({preventScroll:true});
+    }
     positionEdgeInsertButtons(layer);
     markIssues();
   }

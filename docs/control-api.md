@@ -124,6 +124,7 @@ JSON-RPC 错误 -32600 请求不合法、-32601 未支持方法、-32602 参数�
 - GET `/api/conversations/{id}?before=N&limit=20`：messages 按时间正序展示本页，next_before 非空时继续读取更早消息；before 为排他的 seq，limit 1..100，默认最后20条。
 - GET `/api/{memory|conversations}?before=N&limit=100`：分页响应 `{items,next_before}`，limit 1..100，before 是排他的存储游标。没有查询参数时保留旧版数组响应。会话列表分页按创建存储顺序，不保证 updated 排序。
 - DELETE `/api/conversations/{id}`：删除消息、摘要/检查点、待写记忆；运行中的会话返回 BUSY，先取消任务。已写长期记忆保留并可单独删除；任务归属绑定保留，删除会话不会公开私人报告。GET `/api/conversations/{id}/export` 返回完整消息 JSON（id/messages）；DELETE `/api/memory/access` 撤销当前访问密钥，运行中的私人任务会返回 BUSY。撤销不等于删除资料，不返回新密钥；应先完成导出和清理。pending 队列分页已补齐，见下节。
+- `GET /api/memory/profile` 返回当前访问密钥对应的只读本机身份名称和头像。使用 `PUT` 提交 `{"avatar":{"mime":"image/png","data":"…"}}` 保存头像，传入 `{"avatar":null}` 移除。头像按所有者加密保存，接受最大 512 KiB 的 PNG、JPEG 和 WebP。修改需要同源会话和 CSRF。
 
 任务字段补全：prediction/context（无会话首次必需 prediction）；complexity=auto/simple/complex；notify=false、recipient=null、depth=0；reasoning_effort=null（继承默认五档）；chart_data=null；goal=overview/risk/comparison；conversation_id=null；message 最多4000字符；constraints 最多12项；report_format=null/brief/standard；remember 最多10个 MemoryEntry；fresh_context=false；knowledge_query 最多4000字符；knowledge_to_model=false。未知字段拒绝，知识检索需会话与私有密钥。不是上游任意JSON的透传口。
 

@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from base64 import b64encode
 from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -674,6 +675,37 @@ class ConsoleAPITests(unittest.TestCase):
             self.assertTrue(created.json()["key"] != legacy_key)
             separate = other.get("/api/conversations", headers={"X-Memory-Key": created.json()["key"]})
             self.assertEqual(separate.json(), [])
+
+    def test_account_profile_is_private_validated_and_removable(self):
+        path = "/api/memory/profile"
+        self.assertEqual(self.client.get(path).status_code, 403)
+        first = self.client.post("/api/memory/access").json()
+        owner = {"X-Memory-Key": first["key"]}
+        profile = self.client.get(path, headers=owner).json()
+        self.assertTrue(profile["name"].startswith("本机用户"))
+        self.assertIsNone(profile["avatar"])
+        data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEYQAAAAASUVORK5CYII="
+        avatar = {"mime": "image/png", "data": data}
+        refused = self.client.put(path, headers={**owner, "X-CSRF-Token": ""}, json={"avatar": avatar})
+        self.assertEqual(refused.status_code, 403)
+        saved = self.client.put(path, headers=owner, json={"avatar": avatar})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json(), {**profile, "avatar": avatar})
+        with self.server.store.db() as con:
+            ciphertext, = con.execute("SELECT body FROM state WHERE id=?", ("account_profile:" + first["owner"],)).fetchone()
+        self.assertNotIn(data, ciphertext)
+        for invalid in ({"mime": "image/jpeg", "data": data},
+                        {"mime": [], "data": data},
+                        {"mime": "image/png", "data": b64encode(b"x" * (512 * 1024 + 1)).decode()}):
+            self.assertEqual(self.client.put(path, headers=owner, json={"avatar": invalid}).status_code, 400)
+        self.assertEqual(self.client.put(path, headers=owner, json={"name": "another name"}).status_code, 400)
+        other = self.client.post("/api/memory/access").json()["key"]
+        separate = self.client.get(path, headers={"X-Memory-Key": other}).json()
+        self.assertNotEqual(separate["name"], profile["name"])
+        self.assertIsNone(separate["avatar"])
+        self.assertEqual(self.client.get(path, headers=owner).json(), saved.json())
+        self.assertEqual(self.client.put(path, headers=owner, json={"avatar": None}).json(), profile)
+        self.assertEqual(self.client.get(path, headers=owner).json(), profile)
 
     def test_disconnected_client_response_closes_without_second_response(self):
         for error in (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):

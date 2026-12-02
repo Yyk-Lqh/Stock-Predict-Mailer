@@ -5,7 +5,7 @@
  window.__mailRecipientsCheck={state:'running'};
  const wait=async fn=>{for(let i=0;i<250;i++){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error('Timed out');};
  await wait(()=>window.MailRecipients&&window.PonyOffice);
- document.querySelector('.nav [data-view=analysis]').click();
+ document.querySelector('.rail-nav [data-view=analysis]').click();
  $('new-analysis').click();await wait(()=>$('conversation-id').value&&!$('new-analysis').disabled);
  $('try-sample').click();await wait(()=>!$('try-sample').disabled&&$('task-data').value.includes('console-mock'));
  const emails=['first@example.invalid','second@example.invalid'];

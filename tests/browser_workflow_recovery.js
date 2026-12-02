@@ -41,7 +41,7 @@
     if (saved) {
       await wait(() => action(article(saved.run), '确认并继续'), 'Reload without the local index did not restore confirmation');
       if (!ui('send').disabled) throw Error('Another run was permitted while the restored run waited');
-      document.querySelector('.nav [data-view="records"]').click();
+      document.querySelector('.rail-nav [data-view="records"]').click();
       const row = await wait(() => $('record-list').querySelector('[data-task-id="' + saved.run + '"]'), 'Active task record missing');
       row.click();
       (await wait(() => action($('record-detail'), '打开流程运行'), 'Task record entry missing')).click();

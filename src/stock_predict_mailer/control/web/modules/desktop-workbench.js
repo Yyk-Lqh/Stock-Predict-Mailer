@@ -3222,7 +3222,7 @@ window.DesktopWorkbench = (() => {
     actions.append(makeButton('关闭',()=>dialog.close()));
     const isCurrent=()=>dialog.open && AnalysisMode.current(scope) && definition?.id===flow.id && definition?.revision===flow.revision;
     const entry=NodeUI.startConfig(flow.graph)?.[kind];
-    const key=crypto.randomUUID();
+    const tested=new Map();
     const signed=kind!=='schedule', github=kind==='integration';
     const currentEvent=github && entry?(entry.event || 'push'):null;
     let testInput;
@@ -3288,8 +3288,10 @@ window.DesktopWorkbench = (() => {
         dialog.close();await openRecordedRun(flow.id,data.last_task);
       });
       if(entry)action('测试触发',async()=>{
-        const body={key,revision:flow.revision};
-        if(signed)body.payload=JSON.parse(testInput.value);
+        const payload=signed?JSON.parse(testInput.value):undefined, signature=JSON.stringify(payload);
+        const key=tested.get(signature)||crypto.randomUUID();
+        tested.set(signature,key);
+        const body={key,revision:flow.revision,payload};
         const task=await api(path+'/test','POST',body,undefined,scope);
         if(isCurrent()){dialog.close();await openRecordedRun(flow.id,task.id);}
       });

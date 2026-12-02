@@ -64,8 +64,27 @@
     const secret=await wait(()=>dialog()?.querySelector('[data-webhook-secret]')?.value,'New credential missing');
     const url=dialog().textContent.match(/http:\/\/127\.0\.0\.1:18809\/api\/workflow-hooks\/[a-f0-9]{32}/)?.[0];
     assert(url,'Endpoint URL missing');
-    set(dialog().querySelector('textarea'),'{"message":"手动测试","parameters":{}}');press(dialog(),'测试触发');
-    await wait(()=>output().includes('Webhook 测试')&&output().includes('手动测试'),'Console test result missing');
+    const originalFetch=window.fetch, attempts=[];
+    window.fetch=async (path, options)=>{
+      const response=await originalFetch(path,options);
+      if(options?.method==='POST'&&String(path).endsWith('/webhook/test')){
+        attempts.push({key:JSON.parse(options.body).key, response:await response.clone().json()});
+        if(attempts.length<3)throw Error('测试响应断开');
+      }
+      return response;
+    };
+    try {
+      set(dialog().querySelector('textarea'),'{"message":"手动测试","parameters":{}}');press(dialog(),'测试触发');
+      await wait(()=>dialog()?.textContent.includes('测试响应断开')&&button(dialog(),'测试触发'),'First disconnected test did not recover');
+      set(dialog().querySelector('textarea'),'{ "message": "手动测试", "parameters": {} }');press(dialog(),'测试触发');
+      await wait(()=>attempts.length===2&&button(dialog(),'测试触发'),'Identical test retry did not recover');
+      assert(attempts[0].key===attempts[1].key&&attempts[0].response.id===attempts[1].response.id,
+        'Retry after losing a response duplicated a test run');
+      set(dialog().querySelector('textarea'),'{"message":"修改后再测","parameters":{}}');press(dialog(),'测试触发');
+      await wait(()=>output().includes('Webhook 测试')&&output().includes('修改后再测'),'Changed test payload did not execute');
+      assert(attempts[2].key!==attempts[0].key&&attempts[2].response.id!==attempts[0].response.id,
+        'Changed test payload reused a previously accepted test run');
+    } finally { window.fetch=originalFetch; }
     const body='{"message":"签名事件","parameters":{}}', event='browser-event';
     const accepted=await signAndPost(url,secret,event,body);
     assert(accepted.status===202,'Signed request returned '+accepted.status);

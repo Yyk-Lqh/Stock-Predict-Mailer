@@ -8782,7 +8782,7 @@ window.WorkflowNodeUI = (() => {
           ids.add(item.id);
         }
       }
-      return {prompt,fields:fieldValues,wait_seconds,actions:specs,channel,...(config.dialog?{dialog:config.dialog}:{})};
+      return {prompt,fields:fieldValues,wait_seconds,actions:specs,channel,...(cfg.dialog?{dialog:cfg.dialog}:{})};
     }
     return read;
   }

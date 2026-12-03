@@ -47,6 +47,15 @@ from .workflow_webhook import BODY_LIMIT as WEBHOOK_BODY_LIMIT
 from .workflow_webhook import WorkflowWebhook
 
 STATIC = Path(__file__).with_name("web")
+CONSOLE_ASSETS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/memory.js": ("memory.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    **{f"/theme-{name}.png": (f"theme-{name}.png", "image/png")
+       for name in ("blue-gradient", "lavender-grid", "yellow-glow", "purple-grid", "candy-stripes", "mist-type",
+                    "ocean-glow", "rose-glow", "lime-mint", "pastel-cloud", "blue-sky", "pool-drift")},
+}
 BROWSER_MEMORY_MAX_AGE = 365 * 24 * 60 * 60
 
 
@@ -248,14 +257,12 @@ def make_server(root, port=8767, master_key=None, market=None):
                     if path.startswith(trigger.path):
                         self.webhook(method, path, trigger)
                         return
-                if method == "GET" and path in ("/", "/app.js", "/memory.js", "/style.css"):
+                if method == "GET" and path in CONSOLE_ASSETS:
                     # Check Host/Origin even before minting a local session.
                     allowed = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
                     if self.headers.get("Host") not in allowed or self.headers.get("Origin") not in (None, *("http://" + a for a in allowed)):
                         raise ServiceError("FORBIDDEN", "仅允许本机同源访问")
-                    filename = "index.html" if path == "/" else path[1:]
-                    content_type = ("text/javascript" if filename.endswith(".js") else
-                                    "text/css" if filename.endswith(".css") else "text/html") + "; charset=utf-8"
+                    filename, content_type = CONSOLE_ASSETS[path]
                     self.output((STATIC / filename).read_bytes(), content_type=content_type, cookie=path == "/")
                     return
                 self.guard(method != "GET", a2a=path.startswith("/a2a/") or path == "/.well-known/agent-card.json")

@@ -225,6 +225,10 @@ window.DesktopRecords = (() => {
     const mail=entry.mail||info.mail;
     text(detailHost,'h3','邮件回执','mt-16');
     text(detailHost,'p',mail?[MAIL_STATE[mail.status]||mail.status,mail.id,mail.error?.message].filter(Boolean).join(' · '):info.notify?'当前没有投递回执。':'本轮未请求邮件。','hint');
+    if(mail?.deliveries?.length){
+      const addresses=document.createElement('ul');detailHost.append(addresses);
+      for(const receipt of mail.deliveries)text(addresses,'li',`${receipt.recipient} · ${MAIL_STATE[receipt.status]||receipt.status}`);
+    }
     text(detailHost,'h3','执行过程','mt-16');
     const timeline=document.createElement('ol');timeline.className='record-events';timeline.tabIndex=-1;detailHost.append(timeline);
     for(const event of entry.events.values()){

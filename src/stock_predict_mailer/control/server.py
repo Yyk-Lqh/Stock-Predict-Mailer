@@ -50,6 +50,34 @@ STATIC = Path(__file__).with_name("web")
 BROWSER_MEMORY_MAX_AGE = 365 * 24 * 60 * 60
 
 
+def live_mail_receipt(store, saved):
+    deliveries = saved.get("deliveries") or [saved]
+    if not any(item.get("id") for item in deliveries):
+        return saved
+    service = MailService(store.root, store.settings()["mail"])
+
+    def refresh(item):
+        if not (mail_id := item.get("id")):
+            return item
+        try:
+            return {**item, **service.public(service.get(mail_id))}
+        except ServiceError as exc:
+            if exc.code != "INVALID_INPUT":
+                raise
+        with store.db() as con:
+            exists = con.execute("SELECT 1 FROM sqlite_master WHERE name='mcp_mail'").fetchone()
+            marker = con.execute("SELECT status FROM mcp_mail WHERE id=?", (mail_id,)).fetchone() if exists else None
+        if marker:
+            return {**item, "status": "uncertain" if marker[0] == "sending" else marker[0]}
+        return item
+
+    current = [refresh(item) for item in deliveries]
+    if not saved.get("deliveries"):
+        return current[0]
+    states = {item["status"] for item in current}
+    return {**saved, "status": next(iter(states)) if len(states) == 1 else "partial", "deliveries": current}
+
+
 def make_server(root, port=8767, master_key=None, market=None):
     store = Store(root, master_key)
     engine = Orchestrator(store)
@@ -706,19 +734,7 @@ def make_server(root, port=8767, master_key=None, market=None):
                             self.output(result["analysis"])
                         else:
                             mail = saved_receipt(result, task.get("metadata", {}).get("workflow")) or {"status": "not_requested"}
-                            if mail.get("id"):
-                                service = MailService(store.root, store.settings()["mail"])
-                                try:
-                                    mail = service.public(service.get(mail["id"]))
-                                except ServiceError as exc:
-                                    if exc.code != "INVALID_INPUT":
-                                        raise
-                                    with store.db() as con:
-                                        exists = con.execute("SELECT 1 FROM sqlite_master WHERE name='mcp_mail'").fetchone()
-                                        marker = con.execute("SELECT status FROM mcp_mail WHERE id=?", (mail["id"],)).fetchone() if exists else None
-                                    if marker:
-                                        mail = {"id": mail["id"], "status": "uncertain" if marker[0] == "sending" else marker[0]}
-                            self.output(mail)
+                            self.output(live_mail_receipt(store, mail))
                     elif method == "POST" and len(parts) == 5 and parts[3:] == ["mail", "resolve"]:
                         task = store.task(parts[2])
                         require_mode(task_mode(task), self.request_mode(write=True))

@@ -98,7 +98,7 @@
       return 'SMTP and MCP config saved, file simulation selected';
     },
     async appearance(){
-      press(settingsPane(),'外观');
+      ConsoleNavigation.navigate('personalization');
       for(const theme of ['dark','light','system']){
         setTheme(theme);assert(document.documentElement.dataset.themeMode===theme,'Theme did not apply: '+theme);
       }

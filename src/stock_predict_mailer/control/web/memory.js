@@ -14256,21 +14256,22 @@ window.DesktopReport = (() => {
     const changed = task?.id !== value.id;
     if (changed) { setReading(false); overview = false; }
     restoreOriginal(); task = value;
-    if (!desktop.matches) return;
     ensureTools();
-    tools.hidden = !analysis() && !(task.status.state === 'failed' && originRecord?.task === task.id);
-    tools.querySelector('.desktop-report-modes').hidden = !analysis();
-    tools.querySelector('.desktop-report-copy').hidden = !analysis();
-    tools.querySelector('.desktop-report-back').hidden = originRecord?.task !== task.id;
-    if (analysis()) renderOverview();
+    const readingTools = desktop.matches && Boolean(analysis());
+    const canReturn = originRecord?.task === task.id;
+    tools.hidden = !readingTools && !canReturn;
+    tools.querySelector('.desktop-report-modes').hidden = !readingTools;
+    tools.querySelector('.desktop-report-copy').hidden = !readingTools;
+    tools.querySelector('.desktop-report-back').hidden = !canReturn;
+    if (readingTools) renderOverview();
     setOverview(overview); syncExpand();
   }
   function install() {
     if (!desktop.matches) {
       setReading(false); restoreOriginal(); overview = false;
       document.body.classList.remove('desktop-report-overview');
-      if (tools) tools.hidden = true;
       if (header?.isConnected) { header.before(heading, tabs); header.remove(); }
+      if (task) render(task);
       syncExpand(); return;
     }
     if (!header) {
@@ -14287,7 +14288,7 @@ window.DesktopReport = (() => {
   }
   $('record-list').addEventListener('click', event => {
     const row = event.target.closest('.task-row');
-    if (desktop.matches && row) originRecord = {task: row.dataset.taskId, scroll: window.scrollY};
+    if (row) originRecord = {task: row.dataset.taskId, scroll: window.scrollY};
   }, true);
   report.addEventListener('click', event => {
     if (!desktop.matches) return;

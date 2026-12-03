@@ -1582,7 +1582,11 @@ function renderReport(task) {
     host.append(note);
     return;
   }
-  if (!result) return;
+  if (!result) {
+    if (task.status.state === 'canceled') text(host, 'p', '任务已取消。可在工作进度查看已执行步骤，或修改资料后重新提交。', 'hint');
+    if (task.status.state === 'completed') text(host, 'p', '此记录没有可读取的报告。可在工作进度核对执行记录。', 'hint');
+    return;
+  }
   if (result.workflow_debug || !result.analysis) {
     text(host, 'pre', JSON.stringify(result.workflow_debug ? result.summary : result, null, 2));
     return;
@@ -1777,9 +1781,12 @@ function renderReport(task) {
         actions.append(action(label, async () => {
           if (!window.confirm(`${label}？这只会更新回执状态，不会重发邮件。`)) return;
           const scope = AnalysisMode.capture();
-          await api(`tasks/${task.id}/mail/resolve`, 'POST', {delivered}, undefined, {...scope, mode: taskMode(task)});
+          const context = {...scope, mode: taskMode(task)};
+          await api(`tasks/${task.id}/mail/resolve`, 'POST', {delivered}, undefined, context);
           if (!AnalysisMode.current(scope) || currentTask !== task.id) return;
-          showTask(await api('tasks/' + task.id));
+          const updated = await api('tasks/' + task.id, 'GET', undefined, undefined, context);
+          if (!AnalysisMode.current(scope) || currentTask !== task.id) return;
+          showTask(updated);
           notice('回执状态已更新。');
         }));
       }

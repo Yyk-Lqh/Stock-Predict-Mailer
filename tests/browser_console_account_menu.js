@@ -7,6 +7,8 @@
   const status = $('account-profile-status'), file = editor.querySelector('[type="file"]');
   const save = editor.querySelector('[type="submit"]'), message = '头像已保存。';
   const search = $('settings-search'), panel = name => $('settings-nav').querySelector(`[data-panel="${name}"]`);
+  const fieldResults = $('settings-field-results');
+  const fieldMatch = id => fieldResults.querySelector(`button[data-setting-field="${id}"]`);
   const key = 'test-account-avatar-reload';
   const opened = () => menu.matches(':popover-open');
   const assert = (test, failure) => { if (!test) throw Error(failure); };
@@ -31,6 +33,14 @@
   const validImage = () => !image.hidden && image.naturalWidth === 80 && image.naturalHeight === 40;
   const dayRows = () => [...$('profile-day-list').querySelectorAll('.task-row')];
   const selectMode = mode => document.querySelector(`#rail-modes [data-desktop-mode="${mode}"]`).click();
+  function searchSettings(query) {
+    search.focus({preventScroll: true});
+    search.value = query;
+    search.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+  function searchKey(key, options = {}) {
+    search.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...options}));
+  }
   function selectDay(day) {
     const picker = $('profile-day-picker');
     picker.value = day;
@@ -217,13 +227,17 @@
     assert(!opened(), 'Page navigation did not close the menu');
     choose(1);
     assert(document.body.dataset.view === 'settings' && $('settings-heading') === document.activeElement, 'Settings target did not receive focus');
-    search.value = 'SMTP';
-    search.dispatchEvent(new Event('input', {bubbles: true}));
+    searchSettings('SMTP');
     assert(!panel('delivery').hidden && panel('models').hidden, 'Search did not match the mail category keyword');
-    search.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+    searchKey('Enter');
     assert($('mail-transport').checkVisibility() && panel('delivery').getAttribute('aria-current') === 'location', 'Search did not select the mail category');
-    search.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    searchKey('Escape');
     assert(!panel('models').hidden && search.value === '', 'Escape did not clear search');
+    searchSettings('不存在的设置 7d93');
+    assert(fieldResults.hidden && !$('settings-search-empty').hidden, 'An unmatched query did not show the empty state');
+    searchKey('Escape');
+    assert(search.value === '' && $('settings-search-empty').hidden && !panel('models').hidden,
+      'Escape did not restore the category list after an unmatched query');
     const temperature = $('global-temperature'), initialValue = temperature.value;
     const limit = $('limit-max_calls'), initialLimit = limit.value;
     panel('limits').click();
@@ -238,6 +252,58 @@
     panel('settings').click();
     temperature.value = '0.4';
     temperature.dispatchEvent(new Event('input', {bubbles: true}));
+    searchSettings('费用预算');
+    const budget = fieldMatch('limit-budget_usd');
+    assert(budget?.checkVisibility() && budget.textContent.includes('费用预算') && budget.textContent.includes('运行边界'),
+      'Fee budget did not match its label and category');
+    searchKey('Enter', {isComposing: true});
+    assert(document.activeElement === search && budget.checkVisibility() &&
+      panel('settings').getAttribute('aria-current') === 'location', 'IME Enter activated a field prematurely');
+    budget.click();
+    assert(document.activeElement === $('limit-budget_usd') && fieldResults.hidden && search.value === '' &&
+      temperature.value === '0.4' && settingsDirty, 'Budget lookup lost focus or changed the settings draft');
+
+    const modelTimeout = $('model-timeout'), advancedModel = modelTimeout.closest('details');
+    assert(advancedModel, 'The model timeout was not in the advanced settings');
+    advancedModel.open = false;
+    searchSettings('超时（秒）');
+    assert(fieldMatch('model-timeout')?.checkVisibility(), 'The collapsed model timeout was not searchable');
+    searchKey('Enter');
+    assert(advancedModel.open && document.activeElement === modelTimeout &&
+      panel('models').getAttribute('aria-current') === 'location' && fieldResults.hidden,
+      'Enter did not expand and focus the advanced model timeout');
+
+    const guidance = $('settings-search-location'), provider = $('model-provider');
+    assert(provider.value === 'mock', 'The model search fixture must start with Mock');
+    searchSettings('输出单价');
+    assert(fieldMatch('model-price-out')?.checkVisibility(), 'The second price input in a shared label was not searchable');
+    searchKey('Enter');
+    assert(document.activeElement === provider && provider.value === 'mock' && guidance.textContent.includes('OpenAI'),
+      'Locating a remote-only field changed its model provider');
+    provider.value = 'openai_compatible';
+    provider.dispatchEvent(new Event('change', {bubbles: true}));
+    searchSettings('输出单价');
+    searchKey('Enter');
+    assert(document.activeElement === $('model-price-out') && guidance.hidden, 'Enabled output price did not receive focus');
+    provider.value = 'mock';
+    provider.dispatchEvent(new Event('change', {bubbles: true}));
+
+    const transport = $('mail-transport'), host = $('mail-host');
+    assert(transport.value === 'file', 'The conditional search fixture must start with file transport');
+    searchSettings('SMTP 主机');
+    assert(fieldMatch(host.id)?.checkVisibility(), 'The unavailable SMTP host did not match');
+    searchKey('Enter');
+    assert(transport.value === 'file' && document.activeElement === transport && host.disabled &&
+      guidance.checkVisibility() && guidance.textContent.includes('SMTP') && fieldResults.hidden,
+      'Searching for a disabled SMTP host changed transport or skipped the condition');
+    transport.value = 'smtp';
+    transport.dispatchEvent(new Event('change', {bubbles: true}));
+    searchSettings('SMTP 主机');
+    fieldMatch(host.id).click();
+    assert(document.activeElement === host && transport.value === 'smtp' && guidance.hidden &&
+      fieldResults.hidden && temperature.value === '0.4', 'The enabled SMTP host did not receive focus or retain the draft');
+    transport.value = 'file';
+    transport.dispatchEvent(new Event('change', {bubbles: true}));
     panel('delivery').click();
     assert(!temperature.checkVisibility() && temperature.value === '0.4', 'Settings category switch discarded the draft');
     $('settings-form').requestSubmit();

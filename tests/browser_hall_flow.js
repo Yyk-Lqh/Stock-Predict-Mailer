@@ -5,7 +5,9 @@
   const wait=async fn=>{for(let i=0;i<220;i++){if(await fn())return;await new Promise(resolve=>setTimeout(resolve,100));}throw Error('Timed out');};
   await wait(()=>window.PonyOffice?.hall&&window.AnalysisInput);document.querySelector('.rail-nav [data-view=analysis]').click();
   const hall=PonyOffice.hall;
-  assert(hall.data.market.demo&&document.querySelector('.market-mode').textContent.includes('演示'),'unconnected wall identifies demo');
+  assert(!hall.data.market.demo&&!hall.data.market.quotes.length&&!hall.data.market.as_of&&
+    document.querySelector('.market-provenance').textContent.includes('未连接行情源'),
+    'Unconnected wall shows missing data without a fabricated quote or timestamp');
   document.querySelector('.market-ticker-toggle').click();assert(document.querySelector('.market-wall').classList.contains('ticker-paused'),'ticker pause');
   document.querySelector('.market-ticker-toggle').click();
   document.querySelector('.market-palette').click();assert(document.querySelector('.securities-hall').dataset.marketPalette==='international','alternate price palette');document.querySelector('.market-palette').click();

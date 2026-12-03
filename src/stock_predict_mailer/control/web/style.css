@@ -3511,29 +3511,29 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 }
 
 /* Account pages */
-.settings-page:not([hidden]) {
+:is(.settings-page, .personalization-page):not([hidden]) {
   display: grid; grid-template-columns: minmax(174px, 225px) minmax(0, 1fr);
   gap: clamp(20px, 2vw, 32px); align-items: start;
 }
-.settings-side {
+:is(.settings-side, .personalization-side) {
   position: sticky; top: calc(var(--navigation-height) + var(--workspace-height) + 18px);
   border-inline-end: 1px solid var(--rule) !important; padding-inline-end: 16px;
   max-height: calc(100dvh - var(--navigation-height) - var(--workspace-height) - 36px); overflow: auto;
 }
-.settings-side h1, .profile-top h1 { font-size: 23px; margin: 0 0 14px; }
+:is(.settings-side, .personalization-side) h1, .profile-top h1 { font-size: 23px; margin: 0 0 14px; }
 .settings-side input { width: 100%; min-width: 0; background: var(--surface-2); border: 1px solid var(--rule) !important; }
-.settings-page :is(h1,h2)[tabindex], #profile-heading { width: fit-content; }
-.settings-page :is(h1,h2)[tabindex]:focus-visible, #profile-heading:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+:is(.settings-page, .personalization-page) :is(h1,h2)[tabindex], #profile-heading { width: fit-content; }
+:is(.settings-page, .personalization-page) :is(h1,h2)[tabindex]:focus-visible, #profile-heading:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .settings-nav-group { margin-top: 20px; display: grid; gap: 3px; }
 .settings-nav-group > p { margin: 0 9px 4px; color: var(--ink-3); font-size: 12px; }
-.settings-nav button {
+.settings-nav button, .personalization-nav a {
   display: flex; align-items: center; justify-content: space-between; gap: 7px;
   min-height: 40px; padding: 7px 10px; border-radius: 8px;
   border: 0; background: transparent; color: var(--ink-2);
   text-align: start; cursor: pointer;
 }
-.settings-nav button:hover { background: var(--surface-2); color: var(--ink); }
-.settings-nav button.active { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+.settings-nav button:hover, .personalization-nav a:hover { background: var(--surface-2); color: var(--ink); }
+.settings-nav button.active, .personalization-nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
 #settings-field-results, #settings-field-matches { width: 100%; }
 .settings-nav .settings-field-match {
   display: grid; width: 100%; gap: 1px; margin: 2px 0;
@@ -3542,17 +3542,28 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 .settings-field-match small { color: var(--ink-2); }
 #settings-search-location { padding: 10px 12px; background: var(--accent-soft); border-radius: 8px; color: var(--ink); }
 .settings-content .settings-located:focus { outline: 2px solid var(--accent); outline-offset: 3px; }
-.settings-page-head {
+:is(.settings-page-head, .personalization-panel-head) {
   margin-bottom: 23px; padding-bottom: 18px; border-bottom: 1px solid var(--rule) !important;
 }
-.settings-page-head h2 { font-size: clamp(24px, 3vw, 32px); margin: 0 0 6px; }
+:is(.settings-page-head, .personalization-panel-head) h2 { font-size: clamp(24px, 3vw, 32px); margin: 0 0 6px; }
 #settings-panel-heading { scroll-margin-top: calc(var(--navigation-height) + var(--workspace-height) + 12px); }
-.settings-page-head p, .profile-activity-head p { margin: 0; }
+:is(.settings-page-head, .personalization-panel-head, .profile-activity-head) p { margin: 0; }
 .settings-content > .panel { margin: 0; min-width: 0; }
 .settings-content .setting-group { margin-top: 0; }
 .settings-content #settings-form > .submit-bar { margin-top: 12px; }
 .settings-content .desktop-settings-overview { border-top: 0 !important; padding-top: 0; }
 .settings-content .desktop-config-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.personalization-nav { display: grid; gap: 3px; }
+.personalization-nav a { text-decoration: none; overflow-wrap: anywhere; }
+.personalization-panel { min-width: 0; }
+.personalization-content {
+  padding: clamp(12px, 2.2vw, 24px); border: 1px solid var(--rule) !important; border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+}
+.personalization-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px 16px; }
+.personalization-controls p { margin: 0; }
+.personalization-content .theme-options { max-width: 1050px; }
 .settings-content .desktop-settings-draft { margin: 16px 0 8px; }
 .settings-content .desktop-settings-draft h3 { font-size: 14px; }
 
@@ -3800,7 +3811,7 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
   background: linear-gradient(180deg, #f4ffff80, #f4ffff48 28%, transparent 54%),
     radial-gradient(ellipse 48% 28% at 84% 78%, #baf8ff2e, transparent 90%);
 }
-:root[data-theme-mode="pool-drift"] body[data-view="settings"] :is(.settings-side, .settings-content) {
+:root[data-theme-mode="pool-drift"] :is(.settings-side, .settings-content, .personalization-side) {
   background: color-mix(in srgb, var(--surface) 81%, transparent); border-radius: 12px; padding: 16px;
 }
 :root[data-theme-mode="pool-drift"] :is([data-view-pane="records"], .knowledge-shell) { --ink-2: #223749; --ink-3: #304555; }
@@ -3882,11 +3893,12 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
   #profile-day-list .task-row { grid-template-columns: 88px minmax(0, 1fr) 88px max-content; }
 }
 @media (max-width: 760px) {
-  .settings-page:not([hidden]) { grid-template-columns: minmax(0, 1fr); gap: 22px; }
-  .settings-side { position: static; max-height: none; border: 0 !important; padding: 0; }
+  :is(.settings-page, .personalization-page):not([hidden]) { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  :is(.settings-side, .personalization-side) { position: static; max-height: none; border: 0 !important; padding: 0; }
   .settings-nav-group { display: flex; flex-wrap: wrap; align-items: center; margin-top: 10px; gap: 4px; }
   .settings-nav-group > p { flex-basis: 100%; margin: 2px 0; }
-  .settings-nav button { min-height: 37px; background: var(--surface-2); }
+  .personalization-nav { display: flex; flex-wrap: wrap; gap: 4px; }
+  .settings-nav button, .personalization-nav a { min-height: 37px; background: var(--surface-2); }
   .profile-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .profile-hero #profile-edit { grid-column: 1 / -1; justify-self: start; }
   .profile-day-picker { max-width: none; }

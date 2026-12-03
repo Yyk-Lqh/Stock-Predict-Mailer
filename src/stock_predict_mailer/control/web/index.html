@@ -124,7 +124,7 @@
   <div id="account-menu" class="canvas-context-menu" popover="auto" role="menu" aria-label="账号菜单">
     <button type="button" id="account-personal" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#account-person"/></svg>个人资料</button>
     <button type="button" id="account-settings" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h6m4 0h6M4 17h10m4 0h2M10 4v6m4 4v6"/></svg>设置</button>
-    <button type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 15a8 8 0 1 1-11-11 7 7 0 0 0 11 11Z"/></svg>个性化</button>
+    <button type="button" id="account-personalization" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 15a8 8 0 1 1-11-11 7 7 0 0 0 11 11Z"/></svg>个性化</button>
     <button type="button" id="account-guide" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.2 1.8c-1 .8-1.7 1.2-1.7 2.7m0 3h.01"/></svg>使用指引</button>
     <hr role="separator">
     <button type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 5H5v14h6m-1-7h10m-4-4 4 4-4 4"/></svg>退出登入</button>
@@ -604,9 +604,8 @@
       </section>
       <nav id="settings-nav" class="settings-nav" aria-label="设置分类">
         <div class="settings-nav-group">
-          <p>账号与界面</p>
+          <p>账号</p>
           <button type="button" data-console-link="profile" data-keywords="账号 头像 名称 昵称 任务活动">个人资料</button>
-          <button type="button" data-panel="appearance" data-summary="选择当前浏览器使用的主题。" data-keywords="个性化 界面 浅色 深色 主题">外观</button>
         </div>
         <div class="settings-nav-group">
           <p>分析配置</p>
@@ -799,11 +798,27 @@
       </form>
     </section>
 
-    <section id="appearance" class="panel" hidden>
-      <div class="setting-group">
-        <h2>全部主题</h2>
-        <p class="hint">主题设置保存在当前浏览器。</p>
-        <div class="theme-options" role="radiogroup" aria-label="界面主题">
+    </div>
+  </section>
+
+  <section id="appearance" class="view personalization-page" data-view-pane="personalization" aria-labelledby="personalization-heading" hidden>
+    <aside class="personalization-side">
+      <h1 id="personalization-heading" tabindex="-1">个性化</h1>
+      <nav id="personalization-nav" class="personalization-nav" aria-label="个性化分类">
+        <a href="#personalization" data-personalization-link="themes" aria-current="page">界面主题</a>
+      </nav>
+    </aside>
+    <section class="personalization-panel" data-personalization-panel="themes" aria-labelledby="personalization-themes">
+      <header class="personalization-panel-head">
+        <h2 id="personalization-themes" tabindex="-1">界面主题</h2>
+        <p class="hint">主题偏好保存在当前浏览器。</p>
+      </header>
+      <div class="personalization-content">
+        <div class="personalization-controls">
+          <p id="theme-effective" class="hint" role="status" aria-live="polite"></p>
+          <label class="theme-motion"><input type="checkbox" id="theme-motion" checked>播放背景动画</label>
+        </div>
+        <div class="theme-options" role="radiogroup" aria-labelledby="personalization-themes">
           <label class="theme-option">
             <input type="radio" name="theme-mode" value="light" data-theme-choice="light">
             <span class="theme-preview theme-preview-ui" data-preview="light" aria-hidden="true"><i></i></span>
@@ -880,26 +895,23 @@
             <strong>泳池漂流 · 动态</strong>
           </label>
           <label class="theme-option">
-              <input type="radio" name="theme-mode" value="flame-wave" data-theme-choice="flame-wave">
-              <span class="theme-preview" data-preview="flame-wave" aria-hidden="true"></span>
-              <strong>跃动火焰 · 动态</strong>
-            </label>
+            <input type="radio" name="theme-mode" value="flame-wave" data-theme-choice="flame-wave">
+            <span class="theme-preview" data-preview="flame-wave" aria-hidden="true"></span>
+            <strong>跃动火焰 · 动态</strong>
+          </label>
           <label class="theme-option">
-              <input type="radio" name="theme-mode" value="aurora-wash" data-theme-choice="aurora-wash">
-              <span class="theme-preview" data-preview="aurora-wash" aria-hidden="true"></span>
-              <strong>青暖流光 · 动态</strong>
-            </label>
+            <input type="radio" name="theme-mode" value="aurora-wash" data-theme-choice="aurora-wash">
+            <span class="theme-preview" data-preview="aurora-wash" aria-hidden="true"></span>
+            <strong>青暖流光 · 动态</strong>
+          </label>
           <label class="theme-option">
-              <input type="radio" name="theme-mode" value="ice-grid" data-theme-choice="ice-grid">
-              <span class="theme-preview" data-preview="ice-grid" aria-hidden="true"></span>
-              <strong>冰蓝网格 · 动态</strong>
-            </label>
+            <input type="radio" name="theme-mode" value="ice-grid" data-theme-choice="ice-grid">
+            <span class="theme-preview" data-preview="ice-grid" aria-hidden="true"></span>
+            <strong>冰蓝网格 · 动态</strong>
+          </label>
         </div>
-        <p id="theme-effective" class="hint mt-14" role="status" aria-live="polite"></p>
-        <label class="theme-motion"><input type="checkbox" id="theme-motion" checked>播放背景动画</label>
       </div>
     </section>
-    </div>
   </section>
 
   <section class="view" data-view-pane="memory" hidden>

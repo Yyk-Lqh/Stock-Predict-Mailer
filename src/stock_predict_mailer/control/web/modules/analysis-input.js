@@ -20,7 +20,7 @@ window.AnalysisInput = (() => {
   form.append(preferences);
   form.append($('task-data').closest('details'));
   panes.input.append(form);
-  panes.progress.append($('office-progress'));
+  panes.progress.append($('task-status'), $('office-progress'));
   panes.report.append($('report'), $('mail-live'));
   panes.report.append($('task-output').closest('details'));
   const dock = document.createElement('section'); dock.id = 'analysis-composer'; dock.setAttribute('aria-label', 'AI 分析对话栏');
@@ -129,7 +129,11 @@ window.AnalysisInput = (() => {
   });
   $('report-open').onclick = () => open('report'); $('office-show-output').onclick = () => open('progress');
   $('inspector-content').querySelector('#analysis-pane-progress').hidden = false;
-  for (const [name, pane] of Object.entries(panes)) { pane.hidden = name !== mode; $('analysis-tab-' + name).setAttribute('aria-selected', String(name === mode)); }
+  for (const [name, pane] of Object.entries(panes)) {
+    pane.hidden = name !== mode;
+    $('analysis-tab-' + name).setAttribute('aria-selected', String(name === mode));
+    $('analysis-tab-' + name).tabIndex = name === mode ? 0 : -1;
+  }
   document.querySelectorAll('.office-heading, .office-footnote, .office-floor-line, .office-floor-caption, .office-legend, .office-welcome').forEach(node => { node.hidden = true; node.setAttribute('display', 'none'); });
   document.querySelector('[data-view-pane="analysis"] .page-head').hidden = true;
   document.querySelector('.inspector-launch').hidden = true;

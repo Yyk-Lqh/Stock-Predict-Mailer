@@ -93,20 +93,33 @@ window.ConsoleGuide = (() => {
   };
   $('try-sample').onclick=async()=>{
     const button=$('try-sample');
-    if(draftReady().existing&&!confirm('保留当前普通模式草稿，并另开一个示例会话？'))return;
+    if(button.disabled)return;
+    const fromGuide=guideVisible();
+    if(!fromGuide&&document.body.dataset.view!=='analysis')return;
+    if(fromGuide&&draftReady().existing&&!confirm('保留当前普通模式草稿，并另开一个示例会话？'))return;
+    const current=profiles.find(item=>item.enabled&&item.id===AnalysisMode.model());
+    if(!fromGuide&&(window.AnalysisInput.currentPrediction()?.subject||current&&current.provider!=='mock')&&
+      !confirm('准备示例会为当前模式选择 Mock 模型，并替换本轮预测与事实。当前问题会保留。继续？'))return;
     button.disabled=true;
     try{
-      await normal();
-      if(!guideVisible()||AnalysisMode.active()!=='standard')return;
+      if(fromGuide)await normal();
+      if(fromGuide&&!guideVisible())return;
       const scope=AnalysisMode.capture();
-      const preferred=model();
+      if(scope.mode==='legacy')return;
+      const revision=window.Workbench.revision(scope.mode);
+      const preferred=profiles.find(item=>item.id===AnalysisMode.model());
       let mock=preferred?.enabled&&preferred.provider==='mock'?preferred:profiles.find(profile=>profile.enabled&&profile.provider==='mock');
       if(!mock){mock=await api('models','POST',{name:'Mock 分析模型',provider:'mock'});await refresh();}
-      if(!guideVisible()||!AnalysisMode.current(scope))return;
-      const cid=await window.Workbench.newAnalysis();
-      if(!cid||!AnalysisMode.current(scope)||$('conversation-id').value!==cid)return;
-      AnalysisMode.write('model',mock.id);
+      if(!AnalysisMode.current(scope)||revision!==window.Workbench.revision(scope.mode))return;
+      if(fromGuide){
+        if(!guideVisible())return;
+        const cid=await window.Workbench.newAnalysis();
+        if(!cid||!AnalysisMode.current(scope)||$('conversation-id').value!==cid)return;
+      }
+      if(document.body.dataset.view!=='analysis')return;
+      AnalysisMode.write('model',mock.id,scope);
       applySample();window.AnalysisInput?.update();draftSchedule();
+      $('conversation-message').focus();
       notice('已准备合成预测和 Mock 模型。提交后查看进度与报告。');
     }catch(error){notice(error.message,true);}
     finally{button.disabled=false;}

@@ -1,6 +1,5 @@
-/* Desktop session catalog. Selection/drafts stay in the original workbench. */
+/* Session catalog. Selection and drafts stay in the workbench. */
 window.DesktopSessions=(()=>{
-  const desktop=matchMedia('(min-width: 761px)');if(!desktop.matches)return;
   const host=$('sidebar-sessions'),rows=new Map(),deleted=new Set();let owner=memoryKey,epoch=0,items=[],cursor=null,pending=null,control=null,appendPending=false,refreshQueued=false,choose=null;
   const tools=document.createElement('div');tools.className='desktop-session-tools';
   const label=document.createElement('label');label.className='field';label.textContent='查找已加载会话';const search=document.createElement('input');search.id='desktop-session-query';search.type='search';search.placeholder='按标的或会话名称筛选';label.append(search);
@@ -48,5 +47,5 @@ window.DesktopSessions=(()=>{
     return pending;
   }
   search.oninput=()=>{AnalysisMode.write('session-filter',search.value);paint();};paint();
-  return {active:()=>desktop.matches,load,identityChanged,removed(id){deleted.add(id);items=items.filter(item=>item.id!==id);rows.delete(id);paint();}};
+  return {load,identityChanged,removed(id){deleted.add(id);items=items.filter(item=>item.id!==id);rows.delete(id);paint();}};
 })();

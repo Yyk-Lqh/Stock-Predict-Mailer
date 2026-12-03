@@ -894,12 +894,14 @@ class Orchestrator:
                 "execution": execution, "mail": mail, "report_path": str(folder / "report.html"), "knowledge": knowledge_result}
 
     async def notify_many(self, analysis, recipients, budget, progress, *, step="mail"):
+        # Keep the default notification hook callable with its original four arguments.
+        step_option = {"step": step} if step != "mail" else {}
         if len(recipients) == 1:
-            return await self.notify(analysis, recipients[0], budget, progress, step=step)
+            return await self.notify(analysis, recipients[0], budget, progress, **step_option)
         deliveries = []
         for recipient in recipients:
             try:
-                result = await self.notify(analysis, recipient, budget, progress, step=step)
+                result = await self.notify(analysis, recipient, budget, progress, **step_option)
             except ServiceError as exc:
                 result = {"status": "uncertain" if exc.code == "MAIL_UNCERTAIN" else "failed", "error": exc.code}
             deliveries.append({**result, "recipient": recipient})

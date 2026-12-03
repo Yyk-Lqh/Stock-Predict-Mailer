@@ -56,7 +56,7 @@ class GitHubTriggerTests(unittest.TestCase):
         return path, response.json()
 
     def send(self, hook, packet, *, event="delivery-1", kind="push", headers=None):
-        raw = json.dumps(packet, ensure_ascii=False).encode()
+        raw = json.dumps(packet).encode("ascii")
         signature = "sha256=" + hmac.digest(hook["secret"].encode(), raw, "sha256").hex()
         values = {"Content-Type": "application/json", "X-GitHub-Event": kind, "X-GitHub-Delivery": event,
                   "X-Hub-Signature-256": signature, **(headers or {})}
@@ -81,6 +81,7 @@ class GitHubTriggerTests(unittest.TestCase):
         self.assertEqual(self.send(hook, push(repository="demo/other")).json(), {"status": "ignored"})
         self.assertEqual(self.send(hook, push(branch="develop")).json(), {"status": "ignored"})
         self.assertEqual(self.send(hook, push(), kind="release").json(), {"status": "ignored"})
+        self.assertEqual(self.send(hook, push(branch="main" + chr(0xD83D))).status_code, 400)
         self.assertEqual(self.history(flow), [])
         ping = {"repository": {"id": 42, "full_name": "Demo/Project"}, "zen": "test",
                 "hook": {"events": ["push"]}}
@@ -216,6 +217,27 @@ class GitHubTriggerTests(unittest.TestCase):
         self.assertIsNone(self.client.get(path, headers=MODE).json()["verified_at"])
         push_run = self.send(hook, push(), event="new-push")
         self.assertEqual(self.output(push_run.json()["id"])["type"], "push")
+
+    def test_release_validates_display_text_before_recording_delivery(self):
+        self.access()
+        flow = self.save("Release Unicode 发布", release_graph())
+        _, hook = self.activate(flow)
+        for field in ("name", "tag_name"):
+            with self.subTest(field=field):
+                invalid = release()
+                invalid["release"][field] = "版本" + chr(0xD83D)
+                response = self.send(hook, invalid, kind="release", event="encoding-" + field)
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertEqual(response.json()["error"]["code"], "INVALID_INPUT")
+        self.assertEqual(self.history(flow), [])
+
+        packet = release(tag="版本🚀")
+        accepted = self.send(hook, packet, kind="release", event="encoding-name")
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        result = self.output(accepted.json()["id"])
+        self.assertEqual(result["tag"], "版本🚀")
+        self.assertEqual(result["url"], "https://github.com/demo/project/releases/tag/%E7%89%88%E6%9C%AC%F0%9F%9A%80")
+        self.assertEqual(result["url"], "https://github.com/demo/project/releases/tag/%E7%89%88%E6%9C%AC%F0%9F%9A%80")
 
     def test_release_configuration_rejects_branch_filter_and_invalid_prerelease_option(self):
         self.access()

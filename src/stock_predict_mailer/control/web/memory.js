@@ -655,18 +655,20 @@ globalThis.ToolsCenter = (() => {
     dialog.setAttribute('aria-labelledby', `tools-dialog-title-${kind}`);
     const header = node('header', 'tools-dialog-head');
     const copy = node('div');
-    append(copy, node('p', 'tools-kicker', '工具中心'), node('h2', '', title), node('p', 'tools-dialog-subtitle', subtitle));
+    const heading = node('h2', '', title);
+    heading.id = `tools-dialog-title-${kind}`;
+    append(copy, node('p', 'tools-kicker', '工具中心'), heading, node('p', 'tools-dialog-subtitle', subtitle));
     const close = node('button', 'tools-dialog-close', '×');
     close.type = 'button';
     close.setAttribute('aria-label', '关闭');
     close.onclick = () => dialog.close();
-    header.querySelector('h2').id = `tools-dialog-title-${kind}`;
     append(header, copy, close);
     dialog.append(header);
     dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
     dialog.addEventListener('close', () => {
       dialog.remove();
-      if (activeDialog === dialog) activeDialog = null;
+      if (activeDialog !== dialog) return;
+      activeDialog = null;
       if (returnFocus?.getClientRects().length) returnFocus.focus({preventScroll: true});
       returnFocus = null;
     }, {once: true});
@@ -717,8 +719,8 @@ globalThis.ToolsCenter = (() => {
     return {wrapper, panes};
   }
 
-  function buildMcpDialog(existing = null) {
-    const dialog = dialogShell(existing ? '编辑 MCP 服务' : '添加 MCP 服务请求', existing ? '更新连接信息，工具白名单会保留在当前服务配置中。' : '连接一个 HTTP MCP 服务，并在工具中心继续管理授权。', 'mcp');
+  function buildMcpDialog(existing = null, discovered = null) {
+    const dialog = dialogShell(existing ? '编辑 MCP 服务' : '添加 MCP 服务请求', existing ? '管理服务连接和工具权限。' : '连接一个 HTTP MCP 服务，并在工具中心继续管理授权。', 'mcp');
     const form = node('form', 'tools-dialog-form');
     form.noValidate = true;
     const endpoint = input('url', 'https://example.com/mcp', existing?.url || '');
@@ -762,27 +764,58 @@ globalThis.ToolsCenter = (() => {
     const sseTimeout = input('number', '300', '300'); sseTimeout.min = '1'; sseTimeout.max = '600';
     append(request, node('h3', '', '请求头与配置'), node('p', 'tools-field-hint', '请求头只保留在本次表单中，后端当前没有通用请求头字段。'), headerRows, addHeader, field('连接超时（秒）', timeout), field('SSE 读取超时（秒）', sseTimeout));
 
-    const {wrapper: tabBar, panes} = tabs([['auth', '认证'], ['headers', '请求头'], ['config', '配置']], id => {
-      panes.get('auth').hidden = id !== 'auth'; panes.get('headers').hidden = id !== 'headers'; panes.get('config').hidden = id !== 'config';
-    });
+    const tabsList = [['auth', '认证'], ['headers', '请求头'], ['config', '配置']];
+    if (existing) tabsList.push(['permissions', '工具授权']);
+    const {wrapper: tabBar, panes} = tabs(tabsList);
     append(panes.get('auth'), auth);
     append(panes.get('headers'), request);
     const configCopy = node('div', 'tools-config-summary');
     append(configCopy, node('strong', '', '连接参数'), node('p', '', '超时设置会随 MCP 服务保存。SSE 读取超时作为本次请求的辅助配置。'));
     append(panes.get('config'), configCopy, field('连接超时（秒）', timeout), field('SSE 读取超时（秒）', sseTimeout));
+    const grants = new Map();
+    if (existing) {
+      const section = node('section', 'tools-form-section');
+      const tools = new Set([...existing.allowed_tools, ...(discovered || []).map(item => item.name)]);
+      append(section, node('h3', '', '逐项授权工具'), node('p', 'tools-field-hint', tools.size
+        ? '新发现的工具默认拒绝。只读和邮件权限在保存后生效，仍需在角色或邮件设置中选用。'
+        : '当前没有已授权工具。请先在工具中心测试与发现。'));
+      for (const tool of tools) {
+        const select = node('select', 'tools-input');
+        select.dataset.mcpTool = tool;
+        for (const [value, label] of [['deny', '拒绝'], ['read', '只读'], ['email', '邮件投递']]) select.add(new Option(label, value));
+        select.value = existing.allowed_tools.includes(tool) ? existing.effects[tool] || 'deny' : 'deny';
+        grants.set(tool, {select, original: select.value});
+        section.append(field(tool, select));
+      }
+      panes.get('permissions').append(section);
+    }
     const mcpStatus = statusLine();
-    const footer = dialogFooter(dialog, existing ? '保存更改' : '添加并授权', mcpStatus);
-    append(form, base, tabBar, footer.footer);
+    mcpStatus.setAttribute('role', 'status');
+    const footer = dialogFooter(dialog, existing ? '保存更改' : '添加服务', mcpStatus);
+    append(form, base, tabBar, ...panes.values(), footer.footer);
     dialog.append(form);
-    dialog.querySelector('[data-tools-modal-tab="auth"]').focus();
+    const initialTab = dialog.querySelector(`[data-tools-modal-tab="${discovered ? 'permissions' : 'auth'}"]`);
+    initialTab.click();
+    initialTab.focus();
 
     form.addEventListener('submit', async event => {
       event.preventDefault();
+      if (footer.submit.disabled) return;
       mcpStatus.textContent = '';
       if (!endpoint.checkValidity() || !name.checkValidity()) { mcpStatus.textContent = '请填写服务端点 URL 和名称。'; return; }
+      const allowed = new Set(existing?.allowed_tools);
+      const effects = new Map(Object.entries(existing?.effects || {}));
+      for (const [tool, {select, original}] of grants) {
+        if (select.value === original) continue;
+        if (select.value === 'deny') allowed.delete(tool); else allowed.add(tool);
+        effects.set(tool, select.value);
+      }
+      if (allowed.size > 50) { mcpStatus.textContent = '每个服务最多授权 50 个工具。'; return; }
       footer.submit.disabled = true;
       mcpStatus.textContent = '正在保存 MCP 服务…';
       const body = existing ? {...existing, name: safeText(name.value), url: endpoint.value.trim(), timeout_seconds: Number(timeout.value) || 30} : {name: safeText(name.value), transport: 'streamable_http', url: endpoint.value.trim(), timeout_seconds: Number(timeout.value) || 30, allowed_tools: [], allowed_resources: [], effects: {}};
+      body.allowed_tools = [...allowed];
+      body.effects = Object.fromEntries(effects);
       for (const key of ['id', 'has_secret', 'secret_mask', 'env_keys']) delete body[key];
       if (authToken.value) body.auth_token = authToken.value;
       try {
@@ -923,21 +956,26 @@ globalThis.ToolsCenter = (() => {
   }
 
   async function inspectMcp(item) {
+    const opener = document.activeElement;
     try {
       const data = await api(`mcp/${item.id}/test`, 'POST', {});
+      if (document.body.dataset.view !== 'tools' || activeDialog) return;
+      returnFocus = opener;
       const dialog = dialogShell(`${item.name} · 工具发现`, '发现结果展示服务能力，授权配置可从编辑入口继续管理。', 'mcp-discovery');
       const body = node('div', 'tools-discovery-body');
       append(body, node('p', 'tools-field-hint', `协议 ${data.protocol_version || '未知'} · ${data.tools.length} 个工具 · ${data.resources.length} 个资源`));
       const list = node('div', 'tools-discovery-list');
       for (const tool of data.tools) {
         const row = node('div', 'tools-discovery-row');
-        append(row, node('strong', '', tool.name), node('span', '', item.allowed_tools.includes(tool.name) ? '已授权' : '待授权'));
+        const effect = item.allowed_tools.includes(tool.name) ? item.effects[tool.name] : 'deny';
+        append(row, node('strong', '', tool.name), node('span', '', effect === 'read' ? '只读' : effect === 'email' ? '邮件投递' : '未授权'));
         list.append(row);
       }
       for (const resource of data.resources) list.append(node('div', 'tools-discovery-row', `资源 · ${resource.name} · ${resource.uri}`));
       append(body, list);
       const close = node('button', 'tools-secondary-button', '关闭'); close.type = 'button'; close.onclick = () => dialog.close();
-      const manage = node('button', 'tools-primary-button', '编辑授权'); manage.type = 'button'; manage.onclick = () => { dialog.close(); open('mcp', item); };
+      const manage = node('button', 'tools-primary-button', '编辑授权'); manage.type = 'button';
+      manage.onclick = () => { dialog.close(); buildMcpDialog(state.mcp.find(service => service.id === item.id) || item, data.tools); };
       const footer = node('footer', 'tools-dialog-foot'); append(footer, node('span', 'tools-dialog-foot-spacer'), close, manage);
       dialog.append(body, footer);
     } catch (error) { root.querySelector('#tools-status').textContent = `MCP 测试失败。${error.message}`; }
@@ -967,7 +1005,7 @@ globalThis.ToolsCenter = (() => {
 
   function records() {
     const result = [];
-    for (const item of state.mcp) result.push({type: 'mcp', id: item.id, label: item.name, description: item.transport === 'stdio' ? '本地 stdio 服务' : item.url, tags: ['MCP', item.enabled ? '已启用' : '已停用'], status: item.enabled ? '已连接' : '已停用', data: item});
+    for (const item of state.mcp) result.push({type: 'mcp', id: item.id, label: item.name, description: item.transport === 'stdio' ? '本地 stdio 服务' : item.url, tags: ['MCP', item.enabled ? '已启用' : '已停用'], status: item.enabled ? '已启用' : '已停用', data: item});
     for (const item of state.custom) result.push({type: 'custom', id: item.id, label: item.name, description: `${item.tools.length} 个 OpenAPI 工具 · ${item.schemaTitle}`, tags: ['自定义', ...(item.tags || [])], status: '本地工具', data: item});
     for (const item of state.plugins) result.push({type: 'plugin', id: item.id, label: item.label, description: item.capabilities?.join(' · ') || '插件能力', tags: ['插件', item.kind || '扩展'], status: item.available ? '可用' : '缺依赖', data: item});
     const options = state.catalog?.nodes?.tool?.options || {};
@@ -1021,8 +1059,10 @@ globalThis.ToolsCenter = (() => {
     if (!root) return;
     const resources = records(); renderTags(resources); const matches = filtered(resources);
     const grid = root.querySelector('#tools-resource-grid'); grid.replaceChildren(...matches.map(renderCard));
-    const empty = root.querySelector('#tools-empty'); empty.hidden = Boolean(matches.length);
-    root.querySelector('#tools-resource-count').textContent = `${resources.length} 个资源`;
+    const empty = root.querySelector('#tools-empty');
+    empty.hidden = !state.loaded || Boolean(loading) || Boolean(matches.length) || Boolean(Object.keys(state.errors).length);
+    grid.setAttribute('aria-busy', String(Boolean(loading)));
+    root.querySelector('#tools-resource-count').textContent = loading ? '正在读取资源' : `${resources.length} 个资源`;
     root.querySelector('#tools-filter-status').textContent = matches.length === resources.length ? '' : `${matches.length} 个匹配`;
     root.querySelector('#tools-status').textContent = Object.keys(state.errors).length ? Object.values(state.errors).join('；') : '';
     root.querySelectorAll('[data-tools-tab]').forEach(button => { const selected = button.dataset.toolsTab === activeTab; button.setAttribute('aria-selected', String(selected)); });
@@ -1040,13 +1080,11 @@ globalThis.ToolsCenter = (() => {
   }
 
   function openWorkflow() {
-    showView('analysis');
-    setTimeout(() => window.DesktopWorkbench?.setMode?.('focus'), 0);
+    window.ConsoleNavigation.navigate('workflow-canvas');
   }
 
   function addWorkflowTool(id) {
-    showView('analysis');
-    window.DesktopWorkbench?.setMode('focus');
+    openWorkflow();
     const ready = window.DesktopWorkbench?.addBuiltinTool?.(id);
     if (ready) notice('已将工作流工具加入当前流程。');
     else notice('请先打开专业工作流画布，再将工具加入流程。', true);
@@ -1055,16 +1093,21 @@ globalThis.ToolsCenter = (() => {
   async function load(force = false) {
     if (!root) return;
     if (loading && !force) return loading;
-    loading = (async () => {
+    const request = (async () => {
       const requests = await Promise.allSettled([api('mcp'), api('plugins'), api('workflows/catalog'), api('settings')]);
+      if (loading !== request) return;
       state.errors = {};
       const [mcp, plugins, catalog, settings] = requests;
       if (mcp.status === 'fulfilled') state.mcp = mcp.value; else state.errors.mcp = `MCP 加载失败。${mcp.reason.message}`;
       if (plugins.status === 'fulfilled') state.plugins = plugins.value.plugins || []; else state.errors.plugin = `插件加载失败。${plugins.reason.message}`;
       if (catalog.status === 'fulfilled') state.catalog = catalog.value; else state.errors.workflow = `工作流加载失败。${catalog.reason.message}`;
       if (settings.status === 'fulfilled') state.settings = settings.value; else state.errors.settings = `设置加载失败。${settings.reason.message}`;
-      state.loaded = true; render();
-    })().finally(() => { loading = null; });
+      state.loaded = true;
+    })().finally(() => {
+      if (loading === request) { loading = null; render(); }
+    });
+    loading = request;
+    render();
     return loading;
   }
 

@@ -306,13 +306,16 @@
     transport.dispatchEvent(new Event('change', {bubbles: true}));
     panel('delivery').click();
     assert(!temperature.checkVisibility() && temperature.value === '0.4', 'Settings category switch discarded the draft');
-    $('settings-form').requestSubmit();
-    await wait(() => !settingsDirty && settings.global_temperature === 0.4, 'Save from another category did not write the shared draft');
+    const settingsForm = $('settings-form'), settingsSave = settingsForm.querySelector('[type="submit"]');
+    settingsForm.requestSubmit();
+    await wait(() => !settingsSave.disabled && !settingsDirty && settings.global_temperature === 0.4,
+      'Save from another category did not write the shared draft');
     panel('settings').click();
     temperature.value = initialValue;
     temperature.dispatchEvent(new Event('input', {bubbles: true}));
-    $('settings-form').requestSubmit();
-    await wait(() => !settingsDirty, 'Fixture settings did not restore');
+    settingsForm.requestSubmit();
+    await wait(() => !settingsSave.disabled && !settingsDirty && settings.global_temperature === Number(initialValue),
+      'Fixture settings did not restore');
     await stage('settings');
     search.value = '插件';
     search.dispatchEvent(new Event('input', {bubbles: true}));
@@ -337,7 +340,15 @@
     assert(!opened() && location.hash === '#overview' && $('guide-heading') === document.activeElement, 'Guide target did not receive focus');
     await wait(() => $('guide-readiness').textContent.includes('默认模型'), 'Guide content did not load');
     choose(2);
-    assert(!$('appearance').hidden && panel('appearance').getAttribute('aria-current') === 'location', 'Appearance target did not select its panel');
+    const settingsPage = document.querySelector('[data-view-pane="settings"]');
+    assert(location.hash === '#personalization' && $('appearance').checkVisibility() && settingsPage.hidden &&
+      !$('appearance').querySelector('#settings-nav, #settings-form') && !settingsPage.querySelector('[data-theme-choice], [data-panel="appearance"]') &&
+      $('personalization-heading') === document.activeElement && $('account-personalization').getAttribute('aria-current') === 'page',
+    'Personalization did not open independently of settings');
+    history.back();
+    await wait(() => location.hash === '#overview' && $('appearance').hidden, 'Back navigation did not leave personalization');
+    history.forward();
+    await wait(() => location.hash === '#personalization' && $('appearance').checkVisibility(), 'Forward navigation did not restore personalization');
     document.querySelector('[data-theme-choice="dark"]').click();
     assert(document.documentElement.dataset.theme === 'dark', 'Appearance did not immediately apply the selected theme');
     await useMemoryKey(other.key);

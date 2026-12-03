@@ -3,11 +3,17 @@ window.ConsoleNavigation = (() => {
   const rail = $('sidebar'), drawer = $('sidebar-toggle'), main = $('main-content');
   const sessions = $('session-menu'), summary = sessions.querySelector('summary');
   const tooltip = $('rail-tooltip'), narrow = matchMedia('(max-width: 640px)');
-  const pages = new Set(['analysis', 'knowledge', 'records', 'memory', 'tools', 'settings', 'profile', 'overview']);
+  const pages = new Set(['analysis', 'knowledge', 'records', 'memory', 'tools', 'settings', 'profile', 'personalization', 'overview']);
+  const accountPages = {settings: 'account-settings', profile: 'account-personal',
+    personalization: 'account-personalization', overview: 'account-guide'};
+  const personalLinks = [...$('personalization-nav').querySelectorAll('[data-personalization-link]')];
+  const personalPanels = new Map([...$('appearance').querySelectorAll('[data-personalization-panel]')]
+    .map(panel => [panel.dataset.personalizationPanel, panel]));
+  const defaultPersonalPanel = personalLinks[0].dataset.personalizationLink;
   const surfaces = {'workflow-chat': 'chat', 'workflow-catalog': 'directory', 'workflow-canvas': 'canvas'};
   const workflowRoutes = {chat: 'workflow-chat', directory: 'workflow-catalog', canvas: 'workflow-canvas'};
   const modes = {standard: 'hall', professional: 'focus', legacy: 'legacy'};
-  let ready = false, applying = false, route, tipAnchor;
+  let ready = false, applying = false, route, routeHash, tipAnchor;
 
   function hideTooltip() {
     tipAnchor = null;
@@ -101,28 +107,28 @@ window.ConsoleNavigation = (() => {
   }, true);
 
   function syncSelection() {
-    const selected = {
-      'workflow-chat': $('workflow-chat-nav'),
-      'workflow-catalog': $('workflow-canvas-nav'),
-      'workflow-canvas': $('workflow-canvas-nav'),
-      settings: $('account-settings'),
-      profile: $('account-personal'),
-      overview: $('account-guide')
-    }[route] || rail.querySelector(`[data-view="${route}"]`);
-    for (const item of rail.querySelectorAll('[data-view], #workflow-chat-nav, #workflow-canvas-nav, #account-settings, #account-personal, #account-guide')) {
+    const id = {
+      'workflow-chat': 'workflow-chat-nav',
+      'workflow-catalog': 'workflow-canvas-nav',
+      'workflow-canvas': 'workflow-canvas-nav'
+    }[route] || accountPages[route];
+    const selected = id ? $(id) : rail.querySelector(`[data-view="${route}"]`);
+    for (const item of rail.querySelectorAll('[data-view], #workflow-chat-nav, #workflow-canvas-nav, #account-menu [role="menuitem"]')) {
       if (item === selected) item.setAttribute('aria-current', 'page');
       else item.removeAttribute('aria-current');
     }
-    $('account-toggle').classList.toggle('account-page-active', ['settings', 'profile', 'overview'].includes(route));
+    $('account-toggle').classList.toggle('account-page-active', Object.hasOwn(accountPages, route));
   }
   function commit(value, replace = false, panel = null) {
-    const nextHash = '#' + value, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
+    const section = value === 'personalization' && panel && panel !== defaultPersonalPanel ? '/' + panel : '';
+    const nextHash = '#' + value + section, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
     const prior = history.state;
     const changed = location.hash !== nextHash || prior?.analysisMode !== analysisMode;
     const state = {analysisMode, panel, workspace, owner};
     if (replace || !changed && panel !== history.state?.panel) history.replaceState(state, '', nextHash);
     else if (changed) history.pushState(state, '', nextHash);
     route = value;
+    routeHash = nextHash;
     syncSelection();
   }
   function focusPage(value) {
@@ -131,14 +137,25 @@ window.ConsoleNavigation = (() => {
       'workflow-catalog': document.querySelector('.workflow-catalog'),
       settings: $('settings-heading'),
       profile: $('profile-heading'),
+      personalization: $('personalization-heading'),
       overview: $('guide-heading')
     }[value] || main;
     target?.focus({preventScroll: true});
   }
+  function showPersonalPanel(id) {
+    for (const link of personalLinks) {
+      if (link.dataset.personalizationLink === id) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    for (const [key, panel] of personalPanels) panel.hidden = key !== id;
+  }
   function navigate(value, {analysisMode, panel, replace = false, focus = false} = {}) {
+    if (value === 'settings' && panel === 'appearance') value = 'personalization';
     if (!pages.has(value) && !Object.hasOwn(surfaces, value)) return;
     const surface = surfaces[value], nextMode = surface ? 'professional' : analysisMode;
-    const activePanel = value === 'settings' ? window.SettingsNavigation.resolve(panel) : null;
+    let activePanel = null;
+    if (value === 'settings') activePanel = window.SettingsNavigation.resolve(panel);
+    if (value === 'personalization') activePanel = personalPanels.has(panel) ? panel : defaultPersonalPanel;
     const shouldFocus = focus || drawerOpen();
     applying = true;
     try {
@@ -149,12 +166,10 @@ window.ConsoleNavigation = (() => {
       if (value === 'analysis' || surface) window.WorkflowChat?.navigate(surface || 'canvas');
       commit(value, replace, activePanel);
       showView(surface ? 'analysis' : value);
-      if (activePanel) showPanel(activePanel);
+      if (value === 'settings') showPanel(activePanel);
+      if (value === 'personalization') showPersonalPanel(activePanel);
       window.WorkflowChat?.syncView();
-      if (shouldFocus) {
-        if (activePanel === 'appearance') document.querySelector('[data-panel="appearance"]').focus();
-        else focusPage(value);
-      }
+      if (shouldFocus) focusPage(value);
     } finally { applying = false; }
   }
   function viewChanged(name) {
@@ -162,26 +177,37 @@ window.ConsoleNavigation = (() => {
     const shouldFocus = drawerOpen();
     setDrawer(false);
     if (name === 'analysis') window.WorkflowChat?.navigate('canvas');
-    commit(name);
+    const panel = name === 'personalization' ? defaultPersonalPanel : null;
+    if (panel) showPersonalPanel(panel);
+    commit(name, false, panel);
     if (shouldFocus) focusPage(name);
   }
   function restore() {
     const hash = location.hash.slice(1);
-    const alias = {mcp: 'tools', models: 'settings', collab: 'settings'};
+    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization'};
+    const personal = /^personalization(?:\/([^/]+))?$/.exec(hash);
     const saved = history.state;
     const {workspace, owner} = AnalysisMode.capture();
     const state = !saved?.workspace || saved.workspace === workspace && saved.owner === owner ? saved : null;
     const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
-    const value = Object.hasOwn(alias, hash) ? alias[hash] :
+    const value = personal ? 'personalization' : Object.hasOwn(alias, hash) ? alias[hash] :
       pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial || 'analysis';
+    const panel = personal ? personal[1] : {models: 'models', collab: 'settings'}[hash] || state?.panel;
     ready = true;
-    navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel: {models: 'models', collab: 'settings'}[hash] || state?.panel, replace: true});
+    navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, replace: true});
   }
   function historyChanged() {
-    if (ready && (location.hash !== '#' + route || history.state?.analysisMode !== AnalysisMode.active())) restore();
+    if (ready && (location.hash !== routeHash || history.state?.analysisMode !== AnalysisMode.active())) restore();
   }
   window.addEventListener('popstate', historyChanged);
   window.addEventListener('hashchange', historyChanged);
+  for (const link of personalLinks) link.addEventListener('click', event => {
+    if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const panel = link.dataset.personalizationLink;
+    navigate('personalization', {panel});
+    personalPanels.get(panel)?.querySelector('[tabindex="-1"]')?.focus();
+  });
   rail.querySelectorAll('[data-view]').forEach(item => { item.onclick = () => navigate(item.dataset.view); });
   $('workflow-chat-nav').onclick = () => navigate('workflow-chat');
   $('workflow-canvas-nav').onclick = () => navigate('workflow-catalog');
@@ -192,7 +218,7 @@ window.ConsoleNavigation = (() => {
       if (mode === AnalysisMode.active()) { if (drawerOpen()) setDrawer(false, true); return; }
       const value = onAnalysis && mode === 'professional' ? workflowRoutes[window.WorkflowChat.surface()] :
         onAnalysis ? 'analysis' : route || 'analysis';
-      navigate(value, {analysisMode: mode});
+      navigate(value, {analysisMode: mode, panel: value === 'personalization' ? history.state?.panel : undefined});
     };
   }
   setDrawer(false);
@@ -206,7 +232,7 @@ window.ConsoleNavigation = (() => {
       if (!ready) return;
       const surface = AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : 'analysis';
       const page = route === 'analysis' || Object.hasOwn(surfaces, route) ? surface || 'analysis' : route;
-      navigate(page, {replace:true});
+      navigate(page, {replace:true, panel: page === 'personalization' ? history.state?.panel : undefined});
     },
     workflowChanged(surface) { if (!applying && ready) commit(workflowRoutes[surface]); },
     panelChanged(panel) {

@@ -622,9 +622,8 @@ const AccountMenu = (() => {
   const exit = $('account-exit');
   editor.onclose = () => { if ($('profile-edit').checkVisibility()) $('profile-edit').focus(); };
   exit.onclose = () => window.ConsoleNavigation.focusEntry(trigger);
-  const settingsPage = panel => window.ConsoleNavigation.navigate('settings', {panel, focus: true});
-  const guidePage = () => window.ConsoleNavigation.navigate('overview', {focus: true});
-  const entries = [() => window.ConsoleNavigation.navigate('profile', {focus: true}), () => settingsPage('models'), () => settingsPage('appearance'), guidePage, () => exit.showModal()];
+  const page = (name, panel) => () => window.ConsoleNavigation.navigate(name, {panel, focus: true});
+  const entries = [page('profile'), page('settings', 'models'), page('personalization'), page('overview'), () => exit.showModal()];
   items.forEach((item, index) => { item.onclick = () => { close(); entries[index](); }; });
   return {close, refresh, draw, showProfileEditor};
 })();

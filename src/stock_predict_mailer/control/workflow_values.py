@@ -1184,7 +1184,11 @@ def bind_extracted_fields(declared, parsed, strategy, budget, key):
     return bind_fields(declared, supplied, key, "WORKFLOW_VALUE")
 
 
-def equal(left, right):
+def equal(left, right, *, nested=True):
+    if nested and isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(equal(a, b) for a, b in zip(left, right, strict=True))
+    if nested and isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(equal(value, right[key]) for key, value in left.items())
     same_kind = type(left) is type(right) or (matches_type(left, "number") and matches_type(right, "number"))
     return same_kind and left == right
 

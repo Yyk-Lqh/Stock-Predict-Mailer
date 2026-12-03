@@ -87,6 +87,19 @@ class ListOperatorTests(unittest.TestCase):
         self.assertEqual(self.result(self.run_saved(saved, items=[0], alternative=[1, 2])),
                          {"values": [], "first": None, "last": None})
 
+    def test_filter_keeps_nested_boolean_and_number_values_distinct(self):
+        self.access()
+        config = {"source": "start.items", "pipeline": {"item_type": "any", "filter": {
+            "field": "value", "operator": "eq", "value": {"nested": [False, 1.0]},
+        }}}
+        graph = pipeline_graph([field("items", "list")], config, [field("values", "list", source="list.result")])
+        saved = self.save("精确筛选嵌套 JSON", graph)
+        matching = {"nested": [False, 1]}
+        task = self.run_saved(saved, items=[{"nested": [0, 1]}, matching])
+        self.assertEqual(self.result(task), {"values": [matching]})
+        receipt = next(item for item in self.events(task) if item["kind"] == "workflow_list")
+        self.assertEqual((receipt["input_count"], receipt["filtered_count"]), (2, 1))
+
     def test_list_output_budget_counts_values_once_across_output_aliases(self):
         self.access()
         graph = pipeline_graph([field("items", "list")],

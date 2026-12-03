@@ -102,6 +102,55 @@ class ModeIsolationTests(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/memory/" + mid, headers=PROFESSIONAL).status_code, 200)
         self.assertEqual(self.client.get("/api/memory", headers=STANDARD).json(), normal_memory)
 
+    def test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode(self):
+        from test_workflow_chat import BASE
+        from test_workflow_github import graph as integration_graph
+        from test_workflow_github import push
+        from test_workflow_schedule import graph as schedule_graph
+        from test_workflow_webhook import graph as webhook_graph
+
+        self.owner()
+        other_key = self.client.headers["X-Memory-Key"]
+        owner = self.owner()
+        other = {**PROFESSIONAL, "X-Memory-Key": other_key}
+        cases = (("schedule", schedule_graph(), {}),
+                 ("webhook", webhook_graph(), {"payload": {"message": "验收", "parameters": {"count": 0}}}),
+                 ("integration", integration_graph(), {"payload": push()}))
+        for kind, graph, fields in cases:
+            with self.subTest(trigger=kind):
+                saved = self.client.post(BASE, headers=PROFESSIONAL, json={"name": kind, "graph": graph})
+                self.assertEqual(saved.status_code, 201, saved.text)
+                flow = saved.json()
+                trigger_path = f"{BASE}/{flow['id']}/{kind}"
+                enabled = {"enabled": True, "revision": flow["revision"]}
+                sample = {"revision": flow["revision"], "key": "scope-test", **fields}
+                activation = self.client.put(trigger_path, headers=PROFESSIONAL, json=enabled)
+                self.assertEqual(activation.status_code, 200, activation.text)
+                attempts = [("GET", trigger_path, None), ("PUT", trigger_path, enabled),
+                            ("POST", trigger_path + "/test", sample)]
+                if kind != "schedule":
+                    attempts.append(("POST", trigger_path + "/rotate", {"revision": flow["revision"]}))
+                for method, path, payload in attempts:
+                    for headers, expected in ((STANDARD, 403), (other, 404)):
+                        response = self.client.request(method, path, headers=headers, json=payload)
+                        self.assertEqual(response.status_code, expected, response.text)
+
+                accepted = self.client.post(trigger_path + "/test", headers=PROFESSIONAL, json=sample)
+                self.assertEqual(accepted.status_code, 202, accepted.text)
+                task = accepted.json()["id"]
+                self.assertEqual(self.server.engine.memory.task_owner(task), owner)
+                self.terminal(task, PROFESSIONAL)
+                replay_path = f"{BASE}/{flow['id']}/runs/{task}"
+                detail = self.client.get(replay_path, headers=PROFESSIONAL).json()
+                self.assertEqual(detail["trigger"]["kind"], kind + "_test")
+                self.assertEqual(detail["version"], flow["revision"])
+                self.assertEqual(self.client.get(replay_path, headers=STANDARD).status_code, 403)
+                self.assertEqual(self.client.get(replay_path, headers=other).status_code, 404)
+                for suffix in ("", "/events"):
+                    for headers in (STANDARD, other):
+                        response = self.client.get(f"/api/tasks/{task}{suffix}", headers=headers)
+                        self.assertEqual(response.status_code, 403, response.text)
+
     def test_browser_access_and_session_expose_only_the_validated_owner(self):
         self.assertIsNone(self.client.get("/api/session").json()["owner"])
         access = self.client.post("/api/memory/access", json={}).json()

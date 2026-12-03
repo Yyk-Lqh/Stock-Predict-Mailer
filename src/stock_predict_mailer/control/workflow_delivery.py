@@ -78,7 +78,7 @@ async def send(engine, values, config, request, budget, progress, key):
             AND json_extract(body,'$.kind')='model' AND json_extract(body,'$.provider')='mock' LIMIT 1""",
                                 (progress.tid,)).fetchone() is not None
     try:
-        receipt = await engine.notify_workflow(progress.tid, recipient, text, synthetic, budget, progress)
+        receipt = await engine.notify_workflow(progress.tid, recipient, text, synthetic, budget, progress, step=key)
     except ServiceError as exc:
         receipt = {"status": "uncertain" if exc.code == "MAIL_UNCERTAIN" else "failed", "error": exc.code}
         message = exc.message

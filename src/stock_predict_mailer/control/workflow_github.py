@@ -5,7 +5,7 @@ from urllib.parse import quote
 
 from ..agent_service.contracts import ServiceError, decode, instant, utcnow
 from . import workflow_entry
-from .workflow_webhook import IDENT, WorkflowWebhook, denied
+from .workflow_webhook import IDENT, WorkflowWebhook, denied, valid_utf8_text
 
 BODY_LIMIT = 1024 * 1024
 REPOSITORY = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/[A-Za-z0-9_.-]{1,100}")
@@ -43,10 +43,10 @@ def repository(raw):
 def push_fields(raw, config):
     ref = raw.get("ref")
     changes = ("created", "deleted", "forced")
-    if (not isinstance(ref, str) or not 1 <= len(ref) <= 255
+    if (not valid_utf8_text(ref) or not 1 <= len(ref) <= 255
             or any(not isinstance(raw.get(key), str) or not SHA.fullmatch(raw[key]) for key in ("before", "after"))
             or any(type(raw.get(key)) is not bool for key in changes)):
-        raise ServiceError("INVALID_INPUT", "GitHub push 投递缺少分支、提交 SHA 或变更标记")
+        raise ServiceError("INVALID_INPUT", "GitHub push 投递的分支、提交 SHA 或变更标记无效")
     branch = ref.removeprefix("refs/heads/")
     if branch == ref or not branch or config.get("branch") and config["branch"] != branch:
         return None
@@ -63,8 +63,8 @@ def release_fields(raw, config, repo):
     if release["draft"] or release["prerelease"] and not config.get("include_prereleases"):
         return None
     tag, name = release.get("tag_name"), release.get("name")
-    if (not isinstance(tag, str) or not 1 <= len(tag) <= 240 or tag in (".", "..") or re.search(r"[\s\x00-\x1f\x7f]", tag)
-            or name is not None and (not isinstance(name, str) or len(name) > 512)):
+    if (not valid_utf8_text(tag) or not 1 <= len(tag) <= 240 or tag in (".", "..") or re.search(r"[\s\x00-\x1f\x7f]", tag)
+            or name is not None and (not valid_utf8_text(name) or len(name) > 512)):
         raise ServiceError("INVALID_INPUT", "GitHub Release 发布投递的标签或名称无效")
     try:
         published = instant(release.get("published_at")).isoformat()

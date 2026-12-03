@@ -59,8 +59,8 @@
   };
   const verify=async()=>{
     await wait(()=>memoryKey&&window.WorkflowChat&&$('workflow-canvas-nav'),'Console did not initialize');
-    DesktopWorkbench.setMode('hall');set($('conversation-message'),'普通模式独立草稿');
-    DesktopWorkbench.setMode('focus');$('workflow-canvas-nav').click();
+    await DesktopWorkbench.setMode('hall');set($('conversation-message'),'普通模式独立草稿');
+    await DesktopWorkbench.setMode('focus');$('workflow-canvas-nav').click();
     await wait(()=>$('wfcat-new')&&!document.querySelector('.workflow-catalog').hidden,'Workflow directory unavailable');
     $('wfcat-new').click();$('workflow-canvas-empty').click();
     await wait(()=>$('workflow-node-library').querySelector('[data-node-type=input]:not(:disabled)'),'Node library unavailable');
@@ -173,7 +173,7 @@
     await stage('timeline');
     press(latest(),'在画布查看本次运行');
     await wait(()=>card(out.id)?.dataset.status==='completed','Saved run could not open from chat');
-    ui('nav').click();DesktopWorkbench.setMode('hall');
+    ui('nav').click();await DesktopWorkbench.setMode('hall');
     await wait(()=>$('conversation-message').value==='普通模式独立草稿','Mode switch erased standard draft');
     sessionStorage.setItem('workflow-start-qa-flow',flowName);
     window.workflowStartQA={stage:'passed'};
@@ -190,13 +190,17 @@
     assert(graph().edges.length===8,'Saved links were lost after reload');
     const start=graph().nodes.find(node=>node.data.type==='input');
     const other=graph().nodes.find(node=>node.data.type==='template');
-    const menu=()=>document.querySelector('.canvas-context-menu:not([hidden])');
+    const menu=()=>[...document.querySelectorAll('.canvas-context-menu:not([hidden])')].find(item=>item.checkVisibility());
     const right=id=>{
       const node=card(id), rect=node.getBoundingClientRect();
       node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:rect.left+15,clientY:rect.top+15,button:2}));
       return menu();
     };
-    press(right(start.id),'更改节点');
+    const changeType=id=>{
+      const action=[...right(id).querySelectorAll('[role=menuitem]')].find(item=>item.firstElementChild?.textContent==='更改节点');
+      assert(action&&!action.disabled,'Change node type action missing for '+id);action.click();
+    };
+    changeType(start.id);
     assert($('workflow-node-library').textContent.includes('当前入口连接 2 条线'),'Entry replacement did not show the affected links');
     const previousConfirm=window.confirm;
     window.confirm=()=>true;
@@ -204,7 +208,7 @@
       const remove=[...right(start.id).querySelectorAll('button')].find(item=>item.firstElementChild?.textContent==='删除');
       assert(remove,'Delete action missing from entry menu');
       remove.click();
-      press(right(other.id),'更改节点');
+      changeType(other.id);
       pick('input');
       assert(graph().nodes.find(node=>node.data.type==='input')?.id===other.id,'Repair did not retain the replacement node ID');
       $('desktop-workflow-undo').click();

@@ -155,7 +155,7 @@
     input(document.querySelector('#desktop-workflow-inspector [name="label"]'), '新版风险分析');
     click($('desktop-workflow-inspector'), '保存节点');
     $('desktop-workflow-save').click();
-    await wait(() => $('desktop-workflow-message').textContent.includes('已保存流程版本'), 'Canvas did not publish a revision');
+    await wait(() => $('desktop-workflow-message').textContent.includes('已保存可运行版本'), 'Canvas did not publish a revision');
     ui('nav').click();
     await wait(() => ui('definition').textContent.includes('可运行版本') && !ui('definition').textContent.includes(a.revision.slice(0,10)),
       'Published revision did not update the sidebar');
@@ -173,7 +173,10 @@
       }
       return response;
     };
-    fill(); send();
+    await wait(() => !ui('send').disabled && !ui('form').hidden, 'New version was not ready to submit');
+    fill(); input(ui('input-constraints'),'优先核对有时间和来源的事实');
+    assert(ui('form').checkValidity(), 'Revised workflow form did not accept the restored inputs');
+    ui('send').click();
     await wait(() => interrupted && !ui('resume').hidden, 'Interrupted submission was not recoverable');
     assert(ui('message').value === prompt, 'Interrupted submission cleared the draft');
     window.fetch = realFetch;

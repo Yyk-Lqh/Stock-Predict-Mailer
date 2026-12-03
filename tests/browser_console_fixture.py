@@ -18,7 +18,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 
 from stock_predict_mailer.agent_service.analysis import AnalysisAgent
-from stock_predict_mailer.agent_service.contracts import utcnow
+from stock_predict_mailer.agent_service.contracts import ServiceError, utcnow
 from stock_predict_mailer.agent_service.forecast_archive import ForecastArchive
 from stock_predict_mailer.control.market_feed import MarketFeed
 from stock_predict_mailer.control.models import response_usage
@@ -190,6 +190,7 @@ def main():
     parser.add_argument("--agent-prediction", action="store_true", help="Return an Agent result with verified forecast evidence.")
     parser.add_argument("--classifier-provider-port", type=int, help="Serve a deterministic semantic classifier on loopback.")
     parser.add_argument("--mock-delay", type=float, default=0, help="Synthetic model latency in seconds, for cancellation checks (0–5).")
+    parser.add_argument("--stop-on-stdin-eof", action="store_true", help="Stop and clean up when the browser runner closes stdin.")
     args = parser.parse_args()
     if not 0 <= args.mock_delay <= 5:
         parser.error("--mock-delay must be between 0 and 5")
@@ -273,19 +274,32 @@ def main():
             threading.Thread(target=schema_provider.serve_forever, daemon=True).start()
         agent_provider = start_agent_provider(server, args.agent_provider_port, args.agent_prediction) if args.agent_provider_port else None
         classifier_provider = start_classifier_provider(server, args.classifier_provider_port) if args.classifier_provider_port else None
-        print(f"Disposable browser fixture: http://127.0.0.1:{args.port} (synthetic cleaner only)", flush=True)
+        if args.stop_on_stdin_eof:
+            def stop_when_parent_exits():
+                sys.stdin.buffer.read()
+                server.shutdown()
+
+            threading.Thread(target=stop_when_parent_exits, daemon=True).start()
+        print(f"Disposable browser fixture: http://127.0.0.1:{server.server_port} (synthetic cleaner only)", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
         finally:
-            if synthetic_stock:
-                stock_patch.stop()
+            server.engine.close_admission()
             stopped.set()
             thread.join(timeout=5)
-            for task_id in list(server.engine.active):
-                server.engine.cancel(task_id)
             server.server_close()
+            for task_id in list(server.engine.active):
+                try:
+                    server.engine.cancel(task_id)
+                except ServiceError as error:
+                    if error.code != "TASK_NOT_CANCELABLE":
+                        raise
+            while server.engine.active:
+                time.sleep(.05)
+            if synthetic_stock:
+                stock_patch.stop()
             if stock_provider:
                 stock_provider.shutdown()
                 stock_provider.server_close()

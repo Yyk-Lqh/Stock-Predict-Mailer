@@ -290,7 +290,7 @@ window.DesktopRecords = (() => {
     const stored=AnalysisMode.read('records-view') || {};
     records=[]; recordFilter=Object.hasOwn(RECORD_FILTER,stored.filter)?stored.filter:'all'; recordQuery=stored.query || ''; counts=null;
     tab=stored.tab==='forecasts'?'forecasts':'tasks'; setRange(stored.range);
-    $('record-query').value=recordQuery;cache.clear();dates.clear();headings.clear();deletedRecords.clear();
+    $('record-query').value=recordQuery;cache.clear();dates.clear();headings.clear();
     selected=lastRow=null; restoreDetail=stored.detail || null;
     scrolls.tasks=stored.scrolls?.tasks || 0;scrolls.forecasts=stored.scrolls?.forecasts || 0;
     detailHost.hidden=true;detailHost.replaceChildren();

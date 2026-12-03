@@ -75,3 +75,27 @@ class WorkflowBranchTests(unittest.TestCase):
         rejected = self.client.post(BASE, headers=MODE, json={"name": "无效条件", "graph": value})
         self.assertEqual(rejected.status_code, 400, rejected.text)
         self.assertEqual(rejected.json()["error"]["issues"][0]["field"], "cases.if_case.1")
+
+    def test_grouped_conditions_distinguish_booleans_from_numbers_inside_json(self):
+        self.access()
+        value = graph()
+        value["nodes"][0]["data"]["config"]["fields"] = [
+            {"name": "payload", "type": "object", "required": True},
+            {"name": "items", "type": "list", "required": True},
+        ]
+        value["nodes"][1]["data"]["config"]["cases"][0]["conditions"] = [
+            {"source": "start.payload", "operation": "equals", "match": {"nested": [False, 1]}},
+            {"source": "start.items", "operation": "contains", "match": {"nested": [False, 1]}},
+        ]
+        value["nodes"][1]["data"]["config"]["cases"].pop()
+        value["nodes"].pop(3)
+        value["edges"].pop(2)
+        flow = self.save("精确比较嵌套 JSON", value)
+        matching, different = {"nested": [False, 1.0]}, {"nested": [0, 1]}
+        for payload, items, route in ((matching, [matching], "if_case"), (different, [matching], "default"),
+                                      (matching, [different], "default")):
+            with self.subTest(payload=payload, items=items):
+                task = self.run_flow(flow, "", payload=payload, items=items)
+                self.assertEqual(self.result(task), f"{route} / {route}")
+                receipt = next(item for item in self.events(task) if item["kind"] == "branch_evaluation")
+                self.assertEqual(receipt["selected"], route)

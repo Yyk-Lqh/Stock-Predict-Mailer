@@ -42,6 +42,22 @@
     const mail={...settings.mail,transport:'file',recipient_allowlist:['workflow-qa@example.invalid'],allow_synthetic:true};
     const model=await api('models','POST',{name:'预测验收 Mock',provider:'mock'});
     await api('settings','PUT',{...settings,mail,default_model_id:model.id});
+    $('workflow-canvas-nav').click();
+    const systemAction=await wait(()=>{
+      const card=[...document.querySelectorAll('.wfcat-card')].find(item=>
+        item.checkVisibility()&&item.querySelector('h3')?.textContent==='系统分析流程');
+      return card&&button(card,'在对话中使用');
+    },'Built-in system template is not ready');
+    systemAction.click();
+    await wait(()=>ui('input-prediction')&&!ui('send').disabled,'Built-in system form missing');
+    set(ui('message'),'按默认流程检查合成预测');
+    for(const key of ['prediction','context','chart_data'])set(ui('input-'+key),JSON.stringify(data[key]));
+    ui('form').requestSubmit();
+    const builtIn=await wait(()=>latest()?.dataset.run,'Built-in system run missing');
+    const builtInTask=await terminal(builtIn);
+    assert(builtInTask?.status.state==='completed'&&builtInTask.metadata.workflow.flow?.id==='system',
+      'The built-in system template did not complete');
+    assert(builtInTask.artifacts[0].parts[0].data.analysis.charts.length===2,'The system report did not consume both charts');
     const {system}=await api('workflows/catalog');
     const flow=await create('预测分析历史验收',system,{
       inputs:{prediction:true,context:false,chart_data:false,evaluation_definition:false,notify:false,recipients:false}
@@ -88,7 +104,7 @@
     const oldCharts=await wait(()=>document.querySelector('[data-workflow-node="charts"][data-status="completed"]'),
       'Legacy run did not open on the canvas');
     assert(!oldCharts.textContent.includes('更新后的图表节点'),'Legacy run did not restore its original graph');
-    return {forecast:result.analysis.forecast_evidence.forecast_id,charts:result.analysis.charts.length,mail:result.mail.status,legacy:true};
+    return {builtIn,forecast:result.analysis.forecast_evidence.forecast_id,charts:result.analysis.charts.length,mail:result.mail.status,legacy:true};
   }
   async function start() {
     await wait(()=>memoryKey&&window.WorkflowChat,'Console did not initialize');

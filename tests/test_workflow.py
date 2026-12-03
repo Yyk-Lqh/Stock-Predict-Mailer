@@ -170,6 +170,73 @@ class WorkflowTests(unittest.TestCase):
             with self.subTest(renderer=invalid), self.assertRaisesRegex(ServiceError, "内置渲染插件"):
                 freeze(workflow, self.engine, self.store.settings())
 
+    def test_registered_workflow_renderers_reach_the_saved_report(self):
+        context = MockContextAdapter().fetch()
+        chart_data = context.pop("chart_data")
+        variants = (
+            ("chart_line", "report_html", "预测分析报告"),
+            ("chart_bar", "report_dashboard", "分析概览"),
+            ("chart_line", "report_evidence", "来源核对"),
+        )
+        nodes = catalog()["nodes"]
+        self.assertEqual({chart for chart, _, _ in variants}, set(nodes["chart"]["options"]))
+        self.assertEqual({report for _, report, _ in variants}, set(nodes["report"]["options"]))
+        for chart_renderer, report_renderer, title in variants:
+            with self.subTest(chart=chart_renderer, report=report_renderer):
+                value = graph()
+                chart, report = value["nodes"][4:6]
+                chart["data"]["config"]["renderer"] = chart_renderer
+                report["data"]["config"]["renderer"] = report_renderer
+                task = self.terminal(self.engine.submit(self.request(report_renderer, value=value, context=context,
+                                                                     chart_data=chart_data))["id"])
+                self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+                result = task["artifacts"][0]["parts"][0]["data"]
+                rendered = result["analysis"]
+                self.assertEqual(rendered["report_renderer"], report_renderer)
+                self.assertTrue(rendered["charts"])
+                self.assertTrue(all(item["renderer"] == chart_renderer for item in rendered["charts"]))
+                self.assertEqual(rendered["charts"][0]["series"]["observed"], chart_data["series"]["observed"])
+                path = Path(result["report_path"])
+                html = path.read_text(encoding="utf-8")
+                self.assertIn(f"<title>{title}</title>", html)
+                events = self.store.events(task["id"])
+                svg = next(event["svg"] for event in events if event["kind"] == "chart" and event["step"] == chart["id"])
+                self.assertIn(svg, html)
+                self.assertEqual("<polyline" in svg, chart_renderer == "chart_line")
+                provenance = json.loads(path.with_name("renderers.json").read_text(encoding="utf-8"))
+                self.assertEqual(provenance["renderers"][1]["id"], report_renderer)
+
+    def test_prediction_delivery_events_use_the_executed_node_id(self):
+        recipients = ["first@example.invalid", "second@example.invalid"]
+        settings = self.store.settings()
+        settings["mail"].update(transport="file", recipient_allowlist=recipients, allow_synthetic=True)
+        self.store.save_settings(settings)
+        value = graph()
+        key = "deliver-report"
+        value["nodes"][-1]["id"] = value["edges"][-2]["target"] = key
+        request = self.request("custom-delivery", value=value, notify=True, recipients=recipients)
+        task = self.terminal(self.engine.submit(request)["id"])
+        self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+        receipt = task["artifacts"][0]["parts"][0]["data"]["mail"]
+        self.assertEqual(receipt["status"], "simulated")
+        self.assertEqual([delivery["recipient"] for delivery in receipt["deliveries"]], recipients)
+        events = self.store.events(task["id"])
+        self.assertEqual([(event["step"], event["recipient"], event["status"]) for event in events if event["kind"] == "mail_recipient"],
+                         [(key, recipient, "simulated") for recipient in recipients])
+        self.assertEqual([(event["step"], event["status"]) for event in events if event["kind"] == "mail"], [(key, "simulated")])
+        self.assertEqual(self.engine.submit(request)["id"], task["id"])
+        self.assertEqual(len(list((self.store.root / "sent").glob("*.eml"))), 2)
+
+        request = self.request("custom-delivery-failed", value=value, notify=True, recipient=recipients[0])
+        with patch.object(self.engine, "notify_many", side_effect=ServiceError("MAIL_BUSY", "投递正在执行")):
+            failed = self.terminal(self.engine.submit(request)["id"])
+        self.assertEqual(failed["status"]["state"], "failed")
+        self.assertEqual(failed["metadata"]["error"]["code"], "MAIL_BUSY")
+        events = self.store.events(failed["id"])
+        self.assertEqual([(event["step"], event["status"], event["code"]) for event in events if event["kind"] == "mail"],
+                         [(key, "failed", "MAIL_BUSY")])
+        self.assertEqual(len(list((self.store.root / "sent").glob("*.eml"))), 2)
+
     def test_debug_mcp_mail_and_cancel_are_visible_in_task_history(self):
         settings = self.store.settings()
         mcp = self.store.put("mcp", {"name": "Mock MCP", "transport": "stdio", "command": sys.executable,

@@ -141,6 +141,30 @@ class WebhookTests(unittest.TestCase):
         self.assertEqual(accepted.status_code, 202, accepted.text)
         self.assertEqual(self.result(accepted.json()["id"]), "事件 " + payload["message"] + " 0")
 
+    def test_signed_and_console_requests_report_invalid_message_text_consistently(self):
+        self.access()
+        value = graph()
+        value["nodes"][0]["data"]["config"]["fields"].append({"name": "detail", "type": "object", "required": False})
+        flow = self.save("Webhook Unicode 消息", value)
+        route, hook = self.enable(flow)
+        message = {"message": "行情" + chr(0xD83D), "parameters": {"count": 0}}
+        request = {"key": "encoding-check", "revision": flow["revision"], "payload": message}
+        for invalid in (message.copy(), {"message": "行情", "parameters": {"count": 0, "detail": {"label": chr(0xD83D)}}}):
+            request["payload"] = invalid
+            signed = self.post(hook, "encoding-check", json.dumps(invalid).encode("ascii"))
+            tested = self.client.post(route + "/test", headers={**MODE, "Content-Type": "application/json"},
+                                      content=json.dumps(request).encode("ascii"))
+            for response in (signed, tested):
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertEqual(response.json()["error"]["code"], "INVALID_INPUT")
+                self.assertIn("UTF-8", response.json()["error"]["message"])
+        self.assertEqual(self.history(flow), [])
+
+        message["message"] = "行情🚀"
+        accepted = self.post(hook, "encoding-check", body(message))
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        self.assertEqual(self.result(accepted.json()["id"]), "事件 行情🚀 0")
+
     def test_console_test_and_activation_replaces_the_other_automatic_entry(self):
         self.access()
         scheduled = self.save("切换入口", schedule_graph())

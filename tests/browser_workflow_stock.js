@@ -55,7 +55,7 @@
   const key='stock-workflow-fixture';
   window.stockWorkflowQA={stage:'starting'};
   (async()=>{
-    await wait(()=>memoryKey && window.WorkflowChat,'Console not ready');
+    await wait(()=>memoryKey && messages(),'Workflow chat did not initialize');
     if(sessionStorage.getItem(key)){
       await wait(()=>plotted() && answer()===expected,'Reloaded chat did not show the saved chart and exact answer');
       sessionStorage.removeItem(key);
@@ -90,5 +90,5 @@
     history.click();
     await wait(()=>$('workflow-chat-form').hidden && answer()===expected,'History did not show the complete answer');
     sessionStorage.setItem(key,'1');window.stockWorkflowQA={stage:'reload'};
-  })().catch(error=>{window.stockWorkflowQA={stage:'failed',error:error.message};});
+  })().catch(error=>{window.stockWorkflowQA={stage:'failed',error:error.message,stack:error.stack};});
 })();

@@ -461,6 +461,23 @@ uv run --no-sync python -m unittest discover -s tests -p "test_runtime_lifecycle
 git diff --check
 ```
 
+### 批量复跑浏览器场景
+
+使用项目的 Python 环境和已安装的 gstack `/browse`。先重建控制台资源，再按名称、分组或整套复跑。
+
+```sh
+python scripts/run_workflow_browser.py --list
+python scripts/run_workflow_browser.py --case catalog --case lifecycle
+python scripts/run_workflow_browser.py --group entries
+python scripts/run_workflow_browser.py
+```
+
+可用 `--browse` 指定 gstack 可执行文件的路径。Windows 安装若随附 `server-node.mjs`，脚本通过 PATH 中的 Node.js 启动该守护进程。每个场景会启动一个一次性控制台，并按场景需要启动本机模型、HTTP 或行情测试桩。运行前应空出所选场景使用的回环端口。端口已被占用时，该场景失败并保留夹具启动日志，其他场景继续执行。
+
+每批输出独立的 `.tmp/workflow-browser/run-*` 目录。`run.json` 记录整批状态、退出码、各状态的场景数，以及启动、执行或清理错误。`summary.json` 保留按名称索引的场景结果，尚未启动的场景标为 `not_run`，按下 Ctrl+C 时正在执行的场景标为 `interrupted`。已执行的场景有 `result.json` 和 `fixture.log`。成功场景有截图，浏览器已打开的失败场景也会尝试截图。整批通过返回 `0`，失败返回 `1`，中断返回 `130`。即使场景全部通过，gstack 清理失败也会让整批失败。
+
+复跑工具的故障用例由 `test_workflow_browser_runner.py` 覆盖，现有轻量 CI 在 Linux 和 Windows 上执行这些用例。浏览器场景仍通过上述 gstack 命令执行。单脚本调试可用以下入口。
+
 - 用户输入、文档提取、知识检索和输出通过双入口、类型校验、文件归属、文档就绪与检索时间窗用例。
 - 问题分类器、条件分支、变量聚合器和模板转换通过分支命中、历史分支状态、互斥汇合和并行汇合用例。
 - LLM、Agent、工具、参数提取器、变量赋值和列表操作通过授权绑定、响应字段校验、字段提取记录和类型转换用例。

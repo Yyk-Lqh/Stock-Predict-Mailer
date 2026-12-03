@@ -73,7 +73,7 @@
     panel().querySelector('[data-llm-parameters]').click();
     await wait(()=>document.querySelector('.workflow-llm-parameters:popover-open'),'Model parameter panel did not open');
     await stage('model');
-    document.querySelector('.workflow-llm-parameters:popover-open').hidePopover();
+    document.querySelector('.workflow-llm-parameters:popover-open')?.hidePopover();
     set(control(panel(),'来源文本'),'start.payload');
     click(panel(),'＋ 添加参数');
     const editor=await wait(()=>document.querySelector('.workflow-request-dialog[open]'),'Parameter dialog not opened');

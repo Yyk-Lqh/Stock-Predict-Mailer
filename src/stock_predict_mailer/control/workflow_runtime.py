@@ -155,7 +155,14 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             state["report_path"] = str(save_report(engine.store.root, analysis) / "report.html")
         state.update(analysis=analysis, report=True)
     elif kind == "delivery":
-        state["mail"] = await engine.notify_many(state["analysis"], request["recipients"], budget, progress)
+        try:
+            receipt = await engine.notify_many(state["analysis"], request["recipients"], budget, progress, step=key)
+        except ServiceError as exc:
+            status = {"MAIL_UNCERTAIN": "uncertain", "CANCELLED": "canceled"}.get(exc.code, "failed")
+            progress.emit("mail", step=key, label=exc.message, status=status, code=exc.code)
+            raise
+        state["mail"] = receipt
+        progress.emit("mail", step=key, label=f"邮件状态：{receipt['status']}", status=receipt["status"])
     return state
 
 

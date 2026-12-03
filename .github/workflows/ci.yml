@@ -27,6 +27,7 @@ jobs:
       - run: uv sync --python 3.11 --locked
       - run: uv run python -m unittest discover -s tests -p test_agent_service.py -v
       - run: uv run python -m unittest discover -s tests -p test_cli_encoding.py -v
+      - run: uv run python -m unittest discover -s tests -p test_workflow_browser_runner.py -v
       - run: uv run python -m unittest discover -s tests -p test_forecast_evaluation.py -v
       - run: uv run python -m unittest discover -s tests -p test_forecast_tasks.py -v
       - run: uv run python -m unittest discover -s tests -p test_forecast_console.py -v

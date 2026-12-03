@@ -26,7 +26,8 @@
     window.workflowSubgraphQA={stage:name};
     await wait(()=>window.workflowSubgraphContinue===name,'Screenshot gate expired: '+name);
   };
-  const name='逐项与循环子流程验收', marker='workflow-subgraph-saved';
+  const defaults=new URLSearchParams(location.search).has('child-default');
+  const name=defaults?'子流程代码重试验收':'逐项与循环子流程验收', marker='workflow-subgraph-saved:'+name;
   const saved=()=>[...document.querySelectorAll('.wfcat-card')].find(item=>item.textContent.includes(name)&&
     !item.closest('.workflow-catalog').hidden);
   const select=id=>{card(id).click();$('workflow-node-config-tab').click();};
@@ -73,6 +74,14 @@
       assert($('desktop-node-state').textContent==='已完成','History badge disagrees with the saved node result');
       showTrace('第 1 轮');
       await stage('replay');
+      if(defaults){
+        select('each');$('workflow-node-runtime-tab').click();
+        await wait(()=>history().textContent.includes('使用默认值'),'Default exit did not replay');
+        showTrace('第 2 项');
+        assert(history().textContent.includes('第 2 次')&&history().textContent.includes('WORKFLOW_EXPRESSION'),
+          'Child code attempts did not replay');
+        await stage('child-default');
+      }
       sessionStorage.removeItem(marker);
       window.workflowSubgraphQA={stage:'completed',checks:['file import','per-item policy','debug','saved child revision',
         'full run','loop termination','child events','reload and replay']};
@@ -89,7 +98,14 @@
     file($('desktop-workflow-file'),{version:2,nodes,edges:[edge('start','each'),edge('each','loop'),edge('loop','output')]});
     await wait(()=>card('loop'),'Parent graph did not import');
     DesktopWorkbench.fitCanvas();
-    await chooseBody('each',body('item','number','index','12 / value'));
+    const children=body('item','number','index','12 / value');
+    if(defaults){
+      children.nodes[1].data.config={bindings:[{name:'item',source:'start.item'}],fields:[spec('result','number')],
+        program:"def main(item):\n    return {'result': 12 / item}",retry:{count:1,delay_ms:0},
+        on_error:{mode:'default',output:{result:0}}};
+      children.nodes[2].data.config.source='compute.result';
+    }
+    await chooseBody('each',children);
     set(field('on_error'),'null');
     action(panel(),'保存节点');
     assert(graph().nodes.find(item=>item.id==='each').data.config.on_error==='null','Failure policy did not save');
@@ -101,7 +117,8 @@
     select('each');$('desktop-node-test').click();
     const debug=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open] form'),'Debug form missing');
     set(debug.elements.request,JSON.stringify({message:'',parameters:{items:[2,0]}}));debug.requestSubmit();
-    await wait(()=>history().textContent.includes('第 2 项')&&history().textContent.includes('除数不能为零'),'Debug child history missing');
+    await wait(()=>history().textContent.includes('第 2 项')&&history().textContent.includes(defaults?'使用默认值':'除数不能为零'),
+      'Debug child history missing');
     showTrace('第 2 项');
     await stage('debug');
 
@@ -118,7 +135,7 @@
     card('loop').click();
     await wait(()=>history().textContent.includes('已满足停止条件')&&history().textContent.includes('第 1 轮'),'Loop termination missing');
     showTrace('第 1 轮');
-    assert(history().textContent.includes('5')&&history().textContent.includes('null'),'Unexpected loop state');
+    assert(history().textContent.replace(/\s+/g,'').includes(defaults?'[5,0]':'[5,null]'),'Unexpected loop state');
     await stage('run');
     document.querySelector('[data-workflow-surface=edit]').click();
     $('workflow-canvas-nav').click();

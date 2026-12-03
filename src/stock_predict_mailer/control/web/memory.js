@@ -8782,7 +8782,7 @@ window.WorkflowNodeUI = (() => {
           ids.add(item.id);
         }
       }
-      return {prompt,fields:fieldValues,wait_seconds,actions:specs,channel,...(config.dialog?{dialog:config.dialog}:{})};
+      return {prompt,fields:fieldValues,wait_seconds,actions:specs,channel,...(cfg.dialog?{dialog:cfg.dialog}:{})};
     }
     return read;
   }
@@ -12702,8 +12702,14 @@ window.DesktopWorkbench = (() => {
       for(const round of rounds){
         const details=text(section,'details','');
         text(details,'summary',`${round.mode==='iteration'?'第 '+(round.index+1)+' 项':'第 '+(round.index+1)+' 轮'} · ${STATUS_LABEL[round.status]} · ${round.duration_ms} ms`);
+        const steps=round.nodes.map(node=>{
+          const exit={value:'正常出口',default:'使用默认值',error:'异常出口'}[node.exit];
+          const attempts=node.attempts?.map(({attempt,status,code})=>
+            [`第 ${attempt} 次`,STATUS_LABEL[status] || status,code].filter(Boolean).join(' ')) || [];
+          return [node.label,STATUS_LABEL[node.status],node.selected?.join('、'),exit,...attempts].filter(Boolean).join(' · ');
+        });
         details.append(terms([['结果',round.output===null?'null':round.output],['错误',round.reason || round.code],
-          ['节点',round.nodes.map(node=>[node.label,STATUS_LABEL[node.status],node.selected?.join('、')].filter(Boolean).join(' · '))]]));
+          ['节点',steps]]));
       }
     }
     const tools=events.filter(event=>event.kind==='tool');
@@ -14856,7 +14862,7 @@ window.DesktopRecords = (() => {
     const stored=AnalysisMode.read('records-view') || {};
     records=[]; recordFilter=Object.hasOwn(RECORD_FILTER,stored.filter)?stored.filter:'all'; recordQuery=stored.query || ''; counts=null;
     tab=stored.tab==='forecasts'?'forecasts':'tasks'; setRange(stored.range);
-    $('record-query').value=recordQuery;cache.clear();dates.clear();headings.clear();deletedRecords.clear();
+    $('record-query').value=recordQuery;cache.clear();dates.clear();headings.clear();
     selected=lastRow=null; restoreDetail=stored.detail || null;
     scrolls.tasks=stored.scrolls?.tasks || 0;scrolls.forecasts=stored.scrolls?.forecasts || 0;
     detailHost.hidden=true;detailHost.replaceChildren();
@@ -15028,6 +15034,7 @@ window.WorkflowChat = (() => {
     failed:'失败', skipped:'已跳过', canceled:'已取消', degraded:'已降级', waiting:'等待执行', needs_input:'等待用户处理'};
   const reachedStates = new Set(['running', 'needs_input', 'completed', 'degraded', 'failed', 'canceled']);
   const flows = new Map(), workspaces = new Map(), runs = new Map(), articles = new Map();
+  const deletedRecords = new Set();
   const surfaces = new Set(['directory', 'chat', 'canvas']);
   const canvasSaves = new Set();
   const replyTargets = new WeakMap(), reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -15268,7 +15275,7 @@ window.WorkflowChat = (() => {
     if (changed) {
       stopSpeech(); closeContextMenu();
       identity = scope(); current = read('selected') || '';
-      flows.clear(); workspaces.clear(); runs.clear(); articles.clear();
+      flows.clear(); workspaces.clear(); runs.clear(); articles.clear(); deletedRecords.clear();
       catalogRequest = null; failedCatalog = ''; fields = {};
       el('message').value = ''; el('parameters').replaceChildren();
       el('messages').replaceChildren(); el('history').replaceChildren();
@@ -16220,6 +16227,7 @@ window.WorkflowChat = (() => {
       }
       if (!AnalysisMode.sameOwner(context)) return;
       layer.close();
+      deletedRecords.add(id);
       const data = state(flowId);
       data.ids = data.ids.filter(value => value !== id);
       data.history = data.history.filter(value => value !== id);

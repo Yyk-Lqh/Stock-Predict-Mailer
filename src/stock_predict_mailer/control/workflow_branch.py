@@ -101,7 +101,7 @@ def check(test, ref, values, key, field, *, legacy):
     actual = resolve(values, ref, key)
     wanted = resolve(values, test["compare_ref"], key) if "compare_ref" in test else test["match"]
     if op in ("equals", "not_equals"):
-        return equal(wanted, actual) == (op == "equals")
+        return equal(wanted, actual, nested=not legacy) == (op == "equals")
     if legacy:
         return isinstance(actual, str) and wanted in actual
     if op in CONTAINS and isinstance(actual, list):

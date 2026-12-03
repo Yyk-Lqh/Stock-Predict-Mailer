@@ -88,7 +88,8 @@
     panel().querySelector('.workflow-list-outputs summary').click();
     assert(panel().querySelector('.workflow-list-outputs').textContent.includes('Array[Number]'),'Array output type is missing');
     await stage('settings');
-    $('desktop-workflow-save').click();
+    (await wait(()=>$('desktop-workflow-save')?.checkVisibility()&&!$('desktop-workflow-save').disabled&&$('desktop-workflow-save'),
+      'Workflow save action did not become available')).click();
     await wait(()=>$('desktop-workflow-message').textContent.includes('已保存可运行版本'),'List graph was not runnable');
     (await wait(directory,'Saved workflow missing')).click();await wait(()=>card('list')?.offsetWidth,'Saved canvas missing');
     select('list');$('desktop-node-test').click();

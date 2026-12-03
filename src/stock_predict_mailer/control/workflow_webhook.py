@@ -18,10 +18,27 @@ IDENT = re.compile(r"[A-Za-z0-9_-]{1,96}")
 ENDPOINT = re.compile(r"[a-f0-9]{32}")
 
 
+def valid_utf8_text(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def payload(raw):
     if not isinstance(raw, dict) or set(raw) - {"message", "parameters"}:
         raise ServiceError("INVALID_INPUT", "Webhook 请求只接受 message 和 parameters")
     return {"message": raw.get("message", ""), "parameters": raw.get("parameters", {})}
+
+
+def encode_payload(raw):
+    try:
+        return json.dumps(raw, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    except (ValueError, RecursionError):
+        raise ServiceError("INVALID_INPUT", "Webhook 载荷需要有效的 UTF-8 JSON") from None
 
 
 def denied():
@@ -106,17 +123,15 @@ class WorkflowWebhook:
             return self.submit(owner, flow, identity([kind, raw["key"]]), request, {"kind": kind, **details})
 
     def test_request(self, flow, raw):
-        request, details = self.delivery_request(flow, raw)
-        try:
-            data = json.dumps(raw, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
-        except (ValueError, RecursionError):
-            raise ServiceError("INVALID_INPUT", "Webhook 测试载荷需要有效的 UTF-8 JSON") from None
-        if len(data) > BODY_LIMIT:
+        request = payload(raw)
+        if len(encode_payload(raw)) > BODY_LIMIT:
             raise ServiceError("INVALID_INPUT", f"Webhook 测试载荷不能超过 {BODY_LIMIT // 1024} KiB")
-        return request, details
+        return request, {}
 
     def delivery_request(self, flow, raw, *, event_type=None):
-        return payload(raw), {}
+        request = payload(raw)
+        encode_payload(raw)
+        return request, {}
 
     def reset_verification(self, con, owner, flow_id):
         pass

@@ -127,7 +127,7 @@ def evaluate_legacy(items, config, progress, key):
     op = config["operation"]
     size = len(items)
     if op == "filter":
-        selected = [item for item in items if equal(item, config.get("value"))]
+        selected = [item for item in items if equal(item, config.get("value"), nested=False)]
         progress.emit("workflow_list", step=key, item_type="any", input_count=size,
                       filtered_count=len(selected), output_count=len(selected),
                       filter={"field": "value", "operator": "eq", "source": "constant"})

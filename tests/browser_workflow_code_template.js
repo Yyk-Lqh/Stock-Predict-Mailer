@@ -58,7 +58,8 @@
         'Jinja2 editor','debug on a saved node','real workflow','named output','history after reload']};
       return;
     }
-    $('wfcat-new').click();$('workflow-canvas-empty').click();
+    (await wait(()=>$('wfcat-new')?.checkVisibility()&&$('wfcat-new'),'Workflow directory missing')).click();
+    (await wait(()=>$('workflow-canvas-empty')?.checkVisibility()&&$('workflow-canvas-empty'),'Empty canvas missing')).click();
     await wait(()=>$('workflow-node-library').querySelector('[data-node-type=input]:not(:disabled)'),'Catalog missing');
     const input=pick('input');card(input).querySelector('.out[data-port=value]').click();
     const code=pick('code');

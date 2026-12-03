@@ -8,6 +8,7 @@ window.WorkflowChat = (() => {
     failed:'失败', skipped:'已跳过', canceled:'已取消', degraded:'已降级', waiting:'等待执行', needs_input:'等待用户处理'};
   const reachedStates = new Set(['running', 'needs_input', 'completed', 'degraded', 'failed', 'canceled']);
   const flows = new Map(), workspaces = new Map(), runs = new Map(), articles = new Map();
+  const deletedRecords = new Set();
   const surfaces = new Set(['directory', 'chat', 'canvas']);
   const canvasSaves = new Set();
   const replyTargets = new WeakMap(), reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -248,7 +249,7 @@ window.WorkflowChat = (() => {
     if (changed) {
       stopSpeech(); closeContextMenu();
       identity = scope(); current = read('selected') || '';
-      flows.clear(); workspaces.clear(); runs.clear(); articles.clear();
+      flows.clear(); workspaces.clear(); runs.clear(); articles.clear(); deletedRecords.clear();
       catalogRequest = null; failedCatalog = ''; fields = {};
       el('message').value = ''; el('parameters').replaceChildren();
       el('messages').replaceChildren(); el('history').replaceChildren();
@@ -1200,6 +1201,7 @@ window.WorkflowChat = (() => {
       }
       if (!AnalysisMode.sameOwner(context)) return;
       layer.close();
+      deletedRecords.add(id);
       const data = state(flowId);
       data.ids = data.ids.filter(value => value !== id);
       data.history = data.history.filter(value => value !== id);

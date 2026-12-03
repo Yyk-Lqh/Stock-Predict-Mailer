@@ -4932,7 +4932,7 @@ globalThis.PonyHall=(()=>{
     tick(performance.now(),true);
     const relay=globalThis.PonyMarketFeed;
     if(relay)relay.attach({snapshot:value=>{try{receive(value);}catch(error){wall.dataset.marketError=error.message;}},
-      stale:()=>{data.stale();marketDirty=true;tick(performance.now(),true);},down:disconnect});
+      stale:value=>{try{if(value)data.receive(value);data.stale();marketDirty=true;tick(performance.now(),true);}catch(error){wall.dataset.marketError=error.message;}},down:disconnect});
     return{wall,data,receive,disconnect,tick,capture:input=>{pendingInput=structuredClone(input);},reset:()=>{data.resetTask();lastChart='';tick(performance.now(),true);},
       sync(task,events,allActors){actors=allActors;taskConnected=true;const input=data.task?.id===task.id?data.task.input:pendingInput;
         const subject=task.metadata?.request?.subject;if(input?.prediction?.subject===subject){task={...task,input};pendingInput=null;}data.sync(task,events);tick(performance.now(),true);},
@@ -4946,37 +4946,47 @@ globalThis.PonyHall=(()=>{
 /* Loopback market relay client. Display only: no quote here reaches a task, a
    prediction or a model, and nothing is invented when the relay stays silent. */
 globalThis.PonyMarketFeed=(()=>{
-  const subscribers=new Set();let latest=null,timer=null,busy=false,failures=0,interval=10000,state='idle',enabled=true;
+  const subscribers=new Set();let latest=null,timer=null,request=null,failures=0,interval=10000,state='idle',enabled=true;
   const emit=(kind,value)=>{for(const handler of [...subscribers]){const fn=handler[kind];if(typeof fn!=='function')continue;try{fn(value);}catch{}};};
-  const schedule=()=>{if(!enabled||document.hidden)return;clearTimeout(timer);timer=setTimeout(pull,interval);};
+  const visible=()=>!document.hidden&&document.body.dataset.view==='analysis'&&AnalysisMode.active()==='standard';
+  const schedule=()=>{if(!enabled||!visible())return;clearTimeout(timer);timer=setTimeout(pull,interval);};
   async function pull(){
-    if(busy||!enabled)return;
-    busy=true;const control=new AbortController(),expiry=setTimeout(()=>control.abort(),8000);
+    if(request||!enabled||!visible())return;
+    const control=new AbortController();request=control;
+    const expiry=setTimeout(()=>control.abort(),8000);
     try{
       const response=await fetch('/api/market/snapshot',{signal:control.signal,cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json'}});
+      if(request!==control||!visible())return;
       if(response.status===404||response.status===403){enabled=false;clearTimeout(timer);return;}
       if(!response.ok)throw new Error(String(response.status));
       const body=await response.json();
+      if(request!==control||!visible())return;
       if(Number.isFinite(body.refresh_seconds))interval=Math.min(60000,Math.max(5000,body.refresh_seconds*1000));
       failures=0;
       if(body.status==='unavailable'||!body.snapshot){state='unavailable';emit('down');return;}
       latest=body.snapshot;
-      if(body.status==='stale'){state='stale';emit('stale',typeof body.detail==='string'?body.detail:'');return;}
+      if(body.status==='stale'){state='stale';emit('stale',latest);return;}
       state=body.status==='live'?'live':'delayed';emit('snapshot',latest);
     }catch{
-      failures+=1;if(failures>=2){state='down';emit('down');}
-    }finally{clearTimeout(expiry);busy=false;if(enabled)schedule();}
+      if(request===control&&visible()&&++failures>=2){state='down';emit('down');}
+    }finally{clearTimeout(expiry);if(request===control){request=null;schedule();}}
   }
   function attach(handler){
     subscribers.add(handler);
     if(latest&&(state==='live'||state==='delayed')){try{handler.snapshot?.(latest);}catch{}}
-    else if(state==='stale'||state==='down'){try{handler.stale?.();}catch{}}
+    else if(state==='stale'){try{handler.stale?.(latest);}catch{}}
+    else if(state==='down'||state==='unavailable'){try{handler.down?.();}catch{}}
     return()=>subscribers.delete(handler);
   }
   window.addEventListener('offline',()=>{state='down';emit('down');});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(timer);else pull();});
-  pull();
-  return{attach,pull,current:()=>({snapshot:latest,status:state,interval})};
+  function view(){
+    if(visible()) { if(!timer)pull(); return; }
+    clearTimeout(timer);timer=null;
+    const previous=request;request=null;previous?.abort();
+  }
+  document.addEventListener('visibilitychange',view);
+  view();
+  return{attach,pull,view,current:()=>({snapshot:latest,status:state,interval})};
 })();
 
 /* Plugin cards and workspace-local GitHub imports for both console views. */
@@ -5455,7 +5465,8 @@ window.PonyOffice = (() => {
   const screenFeed = hall?.data || new PonyHallData.Feed();
   if (!hall) PonyMarketFeed.attach({
     snapshot: snapshot => { try { screenFeed.receive(snapshot); } catch { screenFeed.disconnect(); } },
-    stale: () => screenFeed.stale(), down: () => screenFeed.disconnect(),
+    stale: snapshot => { try { if (snapshot) screenFeed.receive(snapshot); screenFeed.stale(); } catch { screenFeed.disconnect(); } },
+    down: () => screenFeed.disconnect(),
   });
   const portal = document.createElement('div'); portal.className = 'sidebar-office-door';
   portal.innerHTML = '<span class="sidebar-door-art" aria-hidden="true"><i></i></span><span>协作通道<small>子 Agent 由此进出</small></span>';

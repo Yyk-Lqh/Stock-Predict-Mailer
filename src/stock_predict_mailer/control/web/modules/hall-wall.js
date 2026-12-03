@@ -75,7 +75,7 @@ globalThis.PonyHall=(()=>{
     tick(performance.now(),true);
     const relay=globalThis.PonyMarketFeed;
     if(relay)relay.attach({snapshot:value=>{try{receive(value);}catch(error){wall.dataset.marketError=error.message;}},
-      stale:()=>{data.stale();marketDirty=true;tick(performance.now(),true);},down:disconnect});
+      stale:value=>{try{if(value)data.receive(value);data.stale();marketDirty=true;tick(performance.now(),true);}catch(error){wall.dataset.marketError=error.message;}},down:disconnect});
     return{wall,data,receive,disconnect,tick,capture:input=>{pendingInput=structuredClone(input);},reset:()=>{data.resetTask();lastChart='';tick(performance.now(),true);},
       sync(task,events,allActors){actors=allActors;taskConnected=true;const input=data.task?.id===task.id?data.task.input:pendingInput;
         const subject=task.metadata?.request?.subject;if(input?.prediction?.subject===subject){task={...task,input};pendingInput=null;}data.sync(task,events);tick(performance.now(),true);},

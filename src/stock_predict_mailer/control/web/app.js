@@ -1408,7 +1408,6 @@ const predictionFields = ['p-subject', 'p-model-version', 'p-horizon-value', 'p-
 function draftSnapshot() {
   return {
     data: $('task-data').value,
-    notify: $('task-notify').checked,
     recipient: $('task-recipient').value,
     complexity: $('task-complexity').value,
     goal: $('task-goal').value,
@@ -1464,7 +1463,7 @@ function draftRestore() {
   $('remember-format').value = stored.remember_format || '';
   taskControlsDirty = Boolean(stored.controls_dirty);
   if (stored.knowledge) window.KnowledgeUI?.restore(stored.knowledge);
-  $('task-notify').checked = Boolean(stored.notify);
+  $('task-notify').checked = false;
   $('task-recipient').value = stored.recipient || '';
   if (stored.complexity) $('task-complexity').value = stored.complexity;
   if (stored.goal) $('task-goal').value = stored.goal;
@@ -2041,8 +2040,10 @@ $('task-form').onsubmit = async event => {
     const chosenModel = AnalysisMode.read('model');
     if (chosenModel) request.model_id = chosenModel;
     if (AnalysisMode.read('tools')) request.tools = AnalysisMode.tools();
-    const recipients=window.MailRecipients?.values();
-    const payload = {...request, notify: $('task-notify').checked, recipient: recipients?.[0] || $('task-recipient').value || null, ...(recipients?.length>1?{recipients}:{})};
+    const notify = $('task-notify').checked;
+    const recipients = notify ? window.MailRecipients?.values() : [];
+    const payload = {...request, notify, recipient: notify ? recipients?.[0] || $('task-recipient').value : null,
+      recipients: recipients?.length > 1 ? recipients : undefined};
     extension = window.DesktopWorkbench?.workflowPayload(payload);
     if (extension?.workflow) canvasReceipt = window.DesktopWorkbench?.submissionPosition();
     const snapshot = draftSnapshot();

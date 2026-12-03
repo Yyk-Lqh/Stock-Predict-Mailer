@@ -479,6 +479,87 @@
         </section>
       </div>
     </section>
+    <section id="magic-calendar" class="magic-calendar" aria-labelledby="magic-calendar-heading">
+      <div class="magic-calendar-head">
+        <h2 id="magic-calendar-heading">魔法日历</h2>
+        <div class="magic-calendar-controls">
+          <button type="button" class="btn" id="magic-calendar-moments" aria-haspopup="dialog" disabled>管理纪念日</button>
+          <button type="button" class="btn" id="magic-calendar-birthday" aria-haspopup="dialog" disabled>设置生日</button>
+          <button type="button" class="btn" id="magic-calendar-sound" aria-pressed="false">节日音效</button>
+        </div>
+      </div>
+      <div class="magic-calendar-card">
+        <div class="magic-calendar-month">
+          <div class="magic-calendar-toolbar">
+            <h3 id="magic-calendar-month" aria-live="polite"></h3>
+            <div class="magic-calendar-controls">
+              <button type="button" class="btn" id="magic-calendar-today">今天</button>
+              <button type="button" class="btn magic-calendar-arrow" id="magic-calendar-prev" aria-label="上个月"><span aria-hidden="true">‹</span></button>
+              <button type="button" class="btn magic-calendar-arrow" id="magic-calendar-next" aria-label="下个月"><span aria-hidden="true">›</span></button>
+            </div>
+          </div>
+          <table role="grid" aria-labelledby="magic-calendar-month" aria-describedby="magic-calendar-keys">
+            <thead><tr>
+              <th scope="col" aria-label="星期一">一</th><th scope="col" aria-label="星期二">二</th><th scope="col" aria-label="星期三">三</th><th scope="col" aria-label="星期四">四</th><th scope="col" aria-label="星期五">五</th><th scope="col" aria-label="星期六">六</th><th scope="col" aria-label="星期日">日</th>
+            </tr></thead>
+            <tbody id="magic-calendar-days"></tbody>
+          </table>
+          <p class="magic-calendar-sr" id="magic-calendar-keys">方向键选择日期，Page Up 和 Page Down 翻月，按住 Shift 翻年，Enter 播放庆祝，Esc 停止。</p>
+        </div>
+        <div class="magic-calendar-scene" id="magic-calendar-scene">
+          <div class="magic-calendar-date" aria-live="polite" aria-atomic="true">
+            <time id="magic-calendar-date"></time>
+            <div class="magic-calendar-date-number" id="magic-calendar-date-number" aria-hidden="true"></div>
+            <h3 id="magic-calendar-title" hidden></h3>
+            <p class="hint" id="magic-calendar-hint">选择带圆点的日期播放庆祝。</p>
+          </div>
+          <div class="magic-calendar-symbol" id="magic-calendar-symbol" aria-hidden="true" hidden></div>
+          <div class="magic-calendar-scene-actions">
+            <button type="button" class="btn" id="magic-calendar-replay" hidden>重播庆祝</button>
+            <button type="button" class="btn" id="magic-calendar-upcoming" hidden></button>
+          </div>
+        </div>
+        <canvas id="magic-calendar-effects" class="magic-calendar-effects" aria-hidden="true"></canvas>
+      </div>
+      <dialog class="plugin-dialog account-dialog" id="magic-calendar-birthday-dialog" aria-labelledby="magic-calendar-birthday-heading">
+        <form class="stack" id="magic-calendar-birthday-form">
+          <h3 id="magic-calendar-birthday-heading">设置日历生日</h3>
+          <p class="hint">生日当天会显示气球庆祝。只需填写月和日，保存在当前浏览器。</p>
+          <div class="grid-2">
+            <label class="field"><span>月份</span><input id="magic-calendar-birth-month" type="number" min="1" max="12" required></label>
+            <label class="field"><span>日期</span><input id="magic-calendar-birth-day" type="number" min="1" max="31" required></label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn primary">保存生日</button>
+            <button type="button" class="btn" id="magic-calendar-birth-clear" hidden>清除生日</button>
+            <button type="button" class="btn" id="magic-calendar-birth-close">取消</button>
+          </div>
+        </form>
+      </dialog>
+      <dialog class="plugin-dialog account-dialog" id="magic-calendar-moment-dialog" aria-labelledby="magic-calendar-moment-heading">
+        <form class="stack" id="magic-calendar-moment-form">
+          <div><h3 id="magic-calendar-moment-heading">管理纪念日</h3><p class="hint">纪念日保存在当前浏览器，可在两种模式中查看。</p></div>
+          <label class="field"><span>选择纪念日</span><select id="magic-calendar-moment-saved"></select></label>
+          <label class="field"><span>名称</span><input id="magic-calendar-moment-title" maxlength="60" required autofocus></label>
+          <label class="field"><span>日期</span><input id="magic-calendar-moment-date" type="date" min="1900-01-01" max="2100-12-31" required></label>
+          <label class="check"><input id="magic-calendar-moment-annual" type="checkbox"><span>每年重复</span></label>
+          <label class="field"><span>庆祝效果</span><select id="magic-calendar-moment-effect"></select></label>
+          <p class="hint" id="magic-calendar-moment-status" role="status" hidden></p>
+          <div class="actions" id="magic-calendar-moment-actions">
+            <button type="submit" class="btn primary">保存纪念日</button>
+            <button type="button" class="btn" id="magic-calendar-moment-delete" hidden>删除纪念日</button>
+            <button type="button" class="btn" id="magic-calendar-moment-close">取消</button>
+          </div>
+          <div id="magic-calendar-moment-removal" hidden>
+            <p id="magic-calendar-moment-removal-label">删除此纪念日？</p>
+            <div class="actions">
+              <button type="button" class="btn" id="magic-calendar-moment-confirm" aria-describedby="magic-calendar-moment-removal-label">确认删除</button>
+              <button type="button" class="btn" id="magic-calendar-moment-keep">保留纪念日</button>
+            </div>
+          </div>
+        </form>
+      </dialog>
+    </section>
   </section>
 
   <section class="view settings-page" data-view-pane="settings" hidden>

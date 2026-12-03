@@ -216,6 +216,927 @@ window.ConsoleNavigation = (() => {
   };
 })();
 
+window.MagicCalendarDates = (() => {
+  const effects = {
+    snow: { label: '雪花', icon: '❄', color: '#34c759' },
+    fireworks: { label: '烟花', icon: '🎆', color: '#bf5af2' },
+    confetti: { label: '彩纸', icon: '🎊', color: '#d4a017' },
+    hearts: { label: '爱心', icon: '♥', color: '#ff2d55' },
+    bats: { label: '蝙蝠', icon: '🦇', color: '#ff7a1a' },
+    lights: { label: '灯火', icon: '🪔', color: '#f5a623' },
+    colours: { label: '彩粉', icon: '🎨', color: '#ff2d95' },
+    petals: { label: '花瓣', icon: '✿', color: '#ff6b9a' },
+    balloons: { label: '气球', icon: '🎈', color: '#0a84ff' },
+    prank: { label: '俏皮笑脸', icon: '😉', color: '#ff9f0a' },
+    lanterns: { label: '灯笼', icon: '🏮', color: '#e8352b' },
+    crescent: { label: '新月', icon: '☾', color: '#1fa38a' },
+    candles: { label: '烛光', icon: '🕯', color: '#3478f6' },
+    kites: { label: '风筝', icon: '🪁', color: '#ff9500' },
+    eggs: { label: '彩蛋', icon: '🥚', color: '#ffb340' },
+    bonfire: { label: '篝火', icon: '🔥', color: '#ff6a00' },
+    splash: { label: '水花', icon: '💧', color: '#0a84ff' },
+    glitter: { label: '星光', icon: '✦', color: '#d4a017' },
+  };
+
+  const fixed = [
+    [1, 1, '元旦', 'confetti'],
+    [1, 26, '印度共和国日', 'confetti', '#ff9933'],
+    [2, 14, '情人节', 'hearts'],
+    [3, 8, '国际妇女节', 'petals', '#af52de'],
+    [3, 17, '圣帕特里克节', 'petals', '#30a14e', '☘'],
+    [3, 20, '诺鲁孜节', 'petals', '#34c759'],
+    [3, 20, '北半球春季开始（参考日）', 'petals'],
+    [4, 1, '愚人节', 'prank'],
+    [4, 13, '宋干节', 'splash'],
+    [4, 22, '世界地球日', 'petals', '#34c759', '🌍'],
+    [5, 1, '劳动节', 'confetti'],
+    [7, 1, '加拿大日', 'fireworks', '#ff3b30'],
+    [7, 4, '美国独立日', 'fireworks', '#0a84ff'],
+    [7, 14, '法国国庆日', 'fireworks', '#2156ff'],
+    [8, 15, '印度独立日', 'kites', '#ff9933'],
+    [10, 1, '中国国庆节', 'fireworks', '#ff3b30'],
+    [10, 31, '万圣夜', 'bats'],
+    [11, 2, '墨西哥亡灵节', 'petals', '#ff8a00'],
+    [11, 5, '英国篝火之夜', 'fireworks', '#ff9f0a'],
+    [12, 25, '圣诞节', 'snow', '#34c759', '🎄'],
+    [12, 26, '宽扎节开始', 'candles', '#34a853'],
+    [12, 31, '跨年夜', 'fireworks'],
+  ];
+
+  // Gregorian dates given in the component reference for 2025 through 2028.
+  // Regional observances and dates based on sighting the moon may differ.
+  const dated = [
+    ['洛里节', 'bonfire', [[1, 13], [1, 13], [1, 14], [1, 14]]],
+    ['摩羯节与丰收节', 'kites', [[1, 14], [1, 14], [1, 15], [1, 15]]],
+    ['斋月开始', 'crescent', [[3, 1], [2, 18], [2, 8], [1, 28]]],
+    ['洒红节', 'colours', [[3, 14], [3, 4], [3, 23], [3, 11]]],
+    ['开斋节', 'crescent', [[3, 30], [3, 20], [3, 10], [2, 27]]],
+    ['维萨基节', 'petals', [[4, 13], [4, 14], [4, 14], [4, 13]], '#f5a623'],
+    ['逾越节', 'glitter', [[4, 13], [4, 2], [4, 22], [4, 11]], '#3478f6'],
+    ['卫塞节', 'lanterns', [[5, 12], [5, 1], [5, 20], [5, 8]], '#f5b942'],
+    ['古尔邦节', 'crescent', [[6, 6], [5, 27], [5, 17], [5, 5]]],
+    ['兄妹节', 'hearts', [[8, 9], [8, 28], [8, 17], [8, 5]], '#ff7a1a'],
+    ['克里希纳诞辰', 'glitter', [[8, 16], [9, 4], [8, 25], [8, 13]], '#2f6bff'],
+    ['欧南节', 'petals', [[9, 5], [8, 27], [9, 12]], '#ffb000'],
+    ['象神节', 'petals', [[8, 27], [9, 14], [9, 4], [8, 23]], '#ff7a00'],
+    ['犹太新年', 'glitter', [[9, 23], [9, 12], [10, 2], [9, 21]]],
+    ['九夜节开始', 'lights', [[9, 22], [10, 11], [9, 30], [9, 19]], '#e5398f'],
+    ['十胜节', 'bonfire', [[10, 2], [10, 20], [10, 9], [9, 27]]],
+    ['排灯节', 'lights', [[10, 20], [11, 8], [10, 29], [11, 17]]],
+    ['那纳克诞辰', 'lights', [[11, 5], [11, 24], [11, 14], [11, 2]], '#ffb000'],
+    ['光明节开始', 'candles', [[12, 14], [12, 4], [12, 24], [12, 12]]],
+  ];
+
+  const lunar = {
+    '1-1': ['春节', 'lanterns', '#e8352b', '🧧'],
+    '1-15': ['元宵节', 'lanterns', '#ff9f0a'],
+    '5-5': ['端午节', 'splash', '#1fa38a', '🐉'],
+    '7-7': ['七夕节', 'hearts'],
+    '8-15': ['中秋节', 'lanterns', '#ff9f0a', '🌕'],
+    '9-9': ['重阳节', 'petals', '#ff9f0a'],
+  };
+
+  function lunarFormatter() {
+    try {
+      const formatter = new Intl.DateTimeFormat('en-US', {
+        calendar: 'chinese', numberingSystem: 'latn', month: 'numeric', day: 'numeric', timeZone: 'UTC',
+      });
+      if (formatter.resolvedOptions().calendar === 'chinese' && formatter.formatToParts) return formatter;
+    } catch {
+      // Fixed festivals and the Chinese dates supplied in the reference are still available.
+    }
+    return null;
+  }
+
+  const formatter = lunarFormatter();
+  const cache = new Map();
+
+  function addLunar(year, add) {
+    // Prefer the supplied dates in their covered years, since ICU approximations can differ by one day.
+    const rules = { ...lunar };
+    const spring = [[1, 29], [2, 17], [2, 6], [1, 26]][year - 2025];
+    const midAutumn = [[10, 6], [9, 25], [9, 15], [10, 3]][year - 2025];
+    if (spring) {
+      const lanternFestival = new Date(Date.UTC(year, spring[0] - 1, spring[1] + 14));
+      add(...spring, ...rules['1-1']);
+      add(lanternFestival.getUTCMonth() + 1, lanternFestival.getUTCDate(), ...rules['1-15']);
+      delete rules['1-1'];
+      delete rules['1-15'];
+    }
+    if (midAutumn) {
+      add(...midAutumn, ...rules['8-15']);
+      delete rules['8-15'];
+    }
+    if (!formatter) return;
+
+    const date = new Date(Date.UTC(year, 0, 1, 12));
+    while (date.getUTCFullYear() === year) {
+      const parts = formatter.formatToParts(date);
+      const month = parts.find(part => part.type === 'month')?.value;
+      const day = parts.find(part => part.type === 'day')?.value;
+      // Leap months carry a suffix such as "6bis" and must not duplicate observances.
+      const festival = rules[`${month}-${day}`];
+      if (festival) add(date.getUTCMonth() + 1, date.getUTCDate(), ...festival);
+      date.setUTCDate(date.getUTCDate() + 1);
+    }
+  }
+
+  function nthWeekday(year, month, weekday, occurrence) {
+    const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    return 1 + (weekday - first + 7) % 7 + (occurrence - 1) * 7;
+  }
+
+  // Gregorian computus (Meeus/Jones/Butcher) from the supplied calendar.
+  function easter(year) {
+    const goldenNumber = year % 19;
+    const century = Math.floor(year / 100);
+    const yearOfCentury = year % 100;
+    const solarCorrection = Math.floor(century / 4);
+    const lunarCorrection = Math.floor((century - Math.floor((century + 8) / 25) + 1) / 3);
+    const epact = (19 * goldenNumber + century - solarCorrection - lunarCorrection + 15) % 30;
+    const weekday = (32 + 2 * (century % 4) + 2 * Math.floor(yearOfCentury / 4) - epact - yearOfCentury % 4) % 7;
+    const correction = Math.floor((goldenNumber + 11 * epact + 22 * weekday) / 451);
+    const date = epact + weekday - 7 * correction + 114;
+    return new Date(Date.UTC(year, Math.floor(date / 31) - 1, date % 31 + 1, 12));
+  }
+
+  function moments(year) {
+    if (!Number.isInteger(year) || year < 1583 || year > 9999) return [];
+    if (!cache.has(year)) {
+      const festivals = [];
+      const add = (month, day, title, effect, color = effects[effect].color, icon = effects[effect].icon) => {
+        festivals.push({ month, day, title, effect, color, icon });
+      };
+      fixed.forEach(festival => add(...festival));
+      for (const [title, effect, dates, color] of dated) {
+        const date = dates[year - 2025];
+        if (date) add(...date, title, effect, color);
+      }
+      const date = easter(year);
+      add(date.getUTCMonth() + 1, date.getUTCDate(), '复活节', 'eggs');
+      date.setUTCDate(date.getUTCDate() - 47);
+      add(date.getUTCMonth() + 1, date.getUTCDate(), '狂欢节', 'confetti', '#a855f7');
+      add(5, nthWeekday(year, 5, 0, 2), '母亲节', 'hearts');
+      add(6, nthWeekday(year, 6, 0, 3), '父亲节', 'balloons');
+      add(11, nthWeekday(year, 11, 4, 4), '美国感恩节', 'petals', '#d2691e');
+      addLunar(year, add);
+      festivals.sort((a, b) => a.month - b.month || a.day - b.day);
+      cache.set(year, festivals);
+    }
+    return cache.get(year).map(festival => ({ ...festival }));
+  }
+
+  return { effects, moments };
+})();
+
+/* The profile calendar paints short, decorative effects over its existing layout. */
+window.MagicCalendarEffects = (() => {
+  const playing = new WeakMap();
+  const duration = 4.2;
+  const circle = Math.PI * 2;
+  const bright = ['#ffd073', '#ff779b', '#7edffb', '#9eeab7', '#b7a3ff'];
+  const warm = ['#ffc35c', '#ff855e', '#ffe4ab'];
+  const pink = ['#ff6d9d', '#ffa8c3', '#ffc7d6'];
+  const cool = ['#8bdcff', '#b1f2ff', '#d8eeff'];
+  const rand = (from, to) => from + Math.random() * (to - from);
+  const pick = values => values[Math.floor(Math.random() * values.length)];
+
+  function dot(g, x, y, r, color) {
+    g.fillStyle = color;
+    g.beginPath();
+    g.arc(x, y, r, 0, circle);
+    g.fill();
+  }
+
+  function gleam(g, size) {
+    g.beginPath();
+    g.moveTo(0, -size);
+    g.quadraticCurveTo(size * 0.18, -size * 0.18, size, 0);
+    g.quadraticCurveTo(size * 0.18, size * 0.18, 0, size);
+    g.quadraticCurveTo(-size * 0.18, size * 0.18, -size, 0);
+    g.quadraticCurveTo(-size * 0.18, -size * 0.18, 0, -size);
+    g.fill();
+  }
+
+  const shapes = {
+    snow(g, s, phase) {
+      g.lineWidth = Math.max(0.7, s * 0.16);
+      g.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = phase + i * circle / 6;
+        const x = Math.cos(a), y = Math.sin(a);
+        g.moveTo(0, 0);
+        g.lineTo(x * s, y * s);
+        g.moveTo(x * s * 0.56, y * s * 0.56);
+        g.lineTo((x * 0.82 - y * 0.23) * s, (y * 0.82 + x * 0.23) * s);
+      }
+      g.stroke();
+    },
+    paper(g, s, phase) {
+      g.rotate(phase);
+      const width = s * (0.28 + Math.abs(Math.sin(phase * 2)) * 0.72);
+      g.fillRect(-width / 2, -s * 0.6, width, s * 1.2);
+    },
+    heart(g, s, phase) {
+      g.rotate(Math.sin(phase) * 0.24);
+      g.beginPath();
+      g.moveTo(0, s * 0.78);
+      g.bezierCurveTo(-s * 2.2, -s * 0.65, -s * 0.46, -s * 1.46, 0, -s * 0.55);
+      g.bezierCurveTo(s * 0.46, -s * 1.46, s * 2.2, -s * 0.65, 0, s * 0.78);
+      g.fill();
+    },
+    bat(g, s, phase) {
+      g.scale(1, 0.54 + Math.abs(Math.sin(phase * 4)) * 0.63);
+      g.beginPath();
+      g.moveTo(-s * 1.5, -s * 0.68);
+      g.quadraticCurveTo(-s * 0.92, -s * 0.4, -s * 0.32, -s * 0.17);
+      g.lineTo(-s * 0.28, -s * 0.6);
+      g.lineTo(0, -s * 0.36);
+      g.lineTo(s * 0.28, -s * 0.6);
+      g.lineTo(s * 0.32, -s * 0.17);
+      g.quadraticCurveTo(s * 0.92, -s * 0.4, s * 1.5, -s * 0.68);
+      g.quadraticCurveTo(s * 1.26, -s * 0.12, s * 1.15, s * 0.46);
+      g.quadraticCurveTo(s * 0.48, s * 0.16, 0, s * 0.63);
+      g.quadraticCurveTo(-s * 0.48, s * 0.16, -s * 1.15, s * 0.46);
+      g.quadraticCurveTo(-s * 1.26, -s * 0.12, -s * 1.5, -s * 0.68);
+      g.fill();
+    },
+    petal(g, s, phase) {
+      g.rotate(phase * 0.8);
+      g.beginPath();
+      g.moveTo(0, -s);
+      g.quadraticCurveTo(s * 1.16, s * 0.28, 0, s);
+      g.quadraticCurveTo(-s, s * 0.7, 0, -s);
+      g.fill();
+    },
+    balloon(g, s, phase) {
+      g.rotate(Math.sin(phase) * 0.18);
+      g.beginPath();
+      g.moveTo(0, s * 1.18);
+      g.quadraticCurveTo(-s * 0.7, s * 1.8, s * 0.1, s * 2.65);
+      g.stroke();
+      g.beginPath();
+      g.ellipse(0, 0, s * 0.85, s * 1.15, 0, 0, circle);
+      g.fill();
+      dot(g, -s * 0.34, -s * 0.43, s * 0.17, '#fff7e6');
+    },
+    smile(g, s, phase) {
+      g.rotate(Math.sin(phase * 3) * 0.38);
+      g.beginPath();
+      g.arc(0, 0, s, 0, circle);
+      g.fill();
+      g.strokeStyle = '#542d3e';
+      g.lineWidth = s * 0.14;
+      g.beginPath();
+      g.moveTo(-s * 0.57, -s * 0.23);
+      g.lineTo(-s * 0.22, -s * 0.29);
+      g.stroke();
+      g.beginPath();
+      g.arc(0, s * 0.08, s * 0.47, Math.PI * 0.12, Math.PI * 0.88);
+      g.stroke();
+      dot(g, s * 0.34, -s * 0.26, s * 0.09, '#542d3e');
+    },
+    lantern(g, s, phase) {
+      g.rotate(Math.sin(phase) * 0.13);
+      g.shadowColor = '#ff9567';
+      g.shadowBlur = s * 0.9;
+      g.beginPath();
+      g.ellipse(0, 0, s, s * 0.82, 0, 0, circle);
+      g.fill();
+      g.shadowBlur = 0;
+      g.strokeStyle = '#ffe1a0';
+      g.beginPath();
+      g.ellipse(0, 0, s * 0.44, s * 0.78, 0, 0, circle);
+      g.moveTo(0, s * 0.72);
+      g.lineTo(0, s * 1.3);
+      g.stroke();
+      g.fillStyle = '#ffe1a0';
+      g.fillRect(-s * 0.43, -s * 0.87, s * 0.86, s * 0.16);
+    },
+    kite(g, s, phase) {
+      g.rotate(Math.sin(phase) * 0.42);
+      g.beginPath();
+      g.moveTo(0, -s);
+      g.lineTo(s * 0.75, -s * 0.12);
+      g.lineTo(0, s * 1.22);
+      g.lineTo(-s * 0.75, -s * 0.12);
+      g.fill();
+      g.strokeStyle = '#ffe4b9';
+      g.beginPath();
+      g.moveTo(0, -s);
+      g.lineTo(0, s * 1.22);
+      g.bezierCurveTo(-s * 0.7, s * 1.85, s * 0.68, s * 2.48, -s * 0.25, s * 3.1);
+      g.moveTo(-s * 0.69, -s * 0.12);
+      g.lineTo(s * 0.69, -s * 0.12);
+      g.stroke();
+    },
+    egg(g, s, phase) {
+      g.rotate(Math.sin(phase) * 0.5);
+      g.beginPath();
+      g.moveTo(0, -s);
+      g.bezierCurveTo(s * 0.82, -s, s * 1.26, s, 0, s);
+      g.bezierCurveTo(-s * 1.26, s, -s * 0.82, -s, 0, -s);
+      g.fill();
+      g.lineWidth = s * 0.14;
+      g.strokeStyle = '#fff4ce';
+      g.beginPath();
+      g.moveTo(-s * 0.78, s * 0.2);
+      g.lineTo(-s * 0.43, -s * 0.05);
+      g.lineTo(0, s * 0.2);
+      g.lineTo(s * 0.43, -s * 0.05);
+      g.lineTo(s * 0.78, s * 0.2);
+      g.stroke();
+    },
+    glint(g, s, phase) {
+      gleam(g, s * (0.42 + Math.abs(Math.sin(phase * 3)) * 0.58));
+    },
+  };
+
+  function drift({width, height}, {shape, colors, count, size, speed, wind = 20, rise = false, from = 0, to = 1}) {
+    const particles = Array.from({length: count}, () => ({
+      x: rand(0.02, 0.98) * width, phase: rand(0, circle), offset: rand(0, 1),
+      frequency: rand(0.65, 1.35) * speed, size: rand(size * 0.44, size), color: pick(colors),
+    }));
+    return (g, time, alpha) => {
+      const draw = shapes[shape];
+      for (const p of particles) {
+        const progress = (p.offset + time * p.frequency) % 1;
+        const phase = p.phase + time * 2;
+        const x = p.x + Math.sin(phase) * wind;
+        const y = height * (from + (to - from) * (rise ? 1 - progress : progress));
+        g.save();
+        g.translate(x, y);
+        g.globalAlpha = alpha * Math.min(1, progress * 7, (1 - progress) * 7) * 0.82;
+        g.fillStyle = p.color;
+        g.strokeStyle = p.color;
+        draw(g, p.size, phase);
+        g.restore();
+      }
+    };
+  }
+
+  function bursts({width, height}, kind, colors) {
+    const water = kind === 'splash';
+    const pigment = kind === 'colours';
+    const reach = Math.min(width, height);
+    const xPositions = [0.25, 0.69, 0.42, 0.81, 0.54];
+    const showers = xPositions.map((x, index) => {
+      const color = pick(colors);
+      const sparks = Array.from({length: water ? 35 : 45}, () => {
+        const angle = water ? rand(-Math.PI * 0.83, -Math.PI * 0.17) : rand(0, circle);
+        const velocity = rand(0.08, 0.34) * reach;
+        return {
+          vx: Math.cos(angle) * velocity, vy: Math.sin(angle) * velocity,
+          radius: rand(1.1, pigment ? 13 : water ? 3.4 : 2.5), color: pigment ? pick(colors) : color,
+        };
+      });
+      return {x: x * width, y: height * (water ? 0.84 : 0.27 + index % 3 * 0.17), start: 0.28 + index * 0.48, sparks};
+    });
+    return (g, time, alpha) => {
+      for (const shower of showers) {
+        const age = time - shower.start;
+        if (age < 0 || age > 1.55) continue;
+        const gravity = reach * (water ? 0.2 : 0.09);
+        for (const p of shower.sparks) {
+          const x = shower.x + p.vx * age;
+          const y = shower.y + (p.vy + gravity * age) * age;
+          g.globalAlpha = alpha * Math.min(age * 10, 1 - age / 1.55) * (pigment ? 0.53 : 1);
+          if (!water && !pigment) {
+            g.beginPath();
+            g.moveTo(x - p.vx * 0.1, y - (p.vy + gravity * age * 2) * 0.1);
+            g.lineTo(x, y);
+            g.strokeStyle = p.color;
+            g.lineWidth = p.radius * 0.65;
+            g.stroke();
+          }
+          dot(g, x, y, p.radius, p.color);
+        }
+      }
+    };
+  }
+
+  function flame(g, s, time) {
+    const lean = Math.sin(time * 9) * s * 0.24;
+    g.fillStyle = '#ffaf53';
+    g.shadowColor = '#ff8844';
+    g.shadowBlur = s * 1.25;
+    g.beginPath();
+    g.moveTo(-s * 0.66, 0);
+    g.quadraticCurveTo(-s, -s * 0.75, lean, -s * 1.74);
+    g.quadraticCurveTo(s * 0.86, -s * 0.72, s * 0.61, 0);
+    g.quadraticCurveTo(0, s * 0.48, -s * 0.66, 0);
+    g.fill();
+    g.shadowBlur = 0;
+    dot(g, lean / 2, -s * 0.14, s * 0.32, '#fff1bb');
+  }
+
+  function lamps({width, height}, kind) {
+    const fire = kind === 'bonfire';
+    const candles = kind === 'candles';
+    const count = fire ? 3 : candles ? 8 : 11;
+    const unit = Math.min(width / 24, fire ? 27 : 11);
+    return (g, time, alpha) => {
+      for (let i = 0; i < count; i++) {
+        const x = width * (fire ? 0.47 + i * 0.03 : (i + 1) / (count + 1));
+        const size = unit * (0.68 + 0.32 * Math.abs(Math.cos(i * 2.2)));
+        const y = height * 0.88 - (candles ? unit * (1 + i % 3) : 0);
+        g.save();
+        g.translate(x, y);
+        g.globalAlpha = alpha;
+        if (candles || fire) {
+          g.fillStyle = candles ? '#a0bfee' : '#975639';
+          g.fillRect(-size * 0.47, size * 0.2, size * 0.94, candles ? unit * (1 + i % 3) : unit * 0.24);
+        } else {
+          g.fillStyle = '#dd745d';
+          g.beginPath();
+          g.ellipse(0, size * 0.22, size, size * 0.34, 0, 0, circle);
+          g.fill();
+        }
+        flame(g, size, time + i * 0.4);
+        g.restore();
+      }
+    };
+  }
+
+  function moon({width, height}) {
+    const radius = Math.min(width, height) * 0.095;
+    const stars = Array.from({length: 20}, () => ({
+      x: rand(width * 0.16, width * 0.89), y: rand(height * 0.13, height * 0.58),
+      size: rand(1.1, 4.4), phase: rand(0, circle),
+    }));
+    return (g, time, alpha) => {
+      for (const star of stars) {
+        g.save();
+        g.translate(star.x, star.y);
+        g.globalAlpha = alpha * (0.4 + 0.6 * Math.abs(Math.sin(time * 3 + star.phase)));
+        g.fillStyle = '#ffe9ad';
+        gleam(g, star.size);
+        g.restore();
+      }
+      g.save();
+      g.translate(width * 0.77, height * 0.25);
+      g.rotate(0.52);
+      g.globalAlpha = alpha;
+      g.fillStyle = '#ffe6ac';
+      g.shadowColor = '#ffdb94';
+      g.shadowBlur = 14;
+      g.beginPath();
+      g.arc(0, 0, radius, -Math.PI / 2, Math.PI / 2, true);
+      g.quadraticCurveTo(-radius * 0.74, radius * 0.13, 0, -radius);
+      g.fill();
+      g.restore();
+    };
+  }
+
+  const embers = {shape: 'glint', colors: warm, count: 36, size: 5, speed: 0.39, rise: true, from: 0.23, to: 0.92};
+  const scenes = {
+    snow: field => [drift(field, {shape: 'snow', colors: cool, count: 60, size: 7, speed: 0.25})],
+    fireworks: field => [bursts(field, 'fireworks', bright)],
+    confetti: field => [drift(field, {shape: 'paper', colors: bright, count: 84, size: 12, speed: 0.38, wind: 38})],
+    hearts: field => [drift(field, {shape: 'heart', colors: pink, count: 42, size: 15, speed: 0.27, rise: true})],
+    bats: field => [drift(field, {shape: 'bat', colors: ['#a785d8', '#675486', '#815fba'], count: 32, size: 17, speed: 0.24, wind: 70, rise: true})],
+    lights: field => [lamps(field, 'lights'), drift(field, {...embers, speed: 0.22})],
+    colours: field => [bursts(field, 'colours', ['#ff589a', '#fdad56', '#60e2cd', '#a98cff', '#f5db61'])],
+    petals: field => [drift(field, {shape: 'petal', colors: pink, count: 54, size: 10, speed: 0.25, wind: 42})],
+    balloons: field => [drift(field, {shape: 'balloon', colors: bright, count: 31, size: 14, speed: 0.27, rise: true})],
+    prank: field => [drift(field, {shape: 'smile', colors: warm, count: 21, size: 17, speed: 0.38, wind: 46})],
+    lanterns: field => [drift(field, {shape: 'lantern', colors: ['#ff615f', '#ff824d', '#f05b62'], count: 24, size: 15, speed: 0.23, rise: true})],
+    crescent: field => [moon(field)],
+    candles: field => [lamps(field, 'candles'), drift(field, {...embers, colors: cool, count: 24, speed: 0.15})],
+    kites: field => [drift(field, {shape: 'kite', colors: bright, count: 19, size: 19, speed: 0.19, rise: true, to: 0.77})],
+    eggs: field => [drift(field, {shape: 'egg', colors: bright, count: 21, size: 16, speed: 0.26, rise: true, from: 0.25})],
+    bonfire: field => [lamps(field, 'bonfire'), drift(field, embers)],
+    splash: field => [bursts(field, 'splash', ['#42c5ff', '#83f7fc', '#6c98fa'])],
+    glitter: field => [drift(field, {shape: 'glint', colors: [...cool, ...warm], count: 74, size: 8, speed: 0.14})],
+  };
+
+  function playSound(state, effect, volume) {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio || !Number.isFinite(volume) || volume <= 0) return;
+    try {
+      const audio = state.audio = new Audio();
+      const notes = ['bonfire', 'bats', 'prank'].includes(effect) ? [392, 494, 587] : [523, 659, 784, 1047];
+      notes.forEach((frequency, index) => {
+        const tone = audio.createOscillator();
+        const envelope = audio.createGain();
+        const start = audio.currentTime + index * 0.132;
+        tone.type = 'sine';
+        tone.frequency.value = frequency;
+        envelope.gain.setValueAtTime(0.001, start);
+        envelope.gain.linearRampToValueAtTime(Math.min(volume, 1) * 0.09, start + 0.06);
+        envelope.gain.exponentialRampToValueAtTime(0.001, start + 0.4);
+        tone.connect(envelope).connect(audio.destination);
+        tone.start(start);
+        tone.stop(start + 0.4);
+      });
+      if (audio.state === 'suspended') audio.resume().catch(() => {});
+    } catch {
+      // The calendar still plays visually when audio is unavailable.
+    }
+  }
+
+  function stop(canvas) {
+    const state = playing.get(canvas);
+    if (!state) return;
+    playing.delete(canvas);
+    cancelAnimationFrame(state.frame);
+    if (state.audio && state.audio.state !== 'closed') state.audio.close().catch(() => {});
+    state.context.setTransform(1, 0, 0, 1, 0, 0);
+    state.context.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  function play(canvas, effect, {sound = false, volume = 0.55} = {}) {
+    stop(canvas);
+    if (!Object.hasOwn(scenes, effect) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    const context = canvas.getContext('2d');
+    if (!context || !width || !height) return false;
+    const scale = Math.min(window.devicePixelRatio || 1, 2, 2304 / width, 1536 / height);
+    canvas.width = Math.ceil(width * scale);
+    canvas.height = Math.ceil(height * scale);
+    context.setTransform(scale, 0, 0, scale, 0, 0);
+    const renderers = scenes[effect]({width, height});
+    const state = {context, frame: 0, audio: null};
+    playing.set(canvas, state);
+    if (sound) playSound(state, effect, volume);
+    const start = performance.now();
+    function tick(now) {
+      const time = (now - start) / 1000;
+      if (time >= duration || canvas.clientWidth !== width || canvas.clientHeight !== height) {
+        stop(canvas);
+        return;
+      }
+      context.clearRect(0, 0, width, height);
+      const alpha = Math.min(time * 4, 1, (duration - time) * 1.4);
+      for (const render of renderers) render(context, time, alpha);
+      state.frame = requestAnimationFrame(tick);
+    }
+    state.frame = requestAnimationFrame(tick);
+    return true;
+  }
+
+  return {play, stop};
+})();
+
+window.MagicCalendar = (() => {
+  const root = $('magic-calendar');
+  const days = $('magic-calendar-days'), month = $('magic-calendar-month');
+  const first = $('magic-calendar-prev'), last = $('magic-calendar-next');
+  const scene = $('magic-calendar-scene'), canvas = $('magic-calendar-effects');
+  const dateLabel = $('magic-calendar-date'), numeral = $('magic-calendar-date-number');
+  const title = $('magic-calendar-title'), hint = $('magic-calendar-hint'), symbol = $('magic-calendar-symbol');
+  const replay = $('magic-calendar-replay'), upcoming = $('magic-calendar-upcoming');
+  const sound = $('magic-calendar-sound'), birthday = $('magic-calendar-birthday');
+  const dialog = $('magic-calendar-birthday-dialog'), form = $('magic-calendar-birthday-form');
+  const birthMonth = $('magic-calendar-birth-month'), birthDay = $('magic-calendar-birth-day');
+  const clear = $('magic-calendar-birth-clear');
+  const manageMoments = $('magic-calendar-moments'), momentDialog = $('magic-calendar-moment-dialog');
+  const momentForm = $('magic-calendar-moment-form'), savedMoments = $('magic-calendar-moment-saved');
+  const momentTitle = $('magic-calendar-moment-title'), momentDate = $('magic-calendar-moment-date');
+  const momentAnnual = $('magic-calendar-moment-annual'), momentEffect = $('magic-calendar-moment-effect');
+  const momentDelete = $('magic-calendar-moment-delete'), removal = $('magic-calendar-moment-removal');
+  const momentActions = $('magic-calendar-moment-actions'), momentStatus = $('magic-calendar-moment-status');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const dateFormat = new Intl.DateTimeFormat('zh-CN', {year: 'numeric', month: 'long', day: 'numeric', weekday: 'long'});
+  const {moments, effects} = window.MagicCalendarDates;
+  const minYear = 1900, maxYear = 2100;
+  const preferenceKey = 'magic-calendar', momentsKey = 'magic-calendar-moments';
+  const durationOfMonth = (year, index) => new Date(year, index + 1, 0, 12).getDate();
+  const stamp = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part, i) => String(part).padStart(i ? 2 : 4, '0')).join('-');
+  const civil = (year, index, day) => new Date(year, index, day, 12);
+  const validYear = year => year >= minYear && year <= maxYear;
+  function parseDate(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const [year, month, day] = value.split('-').map(Number);
+    const date = civil(year, month - 1, day);
+    return validYear(year) && stamp(date) === value ? date : null;
+  }
+  const withinMonth = (date, count) => {
+    const next = civil(date.getFullYear(), date.getMonth() + count, 1);
+    next.setDate(Math.min(date.getDate(), durationOfMonth(next.getFullYear(), next.getMonth())));
+    return next;
+  };
+  const validBirthday = value => Number.isInteger(value?.month) && value.month >= 1 && value.month <= 12 &&
+    Number.isInteger(value.day) && value.day >= 1 && value.day <= durationOfMonth(2000, value.month - 1);
+  let selected, renderedMonth, monthMoments = new Map(), celebrationIndex = 0, nextDate;
+  let scope, preferences = {}, customMoments = [], visible = false;
+
+  function readMoments() {
+    const saved = AnalysisMode.read(momentsKey, 'shared');
+    if (!Array.isArray(saved)) return [];
+    return saved.filter(item => item && typeof item.id === 'string' && item.id &&
+      typeof item.title === 'string' && item.title.trim() && item.title.length <= momentTitle.maxLength &&
+      typeof item.annual === 'boolean' && parseDate(item.date) && Object.hasOwn(effects, item.effect));
+  }
+
+  function annualMoments(year) {
+    const birth = preferences.birthday;
+    const entries = moments(year);
+    if (birth && birth.day <= durationOfMonth(year, birth.month - 1)) entries.push({...birth, title: '我的生日', effect: 'balloons'});
+    for (const item of customMoments) {
+      const [originalYear, month, day] = item.date.split('-').map(Number);
+      if ((item.annual || originalYear === year) && day <= durationOfMonth(year, month - 1)) entries.push({...item, month, day});
+    }
+    return entries;
+  }
+
+  function findNext() {
+    const year = selected.getFullYear();
+    for (const nextYear of [year, year + 1]) {
+      if (!validYear(nextYear)) return null;
+      const entries = annualMoments(nextYear).sort((a, b) => a.month - b.month || a.day - b.day);
+      const entry = entries.find(item => civil(nextYear, item.month - 1, item.day) > selected);
+      if (entry) return {entry, date: civil(nextYear, entry.month - 1, entry.day)};
+    }
+    return null;
+  }
+
+  function buildGrid() {
+    const year = selected.getFullYear(), index = selected.getMonth();
+    renderedMonth = stamp(selected).slice(0, 7);
+    const length = durationOfMonth(year, index), offset = (civil(year, index, 1).getDay() + 6) % 7;
+    const today = stamp(new Date());
+    month.textContent = `${year} 年 ${index + 1} 月`;
+    first.disabled = year === minYear && index === 0;
+    last.disabled = year === maxYear && index === 11;
+    monthMoments = new Map();
+    for (const event of annualMoments(year)) {
+      if (event.month !== index + 1) continue;
+      const list = monthMoments.get(event.day) || [];
+      list.push(event);
+      monthMoments.set(event.day, list);
+    }
+    const rows = document.createDocumentFragment();
+    for (let week = 0; week < 6; week++) {
+      const row = document.createElement('tr');
+      rows.append(row);
+      for (let weekday = 0; weekday < 7; weekday++) {
+        const day = week * 7 + weekday - offset + 1;
+        const cell = document.createElement('td');
+        row.append(cell);
+        if (day < 1 || day > length) continue;
+        const date = civil(year, index, day), isToday = stamp(date) === today;
+        const events = monthMoments.get(day) || [];
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.day = day;
+        button.tabIndex = -1;
+        button.textContent = day;
+        button.setAttribute('aria-label', [dateFormat.format(date), ...(isToday ? ['今天'] : []), ...events.map(event => event.title)].join('，'));
+        if (isToday) button.setAttribute('aria-current', 'date');
+        if (events.length) {
+          const dots = document.createElement('span');
+          dots.className = 'magic-calendar-dots';
+          dots.setAttribute('aria-hidden', 'true');
+          for (const event of events.slice(0, 3)) {
+            const dot = document.createElement('span');
+            dot.style.setProperty('--magic-dot', event.color || effects[event.effect].color);
+            dots.append(dot);
+          }
+          button.append(dots);
+        }
+        cell.append(button);
+      }
+    }
+    days.replaceChildren(rows);
+  }
+
+  function refreshDetails() {
+    const events = monthMoments.get(selected.getDate()) || [];
+    const event = events[celebrationIndex];
+    const effect = event && effects[event.effect];
+    scene.dataset.effect = event?.effect || '';
+    if (effect) scene.style.setProperty('--magic-color', event.color || effect.color);
+    else scene.style.removeProperty('--magic-color');
+    dateLabel.dateTime = stamp(selected);
+    dateLabel.textContent = dateFormat.format(selected);
+    numeral.textContent = String(selected.getDate()).padStart(2, '0');
+    title.textContent = event?.title || '';
+    title.hidden = !event;
+    hint.hidden = Boolean(event);
+    symbol.textContent = event?.icon || effect?.icon || '';
+    symbol.hidden = !effect;
+    replay.hidden = !event;
+    replay.textContent = events.length > 1 ? `下一个庆祝（${celebrationIndex + 1}/${events.length}）` : '重播庆祝';
+    const next = findNext();
+    nextDate = next?.date;
+    upcoming.hidden = !next;
+    if (next) {
+      const remaining = Math.round((nextDate - selected) / 86_400_000);
+      const label = next.entry.id ? '下个纪念日' : '下个节日';
+      upcoming.textContent = `${label} · ${next.entry.title} · ${remaining === 1 ? '次日' : `${remaining} 天后`}`;
+    }
+  }
+
+  function stop() { window.MagicCalendarEffects.stop(canvas); }
+
+  function celebrate() {
+    const event = monthMoments.get(selected.getDate())?.[celebrationIndex];
+    if (event && !reduced.matches)
+      window.MagicCalendarEffects.play(canvas, event.effect, {sound: Boolean(preferences.sound), volume: 0.65});
+  }
+
+  function select(date, {focus = false, play = false, rebuild = false, momentId = ''} = {}) {
+    if (!validYear(date.getFullYear())) return;
+    stop();
+    selected = date;
+    if (rebuild || renderedMonth !== stamp(date).slice(0, 7)) buildGrid();
+    const index = momentId ? monthMoments.get(date.getDate())?.findIndex(item => item.id === momentId) : 0;
+    celebrationIndex = Math.max(0, index ?? 0);
+    for (const button of days.querySelectorAll('button')) {
+      const active = Number(button.dataset.day) === date.getDate();
+      button.tabIndex = active ? 0 : -1;
+      button.parentElement.setAttribute('aria-selected', String(active));
+      if (active && focus) button.focus({preventScroll: true});
+    }
+    refreshDetails();
+    if (play) celebrate();
+  }
+
+  const save = () => AnalysisMode.write(preferenceKey, preferences, 'shared');
+  const sameAccount = () => scope?.owner && AnalysisMode.sameOwner(scope);
+  const today = () => {
+    const now = new Date();
+    return civil(now.getFullYear(), now.getMonth(), now.getDate());
+  };
+  function view(show) {
+    if (!show) {
+      if (visible) stop();
+      if (dialog.open) dialog.close();
+      if (momentDialog.open) momentDialog.close();
+      visible = false;
+      return;
+    }
+    const accountChanged = !AnalysisMode.sameOwner(scope);
+    if (accountChanged && dialog.open) dialog.close();
+    if (accountChanged && momentDialog.open) momentDialog.close();
+    scope = AnalysisMode.capture();
+    const stored = AnalysisMode.read(preferenceKey, 'shared');
+    preferences = {sound: stored?.sound === true, birthday: validBirthday(stored?.birthday) ? stored.birthday : null};
+    customMoments = readMoments();
+    manageMoments.disabled = birthday.disabled = !scope.owner;
+    birthday.textContent = preferences.birthday ? '编辑生日' : '设置生日';
+    sound.setAttribute('aria-pressed', String(preferences.sound));
+    visible = true;
+    select(!selected || accountChanged ? today() : selected, {rebuild: true});
+  }
+
+  first.onclick = () => select(withinMonth(selected, -1));
+  last.onclick = () => select(withinMonth(selected, 1));
+  $('magic-calendar-today').onclick = () => select(today(), {rebuild: true});
+  upcoming.onclick = () => { if (nextDate) select(nextDate); };
+  replay.onclick = () => {
+    const entries = monthMoments.get(selected.getDate());
+    if (!entries?.length) return;
+    celebrationIndex = (celebrationIndex + 1) % entries.length;
+    refreshDetails();
+    celebrate();
+  };
+  days.onclick = event => {
+    const button = event.target.closest('button[data-day]');
+    if (button) select(civil(selected.getFullYear(), selected.getMonth(), Number(button.dataset.day)), {play: true});
+  };
+  days.onkeydown = event => {
+    if (!event.target.matches('button[data-day]') || event.altKey || event.ctrlKey || event.metaKey) return;
+    const offset = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7};
+    if (Object.hasOwn(offset, event.key)) {
+      event.preventDefault();
+      select(civil(selected.getFullYear(), selected.getMonth(), selected.getDate() + offset[event.key]), {focus: true});
+    } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+      event.preventDefault();
+      select(withinMonth(selected, (event.key === 'PageUp' ? -1 : 1) * (event.shiftKey ? 12 : 1)), {focus: true});
+    }
+  };
+  root.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || root.querySelector('dialog[open]')) return;
+    stop();
+    event.stopPropagation();
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+  reduced.addEventListener('change', () => { if (reduced.matches) stop(); });
+  new IntersectionObserver(([entry]) => { if (!entry.isIntersecting && visible) stop(); }).observe(canvas);
+
+  sound.onclick = () => {
+    preferences.sound = !preferences.sound;
+    sound.setAttribute('aria-pressed', String(preferences.sound));
+    if (!preferences.sound) stop();
+    if (sameAccount()) save();
+  };
+  const updateDayMax = () => {
+    const value = birthMonth.valueAsNumber;
+    birthDay.max = value >= 1 && value <= 12 ? durationOfMonth(2000, value - 1) : 31;
+  };
+  birthMonth.oninput = updateDayMax;
+  birthday.onclick = () => {
+    if (!sameAccount()) return;
+    birthMonth.value = preferences.birthday?.month ?? '';
+    birthDay.value = preferences.birthday?.day ?? '';
+    updateDayMax();
+    clear.hidden = !preferences.birthday;
+    dialog.showModal();
+  };
+  function setBirthday(value) {
+    if (!sameAccount()) return;
+    preferences.birthday = value;
+    save();
+    const year = selected.getFullYear();
+    const date = value && value.day <= durationOfMonth(year, value.month - 1) ? civil(year, value.month - 1, value.day) : selected;
+    birthday.textContent = value ? '编辑生日' : '设置生日';
+    dialog.close();
+    select(date, {rebuild: true});
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    const value = {month: birthMonth.valueAsNumber, day: birthDay.valueAsNumber};
+    if (validBirthday(value)) setBirthday(value);
+  };
+  clear.onclick = () => setBirthday(null);
+  $('magic-calendar-birth-close').onclick = () => dialog.close();
+
+  for (const [effect, {label}] of Object.entries(effects)) momentEffect.add(new Option(label, effect));
+
+  function showMomentStatus(message = '') {
+    momentStatus.hidden = !message;
+    momentStatus.textContent = message;
+  }
+
+  function editMoment() {
+    const item = readMoments().find(entry => entry.id === savedMoments.value);
+    momentTitle.value = item?.title || '';
+    momentTitle.setCustomValidity('');
+    momentDate.value = item?.date || stamp(selected);
+    momentAnnual.checked = item?.annual ?? false;
+    momentEffect.value = item?.effect || 'confetti';
+    momentDelete.hidden = !item;
+    removal.hidden = true;
+    momentActions.hidden = false;
+    showMomentStatus();
+  }
+
+  manageMoments.onclick = () => {
+    if (!sameAccount()) return;
+    stop();
+    const ordered = readMoments().sort((a, b) => a.date.localeCompare(b.date));
+    savedMoments.replaceChildren(new Option('新建纪念日', ''), ...ordered.map(item => {
+      const label = item.annual ? `每年 ${item.date.slice(5)}` : item.date;
+      return new Option(`${label} · ${item.title}`, item.id);
+    }));
+    editMoment();
+    momentDialog.showModal();
+  };
+  savedMoments.onchange = editMoment;
+  momentTitle.oninput = () => momentTitle.setCustomValidity('');
+
+  function updateMoments(item) {
+    if (!sameAccount()) return;
+    const id = savedMoments.value;
+    const updated = readMoments();
+    const index = updated.findIndex(entry => entry.id === id);
+    if (id && index < 0) {
+      showMomentStatus('这条纪念日已删除，请关闭窗口后重新打开。');
+      return;
+    }
+    const next = item && {...item, id: id || crypto.randomUUID()};
+    if (index < 0) updated.push(next);
+    else if (next) updated[index] = next;
+    else updated.splice(index, 1);
+    AnalysisMode.write(momentsKey, updated, 'shared');
+    if (JSON.stringify(AnalysisMode.read(momentsKey, 'shared')) !== JSON.stringify(updated)) {
+      showMomentStatus('浏览器未能保存纪念日。请检查浏览器存储后重试。');
+      return;
+    }
+    customMoments = updated;
+    momentDialog.close();
+    select(next ? parseDate(next.date) : selected, {rebuild: true, momentId: next?.id});
+  }
+
+  momentForm.onsubmit = event => {
+    event.preventDefault();
+    if (!removal.hidden) return;
+    const name = momentTitle.value.trim();
+    if (!name) {
+      momentTitle.setCustomValidity('请输入纪念日名称。');
+      momentTitle.reportValidity();
+      return;
+    }
+    if (!parseDate(momentDate.value) || !Object.hasOwn(effects, momentEffect.value)) return;
+    updateMoments({title: name, date: momentDate.value, annual: momentAnnual.checked, effect: momentEffect.value});
+  };
+  momentDelete.onclick = () => {
+    removal.hidden = false;
+    momentActions.hidden = true;
+    $('magic-calendar-moment-keep').focus();
+  };
+  $('magic-calendar-moment-keep').onclick = () => {
+    removal.hidden = true;
+    momentActions.hidden = false;
+    momentDelete.focus();
+  };
+  $('magic-calendar-moment-confirm').onclick = () => { if (!removal.hidden && savedMoments.value) updateMoments(null); };
+  $('magic-calendar-moment-close').onclick = () => momentDialog.close();
+  return {view};
+})();
+
 /* Dedicated account pages keep the existing settings form and local identity. */
 window.SettingsNavigation = (() => {
   const nav = $('settings-nav'), search = $('settings-search');
@@ -488,6 +1409,7 @@ window.ProfilePage = (() => {
     if (total && saved) chooseDay(saved);
   }
   function view(visible) {
+    window.MagicCalendar.view(visible);
     controller?.abort();
     activityScope = null;
     resetDay();

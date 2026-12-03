@@ -270,6 +270,7 @@ window.ProfilePage = (() => {
     if (total && saved) chooseDay(saved);
   }
   function view(visible) {
+    window.MagicCalendar.view(visible);
     controller?.abort();
     activityScope = null;
     resetDay();

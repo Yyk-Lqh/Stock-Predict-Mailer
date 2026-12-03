@@ -3501,6 +3501,76 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 .profile-scope { color: var(--ink-2); font-size: 12px; }
 .profile-activity { margin-top: 34px; }
 .profile-activity-head h2 { margin-bottom: 5px; }
+.magic-calendar { margin-top: 34px; }
+.magic-calendar-head, .magic-calendar-toolbar, .magic-calendar-controls {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.magic-calendar-head { margin-bottom: 12px; }
+.magic-calendar-controls { justify-content: flex-end; }
+.magic-calendar-controls .btn { min-height: 36px; }
+.magic-calendar-controls [aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.magic-calendar-card {
+  position: relative; isolation: isolate; overflow: hidden; display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  border: 1px solid var(--rule) !important; border-radius: 14px; background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+.magic-calendar-month, .magic-calendar-scene { min-width: 0; padding: clamp(14px, 2.5vw, 28px); }
+.magic-calendar-toolbar { margin-bottom: 12px; }
+.magic-calendar-toolbar h3 { font-size: clamp(18px, 2vw, 23px); font-weight: 650; }
+.magic-calendar-arrow { width: 36px; padding: 0; font-size: 22px; line-height: 1; }
+.magic-calendar-month table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.magic-calendar-month th { height: 26px; color: var(--ink-3); font-size: 11px; font-weight: 550; text-align: center; }
+.magic-calendar-month td { padding: 2px; height: 43px; text-align: center; }
+.magic-calendar-month td button {
+  position: relative; width: 100%; height: 39px; padding: 0 0 4px;
+  border: 1px solid transparent !important; border-radius: 8px; background: transparent;
+  color: var(--ink); font-size: 14px; cursor: pointer;
+}
+.magic-calendar-month td button:hover { background: var(--surface-2); }
+.magic-calendar-month td button[aria-current="date"] { border-color: var(--accent-line) !important; color: var(--accent); font-weight: 700; }
+.magic-calendar-month td[aria-selected="true"] button { background: var(--accent-soft); color: var(--ink); font-weight: 700; }
+.magic-calendar-month td button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.magic-calendar-dots {
+  position: absolute; inset: auto auto 5px 50%; translate: -50% 0;
+  display: flex; gap: 3px;
+}
+.magic-calendar-dots > span { width: 5px; height: 5px; border-radius: 50%; background: var(--magic-dot, var(--accent)); }
+.magic-calendar-scene {
+  --scene-ink: var(--magic-color, var(--accent));
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 18px;
+  border-inline-start: 1px solid var(--rule); overflow: hidden;
+  background: radial-gradient(ellipse at 90% 24%, color-mix(in srgb, var(--scene-ink) 17%, transparent), transparent 66%), var(--surface-2);
+}
+.magic-calendar-date, .magic-calendar-scene-actions { position: relative; z-index: 1; }
+.magic-calendar-date time { display: block; color: var(--ink-2); font-size: 13px; }
+.magic-calendar-date-number { font-size: clamp(52px, 7vw, 104px); font-weight: 620; letter-spacing: -.075em; line-height: 1.14; }
+.magic-calendar-date h3 { font-size: clamp(18px, 2vw, 25px); font-weight: 650; overflow-wrap: anywhere; }
+.magic-calendar-scene[data-effect]:not([data-effect=""]) .magic-calendar-date h3 {
+  max-inline-size: calc(100% - clamp(70px, 12vw, 170px));
+}
+.magic-calendar-symbol {
+  position: absolute; inset: 38px clamp(14px, 3.2vw, 46px) auto auto;
+  display: grid; place-items: center; width: clamp(70px, 12vw, 170px); aspect-ratio: 1;
+  border-radius: 50%; border: 1px solid color-mix(in srgb, var(--scene-ink) 40%, transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--scene-ink) 20%, transparent), transparent 72%);
+  font-size: clamp(34px, 6vw, 78px); line-height: 1;
+}
+.magic-calendar-scene-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.magic-calendar-scene-actions .btn { max-width: 100%; min-height: 36px; white-space: normal; text-align: start; }
+#magic-calendar-upcoming { color: var(--accent); }
+.magic-calendar-effects { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; pointer-events: none; }
+.magic-calendar-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#magic-calendar-birthday-form .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#magic-calendar-moment-form { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+#magic-calendar-moment-form :is(.field, input, select) { min-width: 0; }
+#magic-calendar-moment-removal { display: grid; gap: 8px; }
+#magic-calendar-moment-confirm, #magic-calendar-moment-status { color: var(--danger); }
+@media (max-width: 760px) {
+  .magic-calendar-card { grid-template-columns: minmax(0, 1fr); }
+  .magic-calendar-scene { border-inline-start: 0; border-block-start: 1px solid var(--rule); }
+  .magic-calendar-symbol { inset-block-start: 17px; }
+}
 .profile-metrics {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
   margin: 16px 0 0;

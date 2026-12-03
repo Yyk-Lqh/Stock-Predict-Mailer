@@ -3678,8 +3678,7 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 .profile-day-section :is(.task-list,.hint):empty,
 .profile-day-section .actions:not(:has(> :not([hidden]))) { display: none; }
 
-body, body[data-view="analysis"] .office-stage, .workflow-catalog, .workflow-chat,
-body.dify-knowledge-view .knowledge-dify-layout {
+body, body[data-view="analysis"] .office-stage, .workflow-catalog, .workflow-chat {
   background-image: var(--theme-shade, none), var(--theme-art, none);
   background-position: center -8px;
   background-size: calc(100% + 16px) max(536px, calc(100dvh + 16px));
@@ -3687,13 +3686,18 @@ body.dify-knowledge-view .knowledge-dify-layout {
 }
 body { background-size: calc(100% + 16px) calc(100% + 16px); }
 
+:root[data-theme-mode]:not([data-theme-mode="light"], [data-theme-mode="dark"], [data-theme-mode="system"])
+  .knowledge-shell :is(.knowledge-dify-layout, .knowledge-dify-main) {
+  background: transparent;
+}
+
 .pool-background, .pool-motion { display: none; }
 :root[data-theme-mode="pool-drift"] .pool-background {
   display: block; position: fixed; inset: var(--navigation-height) 0 0 var(--rail-inset);
   z-index: -1; overflow: hidden; pointer-events: none;
 }
 :root[data-theme-mode="pool-drift"] :is(body, body[data-view="analysis"] .office-stage, .workflow-catalog,
-  .workflow-chat, body.dify-knowledge-view .knowledge-dify-layout, body.tools-center-view .tools-page) { background: transparent; }
+  .workflow-chat, body.tools-center-view .tools-page) { background: transparent; }
 .pool-background::before, .pool-background::after { content: ''; position: absolute; inset: -18px; }
 .pool-background::before { background: #7acbd3; background-image: var(--pool-water, var(--theme-art)); background-size: cover; background-position: 18% center; }
 .pool-characters { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -3708,10 +3712,13 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
 :root[data-theme-mode="pool-drift"] body[data-view="settings"] :is(.settings-side, .settings-content) {
   background: color-mix(in srgb, var(--surface) 81%, transparent); border-radius: 12px; padding: 16px;
 }
-:root[data-theme-mode="pool-drift"] [data-view-pane="records"] { --ink-2: #223749; --ink-3: #304555; }
+:root[data-theme-mode="pool-drift"] :is([data-view-pane="records"], .knowledge-shell) { --ink-2: #223749; --ink-3: #304555; }
 @media (max-width: 640px) { .pool-background::before { background-position: 29% center; } }
 @media (max-aspect-ratio: 5/4) {
   .pool-characters { inset: 24% auto auto -7%; width: 166%; height: auto; }
+}
+@media (min-aspect-ratio: 5/4) {
+  body[data-view="knowledge"]:has(.knowledge-create-mode) .pool-characters { translate: 0 22%; }
 }
 @media (max-width: 640px) {
   body[data-view="records"] .pool-characters { top: min(53%, calc(100% - 67vw)); }

@@ -2,7 +2,7 @@
 (() => {
   const preferences = ['blue-gradient', 'lavender-grid', 'yellow-glow', 'purple-grid', 'candy-stripes', 'mist-type',
     'ocean-glow', 'rose-glow', 'lime-mint', 'pastel-cloud', 'blue-sky', 'pool-drift'];
-  const count = preferences.length + 5;
+  const count = preferences.length + 6;
   const last = preferences.at(-1);
   const checkpoint = 'theme-gallery-reload';
   const root = document.documentElement;

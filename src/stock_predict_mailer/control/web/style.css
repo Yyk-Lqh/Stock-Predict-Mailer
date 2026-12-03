@@ -935,6 +935,9 @@ html[data-theme-mode="system"] .theme-toggle { box-shadow: 0 0 0 2px var(--accen
   --theme-art: url('/theme-pool-drift.png'), var(--pool-art-fallback, none), radial-gradient(ellipse at 33% 25%, #ade8ed, transparent 57%),
     radial-gradient(ellipse at 83% 73%, #68bfcb, transparent 53%), linear-gradient(132deg, #4298a6, #167785);
 }
+:is(:root[data-theme-mode="flame-wave"], [data-preview="flame-wave"]) {
+  --theme-art: var(--flame-art, linear-gradient(#faf8f5 55%, #ffcf75));
+}
 :is(:root[data-theme-mode="aurora-wash"], [data-preview="aurora-wash"]) {
   --theme-art: radial-gradient(ellipse at 29% 22%, #bafafa 0%, transparent 63%),
     radial-gradient(ellipse at 56% 53%, #d6f9c6 0%, transparent 65%),
@@ -3713,10 +3716,45 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
 }
 .animated-theme-background { background: var(--theme-scene-base); }
 :root[data-theme-mode="pool-drift"] .pool-background,
-:root:is([data-theme-mode="aurora-wash"], [data-theme-mode="ice-grid"]) .animated-theme-background { display: block; }
-:root:is([data-theme-mode="pool-drift"], [data-theme-mode="aurora-wash"], [data-theme-mode="ice-grid"]) :is(body, body[data-view="analysis"] .office-stage, .workflow-catalog,
+:root:is([data-theme-mode="flame-wave"], [data-theme-mode="aurora-wash"], [data-theme-mode="ice-grid"]) .animated-theme-background { display: block; }
+:root:is([data-theme-mode="pool-drift"], [data-theme-mode="flame-wave"], [data-theme-mode="aurora-wash"], [data-theme-mode="ice-grid"]) :is(body, body[data-view="analysis"] .office-stage, .workflow-catalog,
   .workflow-chat, body.tools-center-view .tools-page) { background: transparent; }
 .animated-theme-background::before, .animated-theme-background::after { content: ''; position: absolute; }
+:root[data-theme-mode="flame-wave"] {
+  --theme-scene-base: linear-gradient(#faf8f5 80%, #ffc152);
+}
+.flame-scene { display: none; }
+:root[data-theme-mode="flame-wave"] .flame-scene {
+  display: block; position: absolute; inset: -23% -2% 0;
+  --flame-wash: radial-gradient(ellipse 51% 49% at 9% 28%, #fff9eeea, transparent 98%);
+}
+.flame-strip {
+  position: absolute; inset: 0 auto 0 calc(100% * var(--slice-start));
+  width: calc(100% * var(--slice-width)); transform-origin: center bottom;
+  background-image: var(--flame-wash), var(--theme-art);
+  /* Every strip samples the same scene coordinates before the local transform. */
+  background-size: calc(100% / var(--slice-width)) 100%;
+  background-position: calc(100% * var(--slice-start) / (1 - var(--slice-width))) bottom;
+  background-repeat: no-repeat;
+  --flame-mask: linear-gradient(90deg, transparent, #000 var(--fade-in, 0%), #000 var(--fade-out, 100%), transparent);
+  mask-image: var(--flame-mask);
+}
+.flame-left {
+  --slice-start: 0; --slice-width: .357; --fade-out: 95%;
+  --dip: .94; --crest: 1.06; --curl: 1.6deg; --uncurl: -.8deg; --beat: 2.25s; --phase: -.4s;
+}
+.flame-inner {
+  --slice-start: .328; --slice-width: .351; --fade-in: 8%; --fade-out: 96%;
+  --dip: .81; --crest: 1.19; --curl: -2.4deg; --uncurl: 1.4deg; --beat: 1.38s; --phase: -.65s;
+}
+.flame-middle {
+  --slice-start: .65; --slice-width: .138; --fade-in: 21%; --fade-out: 90%;
+  --dip: .88; --crest: 1.14; --curl: 1.4deg; --uncurl: -1.1deg; --beat: 1.76s; --phase: -1.2s;
+}
+.flame-right {
+  --slice-start: .763; --slice-width: .237; --fade-in: 11%;
+  --dip: .83; --crest: 1.15; --curl: -1.9deg; --uncurl: 1.2deg; --beat: 1.57s; --phase: -.3s;
+}
 :root[data-theme-mode="aurora-wash"] { --theme-scene-base: #d8f4e6; }
 :root[data-theme-mode="aurora-wash"] .animated-theme-background::before {
   inset: -20%; background-image: var(--theme-art);
@@ -3727,6 +3765,16 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
 }
 :root[data-theme-mode="ice-grid"] .animated-theme-background::after {
   inset: 0; background-image: var(--ice-grid); background-size: 96px 64px;
+}
+:root[data-theme-mode="flame-wave"] :is([data-view-pane="records"], .settings-side, .settings-content, .knowledge-dify-main) {
+  --ink-2: #302416; --ink-3: #453324;
+}
+@media (max-width: 640px) {
+  :root[data-theme-mode="flame-wave"] .flame-scene { top: 31%; }
+  .flame-strip {
+    mask-image: var(--flame-mask), linear-gradient(transparent, #000 18%);
+    mask-composite: intersect;
+  }
 }
 .pool-background::before, .pool-background::after { content: ''; position: absolute; inset: -18px; }
 .pool-background::before { background: #7acbd3; background-image: var(--pool-water, var(--theme-art)); background-size: cover; background-position: 18% center; }
@@ -3754,10 +3802,11 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
   body[data-view="records"] .pool-characters { top: min(53%, calc(100% - 67vw)); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:is([data-theme-mode="pool-drift"], [data-theme-mode="aurora-wash"], [data-theme-mode="ice-grid"]) .theme-motion {
+  :root:is([data-theme-mode="pool-drift"], [data-theme-mode="flame-wave"], [data-theme-mode="aurora-wash"], [data-theme-mode="ice-grid"]) .theme-motion {
     display: inline-flex; gap: 7px; align-items: center;
   }
   .theme-motion input { width: auto; margin: 0; }
+  .flame-strip { animation: flame-flicker var(--beat) ease-in-out var(--phase) infinite; }
   :where(:root[data-theme-mode="aurora-wash"]) .animated-theme-background::before { animation: aurora-wash 13s ease-in-out infinite alternate; }
   :where(:root[data-theme-mode="ice-grid"]) .animated-theme-background::before { animation: ice-grid-glow 16s ease-in-out infinite; }
   .pool-background::before { animation: pool-drift 15s ease-in-out infinite alternate; }
@@ -3768,7 +3817,14 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
   :root:is(.theme-tab-hidden, :has(#theme-motion:not(:checked))) { --theme-play-state: paused; }
   :is(.animated-theme-background, .pool-background)::before,
   :is(.animated-theme-background, .pool-background)::after,
-  .pool-character { animation-play-state: var(--theme-play-state, running); }
+  :is(.pool-character, .flame-strip) { animation-play-state: var(--theme-play-state, running); }
+}
+@keyframes flame-flicker {
+  0%, 100% { transform: skewX(0) scaleY(1); }
+  21% { transform: skewX(var(--uncurl)) scaleY(var(--dip)); }
+  49% { transform: skewX(var(--curl)) scaleY(var(--crest)); }
+  65% { transform: skewX(calc(var(--curl) * .7)) scaleY(1.04); }
+  80% { transform: skewX(calc(var(--uncurl) * .45)) scaleY(1.08); }
 }
 @keyframes aurora-wash {
   from { transform: translate3d(-11%, 5%, 0) scale(1.04); }

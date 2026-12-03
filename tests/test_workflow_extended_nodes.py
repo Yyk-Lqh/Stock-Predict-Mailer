@@ -115,6 +115,31 @@ class ExtendedWorkflowTests(unittest.TestCase):
         self.assertEqual(failed["metadata"]["error"]["code"], "WORKFLOW_EXPRESSION")
         self.assertEqual(len([event for event in self.events(failed) if event["kind"] == "workflow_subgraph_round"]), 1)
 
+    def test_iteration_replays_child_code_attempts_and_default_exit(self):
+        self.access()
+        body = chain(node("start", "input", fields=[field("item", "number"), field("index", "number")]),
+                     node("compute", "code", program="def main(item):\n    return {'result': 12 / item}",
+                          bindings=[{"name": "item", "source": "start.item"}], fields=[field("result", "number")],
+                          retry={"count": 1, "delay_ms": 0}, on_error={"mode": "default", "output": {"result": 0}}),
+                     node("output", "output", format="json", source="compute.result"))
+        graph = chain(node("start", "input", fields=[field("items", "list")]),
+                      node("each", "iteration", source="start.items", body=body, limit=8, on_error="stop"),
+                      node("output", "output", source="each.value", format="json"))
+        flow = self.save("回放子流程代码重试", graph)
+        task = self.run_flow(flow, "", items=[3, 0])
+        self.assertEqual(self.result(task), [4, 0])
+
+        response = self.client.get(f"{BASE}/{flow['id']}/runs/{task['id']}", headers=MODE)
+        self.assertEqual(response.status_code, 200, response.text)
+        rounds = [item for item in self.events(response.json()["task"]) if item["kind"] == "workflow_subgraph_round"]
+        computed = [next(item for item in run["nodes"] if item["node"] == "compute") for run in rounds]
+        self.assertEqual([item.get("exit") for item in computed], ["value", "default"])
+        self.assertEqual([item.get("attempts") for item in computed], [
+            [{"attempt": 1, "status": "completed"}],
+            [{"attempt": 1, "status": "failed", "code": "WORKFLOW_EXPRESSION"},
+             {"attempt": 2, "status": "failed", "code": "WORKFLOW_EXPRESSION"}],
+        ])
+
     def test_loop_child_flow_carries_state_until_condition_or_round_limit(self):
         self.access()
         body = calculation_body("state", "round", "value + 2")

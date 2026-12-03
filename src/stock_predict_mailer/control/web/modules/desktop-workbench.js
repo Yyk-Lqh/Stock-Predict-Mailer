@@ -2429,8 +2429,14 @@ window.DesktopWorkbench = (() => {
       for(const round of rounds){
         const details=text(section,'details','');
         text(details,'summary',`${round.mode==='iteration'?'第 '+(round.index+1)+' 项':'第 '+(round.index+1)+' 轮'} · ${STATUS_LABEL[round.status]} · ${round.duration_ms} ms`);
+        const steps=round.nodes.map(node=>{
+          const exit={value:'正常出口',default:'使用默认值',error:'异常出口'}[node.exit];
+          const attempts=node.attempts?.map(({attempt,status,code})=>
+            [`第 ${attempt} 次`,STATUS_LABEL[status] || status,code].filter(Boolean).join(' ')) || [];
+          return [node.label,STATUS_LABEL[node.status],node.selected?.join('、'),exit,...attempts].filter(Boolean).join(' · ');
+        });
         details.append(terms([['结果',round.output===null?'null':round.output],['错误',round.reason || round.code],
-          ['节点',round.nodes.map(node=>[node.label,STATUS_LABEL[node.status],node.selected?.join('、')].filter(Boolean).join(' · '))]]));
+          ['节点',steps]]));
       }
     }
     const tools=events.filter(event=>event.kind==='tool');

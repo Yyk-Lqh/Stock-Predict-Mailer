@@ -126,6 +126,11 @@ class RoundProgress(Progress):
             item.update({name: data[name] for name in ("status", "code", "duration_ms") if name in data})
         elif kind == "branch":
             self.nodes[data["step"]]["selected"] = data["selected"]
+        elif kind == "workflow_code_attempt":
+            self.nodes[data["step"]].setdefault("attempts", []).append({
+                name: data[name] for name in ("attempt", "status", "code") if name in data})
+        elif kind == "workflow_code_exit":
+            self.nodes[data["step"]]["exit"] = data["selected"]
 
 
 async def evaluate(engine, kind, config, source, settings, budget, progress, key, *, upstream=None):

@@ -2033,20 +2033,41 @@ $('task-form').onsubmit = async event => {
       AnalysisMode.write('position', {conversation:cid}, scope);
     }
     if (!AnalysisMode.sameOwner(scope)) return;
-    pendingRun = {conversation:cid, request:crypto.randomUUID()};
+    const body = {...payload, conversation_id: cid, ...extension};
+    const submissionKey = `submission.${cid}`;
+    if (scope.mode === 'standard') {
+      const fingerprint = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+        new TextEncoder().encode(JSON.stringify([scope.knowledgeScope, body]))))).join('.');
+      if (!AnalysisMode.sameOwner(scope)) return;
+      const previous = AnalysisMode.read(submissionKey, scope);
+      body.submission_id = previous?.fingerprint === fingerprint ? previous.id : crypto.randomUUID();
+      AnalysisMode.write(submissionKey, {fingerprint, id:body.submission_id}, scope);
+    }
+    pendingRun = {conversation:cid, request:body.submission_id || crypto.randomUUID()};
     if (sameSelection()) AnalysisMode.write('pending-run', pendingRun, scope);
-    const task = await api('tasks', 'POST', {...payload, conversation_id: cid, ...extension}, undefined, scope);
-    if (taskMode(task) !== scope.mode || !sameSelection() || !AnalysisMode.sameOwner(scope)) return;
-    const visible = AnalysisMode.active() === scope.mode && $('conversation-id').value === cid;
-    if (!visible) {
+    const task = await api('tasks', 'POST', body, undefined, scope);
+    if (taskMode(task) !== scope.mode || !AnalysisMode.sameOwner(scope)) return;
+    if (body.submission_id && AnalysisMode.read(submissionKey, scope)?.id === body.submission_id) {
+      AnalysisMode.write(submissionKey, null, scope);
+    }
+    const current = AnalysisMode.active() === scope.mode && $('conversation-id').value === cid;
+    const live = current && !$('task-form').inert ? draftSnapshot() : AnalysisMode.read(draftKey(cid), scope);
+    const unchanged = Boolean(live && Object.keys(snapshot).every(key =>
+      key === 'saved_at' || JSON.stringify(live[key]) === JSON.stringify(snapshot[key])));
+    if (current && notify && live?.recipient === snapshot.recipient) $('task-notify').checked = false;
+    if (!sameSelection() || !current) {
+      if (unchanged) {
+        const consumed = {...live, data:'{}', message:'', remember:'', remember_format:'', controls_dirty:false, knowledge:null};
+        draftWrite(consumed, cid, scope);
+        if (current && scope.mode !== 'standard') window.Workbench?.submitted(true);
+      }
+      if (current && scope.mode === 'standard') window.Workbench?.receiveLateTask(task, unchanged);
+      if (!sameSelection()) return;
       AnalysisMode.write('position', {conversation:cid, task:task.id}, scope);
       if (canvasReceipt) window.DesktopWorkbench.queueWorkflow(task.id, canvasReceipt, scope);
       return;
     }
-    const live = draftSnapshot();
-    delete live.saved_at; delete snapshot.saved_at;
-    const unchanged = JSON.stringify(live) === JSON.stringify(snapshot);
-    window.Workbench?.attachConversation(cid);
+    window.Workbench?.attachConversation(cid, true);
     draftWrite(live, cid, scope);
     document.body.classList.remove('report-dismissed');
     displayTask(task);

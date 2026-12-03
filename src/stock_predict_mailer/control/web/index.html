@@ -806,6 +806,7 @@
       <h1 id="personalization-heading" tabindex="-1">个性化</h1>
       <nav id="personalization-nav" class="personalization-nav" aria-label="个性化分类">
         <a href="#personalization" data-personalization-link="themes" aria-current="page">界面主题</a>
+        <a href="#personalization/globe" data-personalization-link="globe">地球仪</a>
       </nav>
     </aside>
     <section class="personalization-panel" data-personalization-panel="themes" aria-labelledby="personalization-themes">
@@ -910,6 +911,39 @@
             <strong>冰蓝网格 · 动态</strong>
           </label>
         </div>
+      </div>
+    </section>
+    <section class="personalization-panel" data-personalization-panel="globe" aria-labelledby="personalization-globe" hidden>
+      <header class="personalization-panel-head">
+        <h2 id="personalization-globe" tabindex="-1">地球仪</h2>
+        <p id="globe-help" class="hint">拖动地球仪，或聚焦后用方向键转动。</p>
+      </header>
+      <div class="globe-layout">
+        <div class="globe-stage">
+          <div class="globe-toolbar">
+            <label class="check"><input type="checkbox" id="globe-spin" checked>自动旋转</label>
+            <button type="button" class="btn" id="globe-reset">重置视角</button>
+          </div>
+          <div id="globe-scene" class="globe-scene">
+            <canvas id="globe-canvas" tabindex="0" aria-label="可旋转的地球仪" aria-describedby="globe-help"></canvas>
+            <div id="globe-labels" class="globe-labels" aria-hidden="true"></div>
+          </div>
+          <p id="globe-status" class="hint" role="status" hidden></p>
+          <p class="hint globe-attribution">地图底图
+            <a href="https://commons.wikimedia.org/wiki/File:World_map_blank_without_borders.svg" target="_blank" rel="noopener noreferrer">Crates</a>
+            · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>
+          </p>
+        </div>
+        <aside class="globe-directory" aria-label="地球仪地点与示例航线">
+          <section aria-labelledby="globe-cities-heading">
+            <h3 id="globe-cities-heading">城市定位</h3>
+            <ul id="globe-cities" class="globe-cities" role="list"></ul>
+          </section>
+          <section aria-labelledby="globe-routes-heading">
+            <h3 id="globe-routes-heading">示例航线</h3>
+            <ul id="globe-routes" class="globe-routes" role="list"></ul>
+          </section>
+        </aside>
       </div>
     </section>
   </section>

@@ -43,10 +43,10 @@
     const item=$('workflow-node-library').querySelector('[data-node-type="'+type+'"]');
     assert(item && !item.disabled,'Unavailable node '+type);item.click();return node(type);
   };
-  const selectOutput=ref=>{
+  const selectOutput=(ref,name='result')=>{
     const outputPanel=config();
     outputPanel.querySelector('[aria-label="添加输出变量"]').click();
-    set(outputPanel.querySelector('[aria-label="输出变量名"]'),'result');
+    set(outputPanel.querySelector('[aria-label="输出变量名"]'),name);
     outputPanel.querySelector('[aria-label="选择输出变量来源"]').click();
     const choice=document.querySelector('.workflow-knowledge-popup:popover-open [data-ref="'+ref+'"]');
     assert(choice,'Output variable unavailable '+ref);choice.click();
@@ -60,7 +60,8 @@
   window.workflowKnowledgeQA={stage:'starting'};
   (async()=>{
     await wait(()=>memoryKey && window.WorkflowChat && $('workflow-canvas-nav'),'Console did not initialize');
-    DesktopWorkbench.setMode('focus');
+    document.querySelector('.site-rail [data-desktop-mode="focus"]').click();
+    await wait(()=>document.querySelector('.site-rail [data-desktop-mode="focus"][aria-pressed="true"]'),'Professional mode did not open');
     if(sessionStorage.getItem(marker)){
       $('workflow-canvas-nav').click();
       (await wait(inDirectory,'Saved workflow missing')).click();
@@ -76,7 +77,7 @@
       sessionStorage.removeItem(marker);
       window.workflowKnowledgeQA={stage:'completed',checks:['query picker','library dialog','Top K and threshold',
         'automatic metadata','result port','debug','workflow run','saved revision','history replay','source version',
-        ...(multi?['runtime citation passed to LLM','lexical downgrade warning']:[])]};
+        ...(multi?['branch bypass and skipped nodes','runtime citation passed to LLM','lexical downgrade warning']:[])]};
       return;
     }
     applyTheme('light',false);
@@ -84,6 +85,21 @@
     await wait(()=>$('workflow-node-library').querySelector('[data-node-type=input]:not(:disabled)'),'Catalog unavailable');
     const start=pick('input');
     card(start).querySelector('.out[data-port=value]').click();
+    let branch, bypass;
+    if(multi){
+      branch=pick('branch');
+      click(config(),'＋ 添加条件');
+      const rule=config().querySelector('.workflow-branch-condition');
+      set(rule.querySelector('[aria-label="条件变量"]'),start.id+'.message');
+      set(rule.querySelector('[aria-label="运算符"]'),'contains');
+      set(rule.querySelector('[aria-label="比较值"]'),'market');
+      save();
+      card(branch).querySelector('.out[data-port=default]').click();
+      bypass=pick('output');
+      selectOutput(start.id+'.message','bypassed');save();
+      const match=node('branch').data.config.cases[0].id;
+      card(branch).querySelector('.out[data-port="'+match+'"]').click();
+    }
     const knowledge=pick(kind);
     assert(card(knowledge).offsetWidth===208 && $('desktop-workflow-inspector').offsetWidth===360,'Reference dimensions changed');
     assert(!card(knowledge).querySelector('.workflow-knowledge-library'),'An unselected library appeared on the card');
@@ -119,7 +135,7 @@
     const chosen=node(kind).data.config;
     assert(chosen.source===start.id+'.message' && chosen.limit===3 && chosen.score_threshold===0 &&
       chosen.metadata_mode==='automatic' && chosen.retrieval===retrieval && chosen.libraries.length===2,'Configured values were not saved');
-    let modelNode;
+    let modelNode, resultNode;
     if(multi){
       const model=await api('models','POST',{name:'引用验收 Mock',provider:'mock',model:'mock'});
       await refreshConsole();
@@ -127,7 +143,9 @@
       set(config().querySelector('[data-config-key=model]'),model.id);
       set(config().querySelector('[data-config-key=context]'),knowledge.id+'.result');
       set(config().querySelector('[data-config-key=messages]'),'阅读资料 {{'+start.id+'.message}}');save();
-      card(modelNode).querySelector('.out[data-port=value]').click();pick('output');
+      card(modelNode).querySelector('.out[data-port=value]').click();
+      const existing=new Set(graph().nodes.map(item=>item.id));
+      pick('output');resultNode=graph().nodes.find(item=>!existing.has(item.id));
       selectOutput(modelNode.id+'.value');save();
     }else{
       click(config(),'＋ 选择下一个节点');pick('output');
@@ -150,10 +168,23 @@
     set(saveDialog.querySelector('[name=name]'),name);saveDialog.querySelector('form').requestSubmit();
     (await wait(inDirectory,'Saved workflow missing')).click();
     await wait(()=>card(knowledge)?.getBoundingClientRect().width,'Saved canvas missing');
-    click($('desktop-focus'),'运行流程');
-    const run=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Run dialog missing');
-    set(run.elements.message,'market inventory 600000.SH');run.requestSubmit();
-    await wait(()=>document.querySelector('[data-workflow-surface=run][aria-pressed=true]'),'Run view did not open');
+    const launch=async message=>{
+      click($('desktop-focus'),'运行流程');
+      const run=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Run dialog missing');
+      set(run.elements.message,message);run.requestSubmit();
+      await wait(()=>document.querySelector('[data-workflow-surface=run][aria-pressed=true]'),'Run view did not open');
+    };
+    if(multi){
+      await launch('无需查询');
+      await wait(()=>card(bypass).dataset.status==='completed'&&[knowledge,modelNode,resultNode]
+        .every(item=>card(item).dataset.status==='skipped'), 'ELSE did not finish while skipping retrieval and the model');
+      card(bypass).click();
+      await wait(()=>runtime().textContent.includes('bypassed')&&runtime().textContent.includes('无需查询'),
+        'ELSE did not return the named bypass result');
+      await stage('bypass');
+      document.querySelector('[data-workflow-surface=edit]').click();
+    }
+    await launch('market inventory 600000.SH');
     card(knowledge).click();
     await wait(()=>runtime().textContent.includes('research-notes.txt') && runtime().textContent.includes('SUCCESS'),
       'Workflow did not retrieve the second seeded document');
@@ -162,6 +193,8 @@
       card(modelNode).click();
       await wait(()=>runtime().textContent.includes('知识上下文') && runtime().textContent.includes('research-notes.txt') &&
         card(modelNode).dataset.status==='completed','LLM did not record the selected knowledge citation');
+      await wait(()=>card(resultNode).dataset.status==='completed'&&card(bypass).dataset.status==='skipped',
+        'Matched branch did not finish at the model output');
       [...runtime().querySelectorAll('h4')].find(item=>item.textContent==='知识上下文')?.scrollIntoView({block:'start'});
       await stage('model-context');
     }

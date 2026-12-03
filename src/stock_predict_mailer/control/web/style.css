@@ -3723,7 +3723,7 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
 :root[data-theme-mode="flame-wave"] {
   --theme-scene-base: linear-gradient(#faf8f5 80%, #ffc152);
 }
-.flame-scene { display: none; }
+.flame-scene, .flame-embers { display: none; }
 :root[data-theme-mode="flame-wave"] .flame-scene {
   display: block; position: absolute; inset: -23% -2% 0;
   --flame-wash: radial-gradient(ellipse 51% 49% at 9% 28%, #fff9eeea, transparent 98%);
@@ -3755,6 +3755,19 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
   --slice-start: .763; --slice-width: .237; --fade-in: 11%;
   --dip: .83; --crest: 1.15; --curl: -1.9deg; --uncurl: 1.2deg; --beat: 1.57s; --phase: -.3s;
 }
+.flame-embers { position: absolute; inset: 0; }
+.flame-embers span {
+  position: absolute; left: var(--source); bottom: var(--height); width: var(--size, 5px);
+  aspect-ratio: .77; border-radius: 56% 45% 52% 37%; opacity: 0;
+  background: radial-gradient(circle at 42% 58%, #fff1a3, #ff831b 67%, #bd310c);
+  box-shadow: 0 0 7px #ff841a92;
+}
+.flame-embers span:nth-child(1) { --source: 25%; --height: 36%; --drift: 23px; --lift: 16vh; --beat: 2.9s; --phase: -.65s; }
+.flame-embers span:nth-child(2) { --source: 42%; --height: 40%; --drift: -32px; --lift: 21vh; --beat: 3.4s; --phase: -2s; --size: 7px; }
+.flame-embers span:nth-child(3) { --source: 49%; --height: 29%; --drift: 18px; --lift: 13vh; --beat: 2.6s; --phase: -1.8s; }
+.flame-embers span:nth-child(4) { --source: 65%; --height: 18%; --drift: -21px; --lift: 15vh; --beat: 3.3s; --phase: -1.2s; --size: 4px; }
+.flame-embers span:nth-child(5) { --source: 83%; --height: 29%; --drift: 34px; --lift: 18vh; --beat: 3.7s; --phase: -2.9s; --size: 6px; }
+.flame-embers span:nth-child(6) { --source: 90%; --height: 42%; --drift: 13px; --lift: 12vh; --beat: 3.1s; --phase: -1.2s; }
 :root[data-theme-mode="aurora-wash"] { --theme-scene-base: #d8f4e6; }
 :root[data-theme-mode="aurora-wash"] .animated-theme-background::before {
   inset: -20%; background-image: var(--theme-art);
@@ -3807,6 +3820,8 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
   }
   .theme-motion input { width: auto; margin: 0; }
   .flame-strip { animation: flame-flicker var(--beat) ease-in-out var(--phase) infinite; }
+  .flame-embers { display: block; }
+  .flame-embers span { animation: flame-updraft var(--beat) linear var(--phase) infinite; }
   :where(:root[data-theme-mode="aurora-wash"]) .animated-theme-background::before { animation: aurora-wash 13s ease-in-out infinite alternate; }
   :where(:root[data-theme-mode="ice-grid"]) .animated-theme-background::before { animation: ice-grid-glow 16s ease-in-out infinite; }
   .pool-background::before { animation: pool-drift 15s ease-in-out infinite alternate; }
@@ -3817,7 +3832,7 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
   :root:is(.theme-tab-hidden, :has(#theme-motion:not(:checked))) { --theme-play-state: paused; }
   :is(.animated-theme-background, .pool-background)::before,
   :is(.animated-theme-background, .pool-background)::after,
-  :is(.pool-character, .flame-strip) { animation-play-state: var(--theme-play-state, running); }
+  :is(.pool-character, .flame-strip, .flame-embers span) { animation-play-state: var(--theme-play-state, running); }
 }
 @keyframes flame-flicker {
   0%, 100% { transform: skewX(0) scaleY(1); }
@@ -3825,6 +3840,12 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
   49% { transform: skewX(var(--curl)) scaleY(var(--crest)); }
   65% { transform: skewX(calc(var(--curl) * .7)) scaleY(1.04); }
   80% { transform: skewX(calc(var(--uncurl) * .45)) scaleY(1.08); }
+}
+@keyframes flame-updraft {
+  0%, 13% { transform: translate3d(0, 0, 0) scale(.35); opacity: 0; }
+  23% { opacity: .95; }
+  49% { transform: translate3d(calc(var(--drift) * -.32), calc(var(--lift) * -.36), 0) rotate(-29deg) scale(1); opacity: .78; }
+  84%, 100% { transform: translate3d(var(--drift), calc(-1 * var(--lift)), 0) rotate(43deg) scale(.3); opacity: 0; }
 }
 @keyframes aurora-wash {
   from { transform: translate3d(-11%, 5%, 0) scale(1.04); }

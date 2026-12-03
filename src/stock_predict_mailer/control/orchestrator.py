@@ -893,34 +893,34 @@ class Orchestrator:
         return {"analysis": analysis, "children": children, "conflicts": conflicts, "usage": budget.snapshot(),
                 "execution": execution, "mail": mail, "report_path": str(folder / "report.html"), "knowledge": knowledge_result}
 
-    async def notify_many(self, analysis, recipients, budget, progress):
+    async def notify_many(self, analysis, recipients, budget, progress, *, step="mail"):
         if len(recipients) == 1:
-            return await self.notify(analysis, recipients[0], budget, progress)
+            return await self.notify(analysis, recipients[0], budget, progress, step=step)
         deliveries = []
         for recipient in recipients:
             try:
-                result = await self.notify(analysis, recipient, budget, progress)
+                result = await self.notify(analysis, recipient, budget, progress, step=step)
             except ServiceError as exc:
                 result = {"status": "uncertain" if exc.code == "MAIL_UNCERTAIN" else "failed", "error": exc.code}
             deliveries.append({**result, "recipient": recipient})
-            progress.emit("mail_recipient", step="mail", recipient=recipient, status=result["status"], label="邮箱投递状态")
+            progress.emit("mail_recipient", step=step, recipient=recipient, status=result["status"], label="邮箱投递状态")
         statuses = {item["status"] for item in deliveries}
         return {"status": next(iter(statuses)) if len(statuses) == 1 else "partial",
                 "recipients": recipients, "deliveries": deliveries}
 
-    async def notify(self, analysis, recipient, budget, progress):
+    async def notify(self, analysis, recipient, budget, progress, *, step="mail"):
         def enqueue(service, profile=None):
             return service.enqueue(analysis, recipient, mcp_profile=profile)
 
-        return await self._notify(recipient, analysis["prediction"]["synthetic"], budget, progress, enqueue, analysis=analysis)
+        return await self._notify(recipient, analysis["prediction"]["synthetic"], budget, progress, enqueue, analysis=analysis, step=step)
 
-    async def notify_workflow(self, run, recipient, text, synthetic, budget, progress):
+    async def notify_workflow(self, run, recipient, text, synthetic, budget, progress, *, step="mail"):
         def enqueue(service, profile=None):
             return service.enqueue_workflow(run, recipient, text, synthetic, mcp_profile=profile)
 
-        return await self._notify(recipient, synthetic, budget, progress, enqueue)
+        return await self._notify(recipient, synthetic, budget, progress, enqueue, step=step)
 
-    async def _notify(self, recipient, synthetic, budget, progress, enqueue, *, analysis=None):
+    async def _notify(self, recipient, synthetic, budget, progress, enqueue, *, analysis=None, step="mail"):
         # Always reload authorization immediately before the external effect.
         policy = self.store.settings()["mail"]
         def check_recipient(current):
@@ -971,7 +971,7 @@ class Orchestrator:
         if queued["status"] in ("pending", "retry"):
             authorize()
             progress.tool_attempt()
-            progress.emit("tool", step="mail", status="running", label="调用已授权的 MCP 邮件工具")
+            progress.emit("tool", step=step, status="running", label="调用已授权的 MCP 邮件工具")
         try:
             return await service.deliver_mcp(queued["id"], selected,
                 MCPTransport(bound_call, selected["server_id"], selected["tool"]), authorize)

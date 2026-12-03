@@ -1,6 +1,5 @@
-/* One desktop read chain per selected task. Backend execution is independent of visibility. */
+/* One read chain per selected task. Backend execution is independent of visibility. */
 window.DesktopPoll=(()=>{
-  const desktop=matchMedia('(min-width: 761px)');if(!desktop.matches)return;
   let job=null,epoch=0,suspended=false,canceling=null;
   const feedback=document.createElement('div');feedback.id='desktop-poll-feedback';feedback.className='desktop-poll-feedback';feedback.hidden=true;
   const status=document.createElement('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
@@ -49,5 +48,5 @@ window.DesktopPoll=(()=>{
   function cancelled(task,token){if(!valid(token)||task.id!==token.id)return Promise.resolve();stop();PonyOffice.sync(task,[]);showTask(task);return request(task.id);}
   document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();else resume();});
   window.addEventListener('pagehide',()=>{suspended=true;pause();});window.addEventListener('pageshow',()=>{suspended=false;resume();});
-  return {active:()=>desktop.matches,request,resume,stop,beginCancel,valid,cancelled,endCancel(token){if(canceling===token){canceling=null;$('task-cancel').disabled=false;}},view(name){if(name==='analysis')resume();else pause();}};
+  return {request,resume,stop,beginCancel,valid,cancelled,endCancel(token){if(canceling===token){canceling=null;$('task-cancel').disabled=false;}},view(name){if(name==='analysis')resume();else pause();}};
 })();

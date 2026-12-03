@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,7 +27,7 @@ from stock_predict_mailer.control.mcp_layer import MCPLayer, schema_check
 from stock_predict_mailer.control.models import Budget, ModelAdapter, effective_temperature
 from stock_predict_mailer.control.orchestrator import Orchestrator, a2a_task
 from stock_predict_mailer.control.schemas import Settings
-from stock_predict_mailer.control.server import make_server
+from stock_predict_mailer.control.server import live_mail_receipt, make_server
 from stock_predict_mailer.control.store import Store
 
 
@@ -344,6 +345,48 @@ class ModelHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ModelHTTPHandler.attempts, 0)
 
 
+class StandardTaskReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.f = Fixture()
+        self.addCleanup(self.f.close)
+
+    def test_standard_receipt_deduplicates_concurrent_preparation_and_survives_new_engine(self):
+        engine = Orchestrator(self.f.store)
+        owner = engine.memory.create_owner()["owner"]
+        cid = engine.memory.new(owner)["id"]
+        payload = {"prediction": MockPredictionAdapter().fetch(), "conversation_id": cid,
+                   "message": "核对来源", "complexity": "simple", "submission_id": "console-receipt"}
+        with patch.object(engine, "_launch") as launch, ThreadPoolExecutor(max_workers=2) as pool:
+            waiting = [pool.submit(engine.submit, payload, owner) for _ in range(2)]
+            first, replay = [work.result() for work in waiting]
+        tid = first["id"]
+        self.assertEqual(replay["id"], tid)
+        launch.assert_called_once()
+        self.assertEqual(Orchestrator(self.f.store).submit(payload, owner)["id"], tid)
+        self.assertEqual(len(engine.memory.conversation(owner, cid)["messages"]), 1)
+        with self.assertRaises(ServiceError) as raised:
+            engine.submit({**payload, "message": "修改后的问题"}, owner)
+        self.assertEqual(raised.exception.code, "TASK_CONFLICT")
+
+    def test_file_receipt_refresh_keeps_recipient_and_saved_snapshot(self):
+        from stock_predict_mailer.agent_service.mail import MailService
+
+        recipients = ["one@example.invalid", "two@example.invalid"]
+        self.f.settings["mail"].update(recipient_allowlist=recipients, allow_synthetic=True)
+        self.f.store.save_settings(self.f.settings)
+        service = MailService(self.f.root, self.f.settings["mail"])
+        deliveries = [{**service.enqueue_workflow("test-run", address, "Mock report", True), "recipient": address}
+                      for address in recipients]
+        saved = {"status": "pending", "deliveries": deliveries}
+        with service.db() as con:
+            con.execute("UPDATE mail SET status='uncertain' WHERE id=?", (deliveries[1]["id"],))
+        current = live_mail_receipt(self.f.store, saved)
+        self.assertEqual(saved["status"], "pending")
+        self.assertEqual(current["status"], "partial")
+        self.assertEqual([(item["recipient"], item["status"]) for item in current["deliveries"]],
+                         list(zip(recipients, ["pending", "uncertain"], strict=True)))
+
+
 class OrchestrationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.f = Fixture()
@@ -573,10 +616,10 @@ class OrchestrationTests(unittest.IsolatedAsyncioTestCase):
         self.f.store.save_settings(self.f.settings)
         original = self.engine.notify
 
-        async def send(analysis, recipient, budget, progress):
+        async def send(analysis, recipient, budget, progress, *, step="mail"):
             if recipient == emails[0]:
                 raise ServiceError("MAIL_UNCERTAIN", "Unknown transport result")
-            return await original(analysis, recipient, budget, progress)
+            return await original(analysis, recipient, budget, progress, step=step)
 
         with patch.object(self.engine, "notify", side_effect=send):
             result = self.result(await self.run_task("simple", notify=True, recipients=emails))
@@ -1026,6 +1069,70 @@ class ConsoleAPITests(unittest.TestCase):
             time.sleep(.02)
         self.assertEqual(result["status"]["state"], "completed")
         self.assertEqual(self.client.get("/.well-known/agent-card.json").json()["protocolVersion"], "0.3.0")
+
+    def test_standard_submission_replays_the_same_task_and_turn(self):
+        owner = self.server.engine.memory.create_owner()
+        headers = {"X-Memory-Key": owner["key"], "X-Analysis-Mode": "standard"}
+        cid = self.client.post("/api/conversations", headers=headers, json={}).json()["id"]
+        payload = {"prediction": MockPredictionAdapter().fetch(), "conversation_id": cid,
+                   "complexity": "simple", "message": "复核风险", "submission_id": "stable-test-id"}
+
+        def submit():
+            return self.client.post("/api/tasks", headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            replies = [executor.submit(submit), executor.submit(submit)]
+            first, replay = [response.result() for response in replies]
+        self.assertEqual((first.status_code, replay.status_code), (202, 202), (first.text, replay.text))
+        tid = first.json()["id"]
+        self.assertEqual(replay.json()["id"], tid)
+        self.assertEqual(self.wait_for_task(tid, headers)["status"]["state"], "completed")
+        self.assertEqual(submit().json()["id"], tid)
+        self.assertEqual(Orchestrator(self.server.store).submit(payload, owner["owner"])["id"], tid)
+        turns = self.client.get(f"/api/conversations/{cid}", headers=headers).json()["messages"]
+        self.assertEqual(len(turns), 1)
+        changed = self.client.post("/api/tasks", headers=headers, json={**payload, "message": "改变输入"})
+        self.assertEqual(changed.status_code, 409)
+        self.assertEqual(changed.json()["error"]["code"], "TASK_CONFLICT")
+        other = {**headers, "X-Memory-Key": self.server.engine.memory.create_owner()["key"]}
+        self.assertEqual(self.client.post("/api/tasks", headers=other, json=payload).status_code, 404)
+
+    def test_task_mail_refreshes_each_saved_recipient(self):
+        from stock_predict_mailer.agent_service.mail import MailService
+
+        recipients = ["one@example.invalid", "two@example.invalid"]
+        settings = self.server.store.settings()
+        settings["mail"].update(recipient_allowlist=recipients, allow_synthetic=True)
+        self.server.store.save_settings(settings)
+        headers = {"X-Analysis-Mode": "standard", "X-Memory-Key": self.server.engine.memory.create_owner()["key"]}
+        response = self.client.post("/api/tasks", headers=headers, json={"prediction": MockPredictionAdapter().fetch(),
+                                    "complexity": "simple", "notify": True, "recipients": recipients})
+        self.assertEqual(response.status_code, 202, response.text)
+        tid = response.json()["id"]
+        result = self.wait_for_task(tid, headers)
+        snapshot = result["artifacts"][0]["parts"][0]["data"]["mail"]
+        self.assertEqual(snapshot["status"], "simulated")
+        mail_id = snapshot["deliveries"][1]["id"]
+        service = MailService(self.f.root, settings["mail"])
+        with service.db() as con:
+            con.execute("UPDATE mail SET status='uncertain' WHERE id=?", (mail_id,))
+        path = f"/api/tasks/{tid}/mail"
+        for status in ("uncertain", "submitted"):
+            live = self.client.get(path, headers=headers).json()
+            self.assertEqual(live["status"], "partial")
+            self.assertEqual([item["recipient"] for item in live["deliveries"]], recipients)
+            self.assertEqual([item["status"] for item in live["deliveries"]], ["simulated", status])
+            if status == "uncertain":
+                service.resolve(mail_id, delivered=True)
+        self.assertEqual(self.client.get(path).status_code, 403)
+        self.assertEqual(self.server.store.task(tid)["artifacts"][0]["parts"][0]["data"]["mail"], snapshot)
+
+    def wait_for_task(self, tid, headers):
+        for _ in range(200):
+            if tid not in self.server.engine.active:
+                return self.client.get(f"/api/tasks/{tid}", headers=headers).json()
+            time.sleep(.02)
+        self.fail(f"Task {tid} is still active")
 
     def test_external_a2a_bearer_exchange(self):
         with patch.dict(os.environ, {"STOCK_PREDICT_MAILER_A2A_TOKEN": "mock-peer-token"}):

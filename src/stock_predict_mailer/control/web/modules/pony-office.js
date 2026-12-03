@@ -112,7 +112,8 @@ window.PonyOffice = (() => {
   const screenFeed = hall?.data || new PonyHallData.Feed();
   if (!hall) PonyMarketFeed.attach({
     snapshot: snapshot => { try { screenFeed.receive(snapshot); } catch { screenFeed.disconnect(); } },
-    stale: () => screenFeed.stale(), down: () => screenFeed.disconnect(),
+    stale: snapshot => { try { if (snapshot) screenFeed.receive(snapshot); screenFeed.stale(); } catch { screenFeed.disconnect(); } },
+    down: () => screenFeed.disconnect(),
   });
   const portal = document.createElement('div'); portal.className = 'sidebar-office-door';
   portal.innerHTML = '<span class="sidebar-door-art" aria-hidden="true"><i></i></span><span>协作通道<small>子 Agent 由此进出</small></span>';

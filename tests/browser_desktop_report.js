@@ -48,11 +48,13 @@
   assert(document.body.classList.contains('desktop-report-reading'), 'Focused reading not entered');
   assert(getComputedStyle($('analysis-composer')).visibility === 'hidden' && document.querySelector('.pony-office').inert, 'Background remains interactive');
   const bounds = $('report-inspector').getBoundingClientRect();
-  assert(Math.abs(bounds.bottom - innerHeight) < 2 && bounds.width >= innerWidth - 2, 'Reading panel does not use viewport');
+  const railRight = $('sidebar').getBoundingClientRect().right;
+  assert(Math.abs(bounds.bottom - innerHeight) < 2 && Math.abs(bounds.right - innerWidth) < 2 &&
+    Math.abs(bounds.left - railRight) < 2, 'Reading panel does not fill the region beside the navigation');
   $('analysis-tab-input').click();
   assert(!document.body.classList.contains('desktop-report-reading') && !document.querySelector('.pony-office').inert, 'Switching tabs did not restore workspace');
   $('analysis-tab-report').click();
-  checks.push('focused reading fills viewport, blocks hidden background and restores on tab change');
+  checks.push('focused reading fills the area beside the navigation, blocks the background and restores on tab change');
 
   // Explicit UI boundary fixture: no external model, email or stored record mutation.
   const fixture = structuredClone(original); fixture.id = 'desktop-report-boundary';

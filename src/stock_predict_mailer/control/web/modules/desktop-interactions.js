@@ -1,6 +1,5 @@
-/* Desktop closing behavior and conversation loading. Original controls keep their handlers. */
+/* Layer closing, focus restoration and conversation loading. */
 window.DesktopInteractions=(()=>{
-  const desktop=matchMedia('(min-width: 761px)');if(!desktop.matches)return;
   const dock=$('analysis-composer'),message=$('conversation-message'),toolbar=dock.querySelector('.analysis-composer-controls'),menu=$('session-menu'),summary=menu.querySelector('summary');
   let lock=null,failure=null,focusEpoch=0;
   const visible=node=>{if(!(node instanceof HTMLElement)||!node.isConnected||!node.getClientRects().length||node.closest('[hidden],[inert]'))return false;for(let parent=node.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS'&&!parent.open&&!parent.querySelector(':scope > summary')?.contains(node))return false;return getComputedStyle(node).visibility!=='hidden';};
@@ -16,11 +15,10 @@ window.DesktopInteractions=(()=>{
   function reset(){++focusEpoch;unlock();failure=null;window.AnalysisInput?.resize();window.DesktopWorkbench?.selectionState({state:'idle'});}
   const tools=$('conversation-tools'),caption=document.createElement('span');caption.textContent='当前会话操作';caption.className='hint desktop-current-session-label';tools.prepend(caption);menu.querySelector('.desktop-session-tools').after(tools);
   $('report-close').addEventListener('click',()=>restoreIfLost(visible($('desktop-data'))&&!$('desktop-data').disabled?$('desktop-data'):summary));
-  menu.addEventListener('toggle',()=>{if(desktop.matches&&menu.open&&document.activeElement===summary)$('desktop-session-query').focus();});
+  menu.addEventListener('toggle',()=>{if(menu.open&&document.activeElement===summary&&memoryKey)$('desktop-session-query').focus();});
   document.addEventListener('keydown',event=>{
-    if(!desktop.matches)return;
     if(['Home','End'].includes(event.key)&&event.target.closest('.analysis-tabs [role="tab"]')){event.preventDefault();event.stopImmediatePropagation();const pane=event.key==='Home'?'input':'report';AnalysisInput.open(pane);$('analysis-tab-'+pane).focus();return;}
-    if(event.key!=='Escape' || event.target.closest('#desktop-focus,.wfcat-context-menu,#settings-search'))return;
+    if(event.key!=='Escape' || event.target.closest('#desktop-focus,.wfcat-context-menu,#settings-search,#magic-calendar'))return;
     event.stopImmediatePropagation();
     if(document.querySelector('dialog[open]'))return; // Keep native cancel and its saving guard.
     const popup=$('composer-popover');
@@ -30,5 +28,5 @@ window.DesktopInteractions=(()=>{
     if(document.body.classList.contains('desktop-report-reading')){event.preventDefault();$('report-expand').click();$('report-expand').focus();return;}
     if(!$('report-inspector').hidden){event.preventDefault();$('report-close').click();}
   },true);
-  return {active:()=>desktop.matches,blocked:()=>Boolean(lock),draftBlocked:()=>Boolean(lock||failure?.denied),begin,finish,failed,reset,afterDelete(){restoreIfLost(menu.open?$('desktop-session-query'):summary);}};
+  return {blocked:()=>Boolean(lock),draftBlocked:()=>Boolean(lock||failure?.denied),begin,finish,failed,reset,afterDelete(){restoreIfLost(menu.open?$('desktop-session-query'):summary);}};
 })();

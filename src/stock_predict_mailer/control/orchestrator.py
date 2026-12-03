@@ -113,6 +113,7 @@ def task_brief(request):
             "synthetic": p.get("synthetic"), "notify": bool(request.get("notify")),
             "recipient": request.get("recipient"), "recipients": request.get("recipients", []), "goal": request.get("goal"),
             "conversation_id": request.get("conversation_id"), "model_id": request.get("model_id"),
+            **({"submission": request["_submission"]} if "_submission" in request else {}),
             **({"knowledge_scope": "local" if knowledge_owner == LOCAL_KNOWLEDGE_OWNER else "private"}
                if knowledge_owner else {})}
 
@@ -241,6 +242,16 @@ class Orchestrator:
         mode = mode or (PROFESSIONAL if graph is not None else STANDARD)
         if mode not in MODES or (graph is not None) != (mode == PROFESSIONAL):
             raise ServiceError("INVALID_INPUT", "任务模式与工作流输入不匹配")
+        submission = None
+        if "submission_id" in raw:
+            key = raw.pop("submission_id")
+            cid = raw.get("conversation_id")
+            if (mode != STANDARD or not isinstance(cid, str) or not cid or
+                    not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", key)):
+                raise ServiceError("INVALID_INPUT", "提交标识须用于普通分析会话，并包含 1 至 128 个字母、数字、横线或下划线")
+            if not owner:
+                raise ServiceError("FORBIDDEN", "使用提交标识需要会话所有者身份")
+            submission = {"scope": identity([owner, cid, key]), "fingerprint": identity([raw, knowledge_owner])}
         workflow = None
         with self.lock:
             if isinstance(raw.get("conversation_id"), str) and owner:
@@ -248,6 +259,19 @@ class Orchestrator:
                 bound_workflow = self.memory.flow_for(owner, raw["conversation_id"])
                 if bound_workflow != (workflow_ref["id"] if workflow_ref else None):
                     raise ServiceError("FORBIDDEN", "会话属于其他流程")
+            if submission:
+                with self.store.db() as con:
+                    prior = con.execute("""
+                        SELECT t.body FROM tasks t JOIN memory_tasks m ON m.task=t.id
+                        WHERE m.owner=? AND m.conversation=?
+                          AND json_extract(t.body,'$.metadata.request.submission.scope')=?
+                    """, (owner, cid, submission["scope"])).fetchone()
+                if prior:
+                    saved = json.loads(prior[0])
+                    require_mode(task_mode(saved), mode)
+                    if saved["metadata"]["request"]["submission"]["fingerprint"] != submission["fingerprint"]:
+                        raise ServiceError("TASK_CONFLICT", "此提交标识已用于其他输入，请重新提交")
+                    return saved
             if graph is not None:
                 key = graph.get("key") if isinstance(graph, dict) else None
                 scope = identity([owner, "workflow-chat", workflow_ref["id"], key]) if workflow_ref else identity([owner, raw.get("conversation_id"), key])
@@ -293,6 +317,8 @@ class Orchestrator:
                 request = self.prepare(raw, owner, knowledge_owner=knowledge_owner, mode=mode)
                 if owner:
                     request["_owner"] = owner
+            if submission:
+                request["_submission"] = submission
             brief = task_brief(request)
             submitted = a2a_task(tid, "submitted", brief=brief, workflow=workflow, mode=mode)
             if (cid := request["conversation_id"]) and not (workflow and (workflow["debug"] or variables)):

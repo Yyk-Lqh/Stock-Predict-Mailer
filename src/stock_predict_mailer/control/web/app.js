@@ -2,9 +2,9 @@
 /* ---------- theme ---------- */
 /* The settings store a preference. The button and stylesheet use its resolved theme. */
 const THEME_KEY = 'stock_predict_mailer.console.theme';
-const THEME_MODES = ['light', 'dark', 'system'];
 const DEFAULT_THEME = 'light';
-const THEME_LABELS = {light: '浅色', dark: '深色'};
+const themeChoices = [...document.querySelectorAll('[data-theme-choice]')];
+const THEME_LABELS = Object.fromEntries(themeChoices.map(choice => [choice.value, choice.parentElement.textContent.trim()]));
 const SYSTEM_THEME = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 const THEME_MOTION = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
 const THEME_DURATION = 1740;
@@ -14,13 +14,13 @@ let themeMode = DEFAULT_THEME;
 let themeFlight = [];
 
 function systemTheme() { return SYSTEM_THEME && SYSTEM_THEME.matches ? 'dark' : 'light'; }
-function resolvedTheme() { return themeMode === 'system' ? systemTheme() : themeMode; }
+function resolvedTheme() { return themeMode === 'system' ? systemTheme() : ['dark', 'ocean-glow'].includes(themeMode) ? 'dark' : 'light'; }
 function oppositeTheme(theme) { return theme === 'dark' ? 'light' : 'dark'; }
 
 function syncThemeButton(theme) {
   if (!themeToggle) return;
   const next = THEME_LABELS[oppositeTheme(theme)];
-  const current = themeMode === 'system' ? `跟随系统（当前${THEME_LABELS[theme]}）` : `${THEME_LABELS[theme]}主题`;
+  const current = themeMode === 'system' ? `跟随系统（当前${THEME_LABELS[theme]}）` : `${THEME_LABELS[themeMode]}主题`;
   themeToggle.dataset.state = theme;
   themeToggle.setAttribute('aria-label', `界面主题：${current}。按下切换为${next}。`);
 }
@@ -64,7 +64,7 @@ function animateTheme(theme) {
 
 function applyTheme(mode, options) {
   const {persist = false, announce = false, animate = true} = options || {};
-  themeMode = THEME_MODES.includes(mode) ? mode : DEFAULT_THEME;
+  themeMode = Object.hasOwn(THEME_LABELS, mode) ? mode : DEFAULT_THEME;
   const theme = resolvedTheme();
   const root = document.documentElement;
   const changed = root.dataset.theme !== theme;
@@ -74,7 +74,7 @@ function applyTheme(mode, options) {
   }
   root.dataset.theme = theme;
   root.dataset.themeMode = themeMode;
-  document.querySelectorAll('[data-theme-choice]').forEach(choice => {
+  themeChoices.forEach(choice => {
     const selected = choice.dataset.themeChoice === themeMode;
     if (choice.tagName === 'INPUT') choice.checked = selected;
     else choice.setAttribute('aria-pressed', String(selected));
@@ -90,13 +90,13 @@ function applyTheme(mode, options) {
   if (note) {
     note.textContent = themeMode === 'system'
       ? `正在跟随系统，当前显示${THEME_LABELS[theme]}；系统切换时会自动调整。`
-      : `已固定${THEME_LABELS[theme]}，不随系统变化。`;
+      : `当前主题为${THEME_LABELS[themeMode]}。`;
   }
   const status = document.getElementById('theme-status');
   if (status && announce) {
     status.textContent = themeMode === 'system'
       ? `已跟随系统，当前${THEME_LABELS[theme]}`
-      : `已切换到${THEME_LABELS[theme]}主题`;
+      : `已切换到${THEME_LABELS[themeMode]}主题`;
   }
   if (persist) {
     try { localStorage.setItem(THEME_KEY, themeMode); } catch (_) { /* Theme still works without storage. */ }
@@ -105,7 +105,7 @@ function applyTheme(mode, options) {
 
 themeToggle?.addEventListener('click', () => applyTheme(oppositeTheme(resolvedTheme()), {persist: true, announce: true}));
 
-document.querySelectorAll('[data-theme-choice]').forEach(choice => {
+themeChoices.forEach(choice => {
   const pick = () => applyTheme(choice.dataset.themeChoice, {persist: true, announce: true});
   if (choice.tagName === 'INPUT') choice.addEventListener('change', pick);
   else choice.addEventListener('click', pick);
@@ -118,6 +118,7 @@ if (SYSTEM_THEME) {
   else if (SYSTEM_THEME.addListener) SYSTEM_THEME.addListener(followSystem);
 }
 window.addEventListener('storage', event => { if (event.key === THEME_KEY) applyTheme(event.newValue); });
+document.addEventListener('visibilitychange', () => document.documentElement.classList.toggle('theme-tab-hidden', document.hidden));
 
 THEME_MOTION?.addEventListener?.('change', event => {
   if (event.matches) clearThemeFlight();
@@ -1408,7 +1409,6 @@ const predictionFields = ['p-subject', 'p-model-version', 'p-horizon-value', 'p-
 function draftSnapshot() {
   return {
     data: $('task-data').value,
-    notify: $('task-notify').checked,
     recipient: $('task-recipient').value,
     complexity: $('task-complexity').value,
     goal: $('task-goal').value,
@@ -1464,7 +1464,7 @@ function draftRestore() {
   $('remember-format').value = stored.remember_format || '';
   taskControlsDirty = Boolean(stored.controls_dirty);
   if (stored.knowledge) window.KnowledgeUI?.restore(stored.knowledge);
-  $('task-notify').checked = Boolean(stored.notify);
+  $('task-notify').checked = false;
   $('task-recipient').value = stored.recipient || '';
   if (stored.complexity) $('task-complexity').value = stored.complexity;
   if (stored.goal) $('task-goal').value = stored.goal;
@@ -1583,7 +1583,11 @@ function renderReport(task) {
     host.append(note);
     return;
   }
-  if (!result) return;
+  if (!result) {
+    if (task.status.state === 'canceled') text(host, 'p', '任务已取消。可在工作进度查看已执行步骤，或修改资料后重新提交。', 'hint');
+    if (task.status.state === 'completed') text(host, 'p', '此记录没有可读取的报告。可在工作进度核对执行记录。', 'hint');
+    return;
+  }
   if (result.workflow_debug || !result.analysis) {
     text(host, 'pre', JSON.stringify(result.workflow_debug ? result.summary : result, null, 2));
     return;
@@ -1778,9 +1782,12 @@ function renderReport(task) {
         actions.append(action(label, async () => {
           if (!window.confirm(`${label}？这只会更新回执状态，不会重发邮件。`)) return;
           const scope = AnalysisMode.capture();
-          await api(`tasks/${task.id}/mail/resolve`, 'POST', {delivered}, undefined, {...scope, mode: taskMode(task)});
+          const context = {...scope, mode: taskMode(task)};
+          await api(`tasks/${task.id}/mail/resolve`, 'POST', {delivered}, undefined, context);
           if (!AnalysisMode.current(scope) || currentTask !== task.id) return;
-          showTask(await api('tasks/' + task.id));
+          const updated = await api('tasks/' + task.id, 'GET', undefined, undefined, context);
+          if (!AnalysisMode.current(scope) || currentTask !== task.id) return;
+          showTask(updated);
           notice('回执状态已更新。');
         }));
       }
@@ -1979,35 +1986,8 @@ function showEvent(event) {
   }
   window.DesktopWorkbench?.event(event);
 }
-async function poll(id) {
-  if (window.DesktopPoll?.active()) return window.DesktopPoll.request(id);
-  if (currentTask !== id) return;
-  const scope = AnalysisMode.capture(), context = {...scope, mode: displayedTaskMode()};
-  const same = () => currentTask === id && AnalysisMode.current(scope);
-  try {
-    const task = await api('tasks/' + id, 'GET', undefined, undefined, context);
-    if (!same() || taskMode(task) !== context.mode) return;
-    const progress = await api(`tasks/${id}/events?after=${eventCursor}`, 'GET', undefined, undefined, context);
-    if (!same()) return;
-    for (const event of progress.events) {
-      if (event.seq <= eventCursor) continue;
-      showEvent(event);
-      eventCursor = event.seq;
-    }
-    runvizSample();
-    window.PonyOffice?.sync(task, progress.events);
-    if (!showTask(task) || progress.events.length === 100) setTimeout(() => { if (same()) poll(id); }, 700);
-    else {
-      window.ConsoleGuide?.task(task);
-      if (memoryKey) refreshMemory().catch(error => { if (same()) notice(error.message, true); });
-    }
-  } catch (error) {
-    if (same()) {
-      window.PonyOffice?.disconnected();
-      setTimeout(() => { if (same()) poll(id); }, 2500);
-      notice(error.message, true);
-    }
-  }
+function poll(id) {
+  return window.DesktopPoll?.request(id);
 }
 $('task-form').onsubmit = async event => {
   event.preventDefault();
@@ -2041,8 +2021,10 @@ $('task-form').onsubmit = async event => {
     const chosenModel = AnalysisMode.read('model');
     if (chosenModel) request.model_id = chosenModel;
     if (AnalysisMode.read('tools')) request.tools = AnalysisMode.tools();
-    const recipients=window.MailRecipients?.values();
-    const payload = {...request, notify: $('task-notify').checked, recipient: recipients?.[0] || $('task-recipient').value || null, ...(recipients?.length>1?{recipients}:{})};
+    const notify = $('task-notify').checked;
+    const recipients = notify ? window.MailRecipients?.values() : [];
+    const payload = {...request, notify, recipient: notify ? recipients?.[0] || $('task-recipient').value : null,
+      recipients: recipients?.length > 1 ? recipients : undefined};
     extension = window.DesktopWorkbench?.workflowPayload(payload);
     if (extension?.workflow) canvasReceipt = window.DesktopWorkbench?.submissionPosition();
     const snapshot = draftSnapshot();
@@ -2059,20 +2041,41 @@ $('task-form').onsubmit = async event => {
       AnalysisMode.write('position', {conversation:cid}, scope);
     }
     if (!AnalysisMode.sameOwner(scope)) return;
-    pendingRun = {conversation:cid, request:crypto.randomUUID()};
+    const body = {...payload, conversation_id: cid, ...extension};
+    const submissionKey = `submission.${cid}`;
+    if (scope.mode === 'standard') {
+      const fingerprint = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+        new TextEncoder().encode(JSON.stringify([scope.knowledgeScope, body]))))).join('.');
+      if (!AnalysisMode.sameOwner(scope)) return;
+      const previous = AnalysisMode.read(submissionKey, scope);
+      body.submission_id = previous?.fingerprint === fingerprint ? previous.id : crypto.randomUUID();
+      AnalysisMode.write(submissionKey, {fingerprint, id:body.submission_id}, scope);
+    }
+    pendingRun = {conversation:cid, request:body.submission_id || crypto.randomUUID()};
     if (sameSelection()) AnalysisMode.write('pending-run', pendingRun, scope);
-    const task = await api('tasks', 'POST', {...payload, conversation_id: cid, ...extension}, undefined, scope);
-    if (taskMode(task) !== scope.mode || !sameSelection() || !AnalysisMode.sameOwner(scope)) return;
-    const visible = AnalysisMode.active() === scope.mode && $('conversation-id').value === cid;
-    if (!visible) {
+    const task = await api('tasks', 'POST', body, undefined, scope);
+    if (taskMode(task) !== scope.mode || !AnalysisMode.sameOwner(scope)) return;
+    if (body.submission_id && AnalysisMode.read(submissionKey, scope)?.id === body.submission_id) {
+      AnalysisMode.write(submissionKey, null, scope);
+    }
+    const current = AnalysisMode.active() === scope.mode && $('conversation-id').value === cid;
+    const live = current && !$('task-form').inert ? draftSnapshot() : AnalysisMode.read(draftKey(cid), scope);
+    const unchanged = Boolean(live && Object.keys(snapshot).every(key =>
+      key === 'saved_at' || JSON.stringify(live[key]) === JSON.stringify(snapshot[key])));
+    if (current && notify && live?.recipient === snapshot.recipient) $('task-notify').checked = false;
+    if (!sameSelection() || !current) {
+      if (unchanged) {
+        const consumed = {...live, data:'{}', message:'', remember:'', remember_format:'', controls_dirty:false, knowledge:null};
+        draftWrite(consumed, cid, scope);
+        if (current && scope.mode !== 'standard') window.Workbench?.submitted(true);
+      }
+      if (current && scope.mode === 'standard') window.Workbench?.receiveLateTask(task, unchanged);
+      if (!sameSelection()) return;
       AnalysisMode.write('position', {conversation:cid, task:task.id}, scope);
       if (canvasReceipt) window.DesktopWorkbench.queueWorkflow(task.id, canvasReceipt, scope);
       return;
     }
-    const live = draftSnapshot();
-    delete live.saved_at; delete snapshot.saved_at;
-    const unchanged = JSON.stringify(live) === JSON.stringify(snapshot);
-    window.Workbench?.attachConversation(cid);
+    window.Workbench?.attachConversation(cid, true);
     draftWrite(live, cid, scope);
     document.body.classList.remove('report-dismissed');
     displayTask(task);
@@ -2100,20 +2103,18 @@ $('task-form').onsubmit = async event => {
   }
 };
 $('task-cancel').onclick = async () => {
-  const desktop=window.DesktopPoll?.active(),token=desktop?window.DesktopPoll.beginCancel():null;
-  if(desktop&&!token)return;
-  const scope = AnalysisMode.capture(), id = currentTask, context = {...scope, mode: displayedTaskMode()};
-  if (!id || context.mode === 'legacy') return;
-  const same = () => AnalysisMode.current(scope) && currentTask === id;
+  const scope = AnalysisMode.capture(), id = currentTask, mode = displayedTaskMode();
+  if (!id || mode === 'legacy') return;
+  const poller = window.DesktopPoll, token = poller?.beginCancel();
+  if (!token) return;
   try {
-    const task = await api(`tasks/${id}/cancel`, 'POST', {}, undefined, context);
-    if (same() && taskMode(task) === context.mode) {
-      if (token) await window.DesktopPoll.cancelled(task,token);
-      else showTask(task);
-    }
+    const task = await api(`tasks/${id}/cancel`, 'POST', {}, undefined, {...scope, mode});
+    if (taskMode(task) === mode) await poller.cancelled(task, token);
+  } catch (error) {
+    if (poller.valid(token)) notice(error.message, true);
+  } finally {
+    poller.endCancel(token);
   }
-  catch (error) { if(same() && (!token||window.DesktopPoll.valid(token)))notice(error.message, true); }
-  finally { if(desktop)window.DesktopPoll.endCancel(token); }
 };
 
 /* ---------- records ---------- */

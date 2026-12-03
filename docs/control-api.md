@@ -6,6 +6,8 @@
 
 `GET /api/session` 返回稳定的 `workspace_id`。请求携带有效记忆密钥时也返回 `owner`，用于浏览器按工作区与身份保存本地状态。浏览器恢复接口 `POST /api/memory/browser-access` 返回 `key`、`owner` 和表示身份是否由已有密钥恢复的 `restored`。浏览器对会话、任务及记忆请求发送 `X-Analysis-Mode: standard` 或 `professional`。任务响应在 `metadata.mode` 返回归属，会话和记忆条目使用 `mode`。带模式的读取会校验归属，列表按模式过滤。省略请求头可汇总可访问的历史。新会话和维护操作默认使用普通模式，旧的任务提交仍可通过有无 `workflow` 推断模式。未能归类的记录可通过 `legacy` 读取和导出。
 
+普通模式的 `POST /api/tasks` 可以在已创建的会话中携带 `submission_id`，需用会话所有者的 `X-Memory-Key`。标识可包含 1 至 128 个 ASCII 字母、数字、横线或下划线。在同一工作区、身份和会话中，用相同参数及标识重试会返回原任务当前的收据，只记录一次会话消息。复用标识但更改输入会收到 HTTP 409 `TASK_CONFLICT`。任务记录保留期间可在重启后重放收据。主动重新执行须使用新标识，省略标识的既有提交仍按原方式处理。
+
 任务记录使用 `GET /api/tasks/records` 查询可访问的主任务。支持 `mode`（`all`、`standard`、`professional`、`legacy`）、`state`（`all`、`active` 或任务状态）、`q`（最多 128 字）、`day`（`YYYY-MM-DD`）、`limit`（1–100）与 `before`。关键词按字面匹配标的、任务或流程名称、任务 ID 和错误码。传入 `day` 时按任务状态更新的 UTC 日期筛选，仅返回当前身份明确拥有的任务，与个人资料活动图的统计口径一致。结果按状态更新时间倒序分页，保持筛选条件并为下一页传入 `next_before`。`counts` 统计当前模式、关键词和日期下各状态的完整匹配数。原 `/api/tasks` 继续按提交顺序提供游标。
 
 专业任务提交包含 `workflow`。带有效 `X-Memory-Key` 提交的新任务由该所有者访问，包括独立普通分析、独立画布和单节点调试。旧无主任务及省略密钥的兼容预测入口沿用既有规则。两种模式均可传入 `model_id` 和 `tools`，后者只接受主 Agent 已授权的 MCP 工具。工具配置、模型配置和知识库仍使用原有权限。使用知识检索的任务在 `metadata.request.knowledge_scope` 写入实际检索范围。任务已保存但执行器无法启动时，任务收据为 `failed` 并带有可重试的 `TASK_START_FAILED`。重放原提交标识可读取原收据，重新执行使用新标识。`DELETE /api/tasks/{id}` 删除指定模式的终态任务及其进度，保留会话消息。取消、删除、人工继续及邮件回执更正均校验模式及原有权限。`GET /api/forecasts` 也接受模式请求头，在扫描和分页前过滤关联任务。
@@ -119,7 +121,7 @@ JSON-RPC 错误 -32600 请求不合法、-32601 未支持方法、-32602 参数�
 
 - GET `/api/tasks?after=0&limit=50`：`{items:[Task],next_after:整数或null}`。after 是任务存储游标，递增读取，limit 1..100；过滤其他 owner 的任务。不是按更新时间排序的状态订阅，列表中的状态需重新读取。
 - GET `/api/tasks/{id}/report` 提供 UTF-8 HTML。GET `/api/tasks/{id}/analysis` 提供预测报告的结构化 JSON。服务端从保存的任务产物渲染，内置股票报告也可使用已保存的最终回复及来源事件。产物尚未生成时返回 400/`NOT_READY`，未知任务返回 404，其他 owner 返回 403。
-- GET `/api/tasks/{id}/mail`：当前 file/smtp 邮件公共状态（id/status/attempts/next_attempt/error），MCP 返回持久标记状态；未请求邮件为 `{status:"not_requested"}`。submitted 仅表示提交，不表示收件。
+- GET `/api/tasks/{id}/mail`：读取该任务绑定的投递记录，返回当前公共状态（id/status/attempts/next_attempt/error）。多个收件人时，`deliveries` 包含各自的最新回执，状态不同时汇总为 `partial`。旧 MCP 回执仍能读取持久标记。未请求邮件为 `{status:"not_requested"}`，`submitted` 表示渠道已接收提交。
 - POST `/api/tasks/{id}/mail/resolve`：`{delivered:布尔}`，仅 file/smtp uncertain 状态可人工留痕确认；不发邮件、不改写 EML。MCP 人工恢复和三队列统一管理仍按 mail-core-plan 独立迭代；没有浏览器批量 drain/send 接口。
 - GET `/api/conversations/{id}?before=N&limit=20`：messages 按时间正序展示本页，next_before 非空时继续读取更早消息；before 为排他的 seq，limit 1..100，默认最后20条。
 - GET `/api/{memory|conversations}?before=N&limit=100`：分页响应 `{items,next_before}`，limit 1..100，before 是排他的存储游标。没有查询参数时保留旧版数组响应。会话列表分页按创建存储顺序，不保证 updated 排序。

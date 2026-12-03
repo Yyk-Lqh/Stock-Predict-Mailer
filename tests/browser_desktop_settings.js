@@ -60,27 +60,13 @@
     assert(after.agents.main.temperature===0.8,'Role override not saved');
     checks.push('Role preview, draft preservation and mail conditionals agree with a complete settings PUT preserving environment names');
 
-    const server=await api('mcp','POST',{name:prefix+' MCP',transport:'streamable_http',url:'http://127.0.0.1:9/mcp',allowed_tools:['legacy'],effects:{legacy:'read'},allowed_resources:['fixture://kept']});
-    await refresh();document.querySelector('[data-panel="mcp"]').click();editServer(server);
-    const data={protocol_version:'fixture',tools:[{name:'inspect',inputSchema:{description:'<img src=x onerror=alert(1)>'}},{name:'send_mail'}],resources:[]};
-    renderDiscovery(data,server);
-    const row=document.querySelector('.desktop-permission-row'),check=row.querySelector('input'),effect=row.querySelector('select');
-    assert(!check.checked&&effect.value==='deny','Discovered tools gained implicit permission');
-    assert(!(await api('mcp')).find(item=>item.id===server.id).allowed_tools.includes('inspect'),'Discovery saved permissions');
-    effect.value='read';effect.dispatchEvent(new Event('change'));check.click();
-    const draft=JSON.parse($('mcp-effects').value);assert(draft.legacy==='read'&&draft.inspect==='read'&&$('mcp-tools').value.includes('inspect'),'Permission editor lost original effects');
-    assert((await api('mcp')).find(item=>item.id===server.id).allowed_tools.length===1,'Permission edit autosaved');
-    $('mcp-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
-    await wait(()=>servers.find(item=>item.id===server.id)?.allowed_tools.includes('inspect'),'save permissions');
-    const persisted=(await api('mcp')).find(item=>item.id===server.id);
-    assert(persisted.effects.legacy==='read'&&persisted.effects.inspect==='read'&&persisted.allowed_resources[0]==='fixture://kept','Permission save lost existing grants/resources');
-    assert(!$('discovery').querySelector('img'),'Discovery content interpreted as HTML');
-    set('mcp-name',prefix+' retained draft');
-    window.fetch=async(url,options)=>String(url)===`/api/mcp/${server.id}`&&options?.method==='PUT'?new Response(JSON.stringify({error:{code:'fixture',message:'合成保存失败'}}),{status:400,headers:{'Content-Type':'application/json'}}):realFetch(url,options);
-    $('mcp-form').requestSubmit();await wait(()=>!$('mcp-form').inert&&$('desktop-mcp-feedback').textContent.includes('保存失败'),'persistent save failure');window.fetch=realFetch;
-    assert($('mcp-name').value===prefix+' retained draft','Failed save discarded user input');
-    $('mcp-new').click();assert(!document.querySelector('.desktop-permission-row'),'New form retained editable discovery for another service');
-    checks.push('Synthetic discovery defaults to deny; permission edits require save and preserve unrelated grants, resources and literal schemas');
+    const link=$('settings-nav').querySelector('[data-console-link="tools"]');
+    link.click();
+    await wait(()=>location.hash==='#tools'&&document.body.dataset.view==='tools','tool settings shortcut');
+    assert(document.querySelector('[data-tools-tab="plugin"]').getAttribute('aria-selected')==='true','Shortcut did not select plugins');
+    history.back();
+    await wait(()=>location.hash==='#settings','return from tools');
+    checks.push('Settings opens the tool center and the browser can return to settings');
 
     document.querySelector('[data-panel="models"]').click();editModel(profiles.find(p=>p.id===id));set('model-provider','openai_compatible','change');
     assert($('model-price-in').required&&$('model-price-out').required&&!$('model-url').disabled,'Real service fields must be required');

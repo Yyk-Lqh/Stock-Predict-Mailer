@@ -21,7 +21,8 @@
   choices.find(n=>n.textContent===second.name).click();
   await wait(()=>options.querySelector('.composer-model-name').textContent===second.name);
   const saved=await api('settings');
-  assert(saved.default_model_id===second.id,'model selection reaches backend');
+  assert(AnalysisMode.read('model','standard')===second.id,'choice is saved for ordinary mode');
+  assert(saved.default_model_id===previous.default_model_id,'temporary model selection preserves the shared default');
   assert(JSON.stringify(saved.agents)===JSON.stringify(previous.agents),'model selection preserves role configuration');
   window.__composerCheck.stage='effort';
   $('composer-effort').click();
@@ -58,5 +59,13 @@
   const supported=!!(window.SpeechRecognition||window.webkitSpeechRecognition);
   assert($('composer-voice').disabled===!supported,'voice capability reflects browser support');
   Workbench.inspector(false);
+  $('load-mock').click();
+  $('conversation-message').value='核对分析模型选择与本轮运行参数。';
+  $('conversation-message').dispatchEvent(new Event('input',{bubbles:true}));
+  $('analysis-send').click();
+  await wait(()=>Workbench.result()?.status.state==='completed');
+  const run=await api(`tasks/${Workbench.result().id}`,'GET',undefined,undefined,AnalysisMode.capture());
+  assert(run.metadata.request.model_id===second.id&&run.metadata.request.notify===false,
+    'The server received the selected model and no mail authorization for this run');
   window.__composerCheck={state:'done',model:second.id,effort:$('task-effort').value,voiceSupported:supported,note:'No microphone recording or external model invocation.'};
 })().catch(error=>{window.__composerCheck={state:'failed',stage:window.__composerCheck?.stage,error:error.message};});

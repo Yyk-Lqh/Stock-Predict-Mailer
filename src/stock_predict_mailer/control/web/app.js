@@ -118,6 +118,7 @@ if (SYSTEM_THEME) {
   else if (SYSTEM_THEME.addListener) SYSTEM_THEME.addListener(followSystem);
 }
 window.addEventListener('storage', event => { if (event.key === THEME_KEY) applyTheme(event.newValue); });
+document.addEventListener('visibilitychange', () => document.documentElement.classList.toggle('theme-tab-hidden', document.hidden));
 
 THEME_MOTION?.addEventListener?.('change', event => {
   if (event.matches) clearThemeFlight();

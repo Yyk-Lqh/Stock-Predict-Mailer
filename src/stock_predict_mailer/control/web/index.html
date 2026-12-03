@@ -7,6 +7,25 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<div class="pool-background" aria-hidden="true">
+  <svg class="pool-characters" viewBox="0 0 1180 681" preserveAspectRatio="xMinYMid slice" focusable="false">
+    <defs>
+      <image id="pool-character-art" width="1180" height="681"/>
+      <clipPath id="pool-penguin">
+        <path d="M135 264Q139 255 143 254Q148 253 153 263Q161 265 165 272Q165 255 172 254Q180 254 182 273Q185 291 174 307Q181 325 172 344Q168 352 160 357Q165 364 162 369L155 371L149 367L142 365L134 371L123 371Q117 367 121 356Q111 350 107 337Q103 317 113 299Q113 286 121 279Q125 267 135 264Z"/>
+      </clipPath>
+      <clipPath id="pool-bear">
+        <path d="M267 375Q262 365 271 355L309 331Q306 324 313 319Q321 315 327 320L374 288Q391 279 400 292L432 345Q445 363 430 375L328 433Q312 440 302 427Z"/>
+      </clipPath>
+      <clipPath id="pool-otter">
+        <path d="M489 306Q492 286 512 273Q532 261 550 266Q561 262 566 269L567 273Q598 271 628 298Q655 322 656 359Q660 394 636 425Q623 440 607 444Q605 454 596 455Q591 454 586 451Q554 461 518 444Q489 430 479 392Q467 357 484 325L488 318Q483 310 489 306Z"/>
+      </clipPath>
+    </defs>
+    <g class="pool-character pool-penguin"><use href="#pool-character-art" clip-path="url(#pool-penguin)"/></g>
+    <g class="pool-character pool-bear"><use href="#pool-character-art" clip-path="url(#pool-bear)"/></g>
+    <g class="pool-character pool-otter"><use href="#pool-character-art" clip-path="url(#pool-otter)"/></g>
+  </svg>
+</div>
 
 <div class="rail-mobile-header">
   <button type="button" id="sidebar-toggle" class="rail-button" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航">
@@ -843,8 +862,14 @@
             <span class="theme-preview" data-preview="blue-sky" aria-hidden="true"></span>
             <strong>蓝天白云</strong>
           </label>
+          <label class="theme-option">
+            <input type="radio" name="theme-mode" value="pool-drift" data-theme-choice="pool-drift">
+            <span class="theme-preview" data-preview="pool-drift" aria-hidden="true"></span>
+            <strong>泳池漂流 · 动态</strong>
+          </label>
         </div>
         <p id="theme-effective" class="hint mt-14" role="status" aria-live="polite"></p>
+        <label class="pool-motion"><input type="checkbox" id="pool-motion" checked>播放背景动画</label>
       </div>
     </section>
     </div>

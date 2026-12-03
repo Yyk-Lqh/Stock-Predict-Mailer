@@ -46,8 +46,8 @@
       row.click();
       (await wait(() => action($('record-detail'), '打开流程运行'), 'Task record entry missing')).click();
       (await wait(() => action(article(saved.run), '取消运行'), 'Task record opened a read-only active run')).click();
-      await wait(() => status(saved.run) === '已取消', 'Cancel did not restore the terminal state');
-      if (action(article(saved.run), '确认并继续') || !ui('form').hidden) throw Error('Terminal history remained interactive');
+      await wait(() => status(saved.run) === '已取消' && ui('form').hidden && !action(article(saved.run), '确认并继续'),
+        'Canceled run did not become read-only history');
       sessionStorage.removeItem(stateKey);
       window.workflowRecoveryQA = {stage:'passed', pausePolls:saved.pausePolls};
       return;

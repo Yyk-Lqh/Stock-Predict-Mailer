@@ -1978,35 +1978,8 @@ function showEvent(event) {
   }
   window.DesktopWorkbench?.event(event);
 }
-async function poll(id) {
-  if (window.DesktopPoll?.active()) return window.DesktopPoll.request(id);
-  if (currentTask !== id) return;
-  const scope = AnalysisMode.capture(), context = {...scope, mode: displayedTaskMode()};
-  const same = () => currentTask === id && AnalysisMode.current(scope);
-  try {
-    const task = await api('tasks/' + id, 'GET', undefined, undefined, context);
-    if (!same() || taskMode(task) !== context.mode) return;
-    const progress = await api(`tasks/${id}/events?after=${eventCursor}`, 'GET', undefined, undefined, context);
-    if (!same()) return;
-    for (const event of progress.events) {
-      if (event.seq <= eventCursor) continue;
-      showEvent(event);
-      eventCursor = event.seq;
-    }
-    runvizSample();
-    window.PonyOffice?.sync(task, progress.events);
-    if (!showTask(task) || progress.events.length === 100) setTimeout(() => { if (same()) poll(id); }, 700);
-    else {
-      window.ConsoleGuide?.task(task);
-      if (memoryKey) refreshMemory().catch(error => { if (same()) notice(error.message, true); });
-    }
-  } catch (error) {
-    if (same()) {
-      window.PonyOffice?.disconnected();
-      setTimeout(() => { if (same()) poll(id); }, 2500);
-      notice(error.message, true);
-    }
-  }
+function poll(id) {
+  return window.DesktopPoll?.request(id);
 }
 $('task-form').onsubmit = async event => {
   event.preventDefault();
@@ -2101,20 +2074,18 @@ $('task-form').onsubmit = async event => {
   }
 };
 $('task-cancel').onclick = async () => {
-  const desktop=window.DesktopPoll?.active(),token=desktop?window.DesktopPoll.beginCancel():null;
-  if(desktop&&!token)return;
-  const scope = AnalysisMode.capture(), id = currentTask, context = {...scope, mode: displayedTaskMode()};
-  if (!id || context.mode === 'legacy') return;
-  const same = () => AnalysisMode.current(scope) && currentTask === id;
+  const scope = AnalysisMode.capture(), id = currentTask, mode = displayedTaskMode();
+  if (!id || mode === 'legacy') return;
+  const poller = window.DesktopPoll, token = poller?.beginCancel();
+  if (!token) return;
   try {
-    const task = await api(`tasks/${id}/cancel`, 'POST', {}, undefined, context);
-    if (same() && taskMode(task) === context.mode) {
-      if (token) await window.DesktopPoll.cancelled(task,token);
-      else showTask(task);
-    }
+    const task = await api(`tasks/${id}/cancel`, 'POST', {}, undefined, {...scope, mode});
+    if (taskMode(task) === mode) await poller.cancelled(task, token);
+  } catch (error) {
+    if (poller.valid(token)) notice(error.message, true);
+  } finally {
+    poller.endCancel(token);
   }
-  catch (error) { if(same() && (!token||window.DesktopPoll.valid(token)))notice(error.message, true); }
-  finally { if(desktop)window.DesktopPoll.endCancel(token); }
 };
 
 /* ---------- records ---------- */

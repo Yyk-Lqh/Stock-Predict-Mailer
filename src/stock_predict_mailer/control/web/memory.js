@@ -1125,6 +1125,7 @@ globalThis.ToolsCenter = (() => {
 window.Workbench = (() => {
   let selected = '', displayed = null, targetTask = null, sessionCursor = null, turnCursor = null;
   let turns = [], selectionEpoch = 0, sessionEpoch = 0, ready = false;
+  let pinnedTask = false, pendingReceipt = null;
   const revisions = new Map();
   const revision = mode => revisions.get(mode) || 0;
   const changeSelection = () => {
@@ -1132,13 +1133,14 @@ window.Workbench = (() => {
     revisions.set(mode, revision(mode) + 1);
     submitErrors.delete(mode);
     AnalysisMode.write('pending-run', null, mode);
+    pendingReceipt = null;
   };
   const safe = fn => async (...args) => {
     const scope = AnalysisMode.capture();
     try { return await fn(...args); } catch (error) { if (AnalysisMode.current(scope)) notice(error.message, true); }
   };
   const rememberPosition = () => {
-    AnalysisMode.write('position', {conversation: selected, task: displayed?.id || targetTask});
+    AnalysisMode.write('position', {conversation: selected, task: displayed?.id || targetTask, pinnedTask});
   };
   const details = () => [...$('task-form').querySelectorAll('details'), execution];
   function saveUI() {
@@ -1162,7 +1164,7 @@ window.Workbench = (() => {
     window.DesktopWorkbench?.historyOpen(Boolean(ui.history));
   }
   function inspector(open) {
-    if (open && matchMedia('(min-width: 761px)').matches && document.body.dataset.view && document.body.dataset.view !== 'analysis') open = false;
+    if (open && document.body.dataset.view && document.body.dataset.view !== 'analysis') open = false;
     $('report-inspector').hidden = !open;
     document.body.classList.toggle('inspector-visible', open);
     $('report-open').setAttribute('aria-expanded', String(open));
@@ -1211,7 +1213,7 @@ window.Workbench = (() => {
     $('workspace-title').textContent = title;
   }
   async function sessions(append = false) {
-    if (window.DesktopSessions?.active()) return window.DesktopSessions.load(append,id=>select(id));
+    if (window.DesktopSessions) return window.DesktopSessions.load(append,id=>select(id));
     const epoch = ++sessionEpoch;
     const host = $('sidebar-sessions');
     if (!memoryKey) {
@@ -1277,6 +1279,7 @@ window.Workbench = (() => {
   async function select(id, {save = true, taskId = null, prefetched = null} = {}) {
     if (save) saveDraft();
     changeSelection();
+    pinnedTask = Boolean(taskId);
     const scope = AnalysisMode.capture();
     const epoch = ++selectionEpoch;
     $('task-form').inert = true;
@@ -1320,14 +1323,22 @@ window.Workbench = (() => {
       await sessions();
       if (epoch === selectionEpoch && AnalysisMode.current(scope)) rememberPosition();
     } catch(error) {
-      if(epoch===selectionEpoch&&window.DesktopInteractions?.active()){
+      if(epoch===selectionEpoch&&window.DesktopInteractions){
         const denied=/FORBIDDEN|NOT_FOUND/.test(error.message);
         if(!denied)draftRestore();
         $('task-notify').checked=false;
         window.DesktopInteractions.failed(id,error.message,()=>select(id,{save:!denied,taskId}),denied);
       }
       throw error;
-    } finally { if (epoch === selectionEpoch) { $('task-form').inert = scope.mode === 'legacy';window.DesktopInteractions?.finish(id); } }
+    } finally {
+      if (epoch === selectionEpoch) {
+        $('task-form').inert = scope.mode === 'legacy';
+        window.DesktopInteractions?.finish(id);
+        const finish = pendingReceipt;
+        pendingReceipt = null;
+        finish?.();
+      }
+    }
   }
   async function newAnalysis() {
     if (AnalysisMode.active() === 'legacy') {
@@ -1347,16 +1358,17 @@ window.Workbench = (() => {
     $('conversation-message').focus();
     return item.id;
   }
-  function attachConversation(id) {
+  function attachConversation(id, followLatest = false) {
+    if (followLatest) pinnedTask = false;
     selected = id;
     if (![...$('conversation-id').options].some(option => option.value === id)) $('conversation-id').add(new Option('分析会话', id));
     $('conversation-id').value = id;
     renderTurns();
   }
-  async function submitted(resetDraft) {
+  async function submitted(resetDraft, preservePanel = false) {
     const epoch = selectionEpoch;
     window.DesktopInteractions?.reset();
-    document.body.classList.remove('report-dismissed');
+    if (!preservePanel) document.body.classList.remove('report-dismissed');
     if (resetDraft) {
       $('task-notify').checked = false;
       taskControlsDirty = false;
@@ -1368,13 +1380,26 @@ window.Workbench = (() => {
       saveDraft();
       draftBanner(null);
     }
-    await historyPage();
+    const history = await historyPage();
     if (epoch !== selectionEpoch) return;
+    if (history) window.AnalysisInput?.restorePrediction(turns.at(-1)?.prediction);
     await sessions();
     if (epoch === selectionEpoch) heading(`${turns.at(-1)?.prediction?.subject || '预测'} · 分析会话`);
   }
+  function receiveLateTask(value, resetDraft) {
+    const finish = () => {
+      if (!pinnedTask && displayed?.id !== value.id) {
+        document.body.classList.remove('report-dismissed');
+        displayTask(value);
+        if (document.body.dataset.view === 'analysis') window.AnalysisInput?.open('progress');
+      }
+      safe(submitted)(resetDraft, pinnedTask);
+    };
+    if ($('task-form').inert) pendingReceipt = finish;
+    else finish();
+  }
   function task(value) {
-    window.AnalysisInput?.observe(value);
+    if (!selected || !turns.length || turns.at(-1)?.task === value.id) window.AnalysisInput?.observe(value);
     if (displayed?.id !== value.id) {
       $('mail-live').replaceChildren();
       $('knowledge-report-evidence')?.remove();
@@ -1390,7 +1415,7 @@ window.Workbench = (() => {
       ? `${state} · ${result.analysis?.status === 'degraded' ? '分析已降级' : '报告已生成'} · ${MAIL_STATE[result.mail?.status || 'not_requested'] || result.mail?.status}`
       : state;
     $('workbench-intro').hidden = true;
-    if (result || value.status.state === 'failed') {
+    if (result || ['completed', 'failed', 'canceled'].includes(value.status.state)) {
       if (!document.body.classList.contains('report-dismissed')) inspector(true);
       const host = $('inspector-actions');
       host.replaceChildren();
@@ -1414,6 +1439,11 @@ window.Workbench = (() => {
           text(panel, 'p', MAIL_STATE[status.status] || status.status);
           text(panel, 'p', MAIL_NOTE[status.status] || '请按实际回执核对。', 'hint');
           if (status.attempts != null) text(panel, 'p', `尝试次数 ${status.attempts} · 下次重试 ${status.next_attempt ? fmt(status.next_attempt) : '—'}`, 'hint');
+          if (status.deliveries?.length) {
+            const list = document.createElement('ul');
+            for (const receipt of status.deliveries) text(list, 'li', `${receipt.recipient} · ${MAIL_STATE[receipt.status] || receipt.status}`);
+            panel.append(list);
+          }
         }));
       }
     }
@@ -1449,6 +1479,7 @@ window.Workbench = (() => {
       else switchMode(mode, {read: false});
     }
     changeSelection();
+    pinnedTask = true;
     const scope = AnalysisMode.capture(), epoch = ++selectionEpoch;
     const cid = taskBrief(value).conversation_id;
     try {
@@ -1459,19 +1490,22 @@ window.Workbench = (() => {
         if (!AnalysisMode.current(scope) || epoch !== selectionEpoch) return;
         if (data) {
           await select(cid, {taskId: value.id, prefetched: data});
-          if (AnalysisMode.current(scope) && currentTask === value.id && mode === 'professional') window.DesktopWorkbench?.acceptWorkflow(value);
+          if (AnalysisMode.current(scope) && currentTask === value.id) openRecordedResult(value, mode);
           return;
         }
       }
       document.body.classList.remove('report-dismissed');
       showView('analysis');
       displayTask(value);
-      if (mode === 'professional') window.DesktopWorkbench?.acceptWorkflow(value);
-      if (value.artifacts?.length || value.status.state === 'failed') inspector(true);
+      openRecordedResult(value, mode);
       await historyPage();
     } catch (error) {
       if (AnalysisMode.current(scope)) notice(error.message, true);
     }
+  }
+  function openRecordedResult(value, mode) {
+    if (mode === 'professional') window.DesktopWorkbench?.acceptWorkflow(value);
+    window.AnalysisInput?.open(['submitted', 'working'].includes(value.status.state) ? 'progress' : 'report');
   }
   function view(name) {
     const previous = document.body.dataset.view;
@@ -1479,8 +1513,9 @@ window.Workbench = (() => {
     if (name !== 'analysis') document.body.classList.remove('analysis-composer-visible');
     else document.body.classList.add('analysis-composer-visible');
     document.body.classList.toggle('dify-knowledge-view', name === 'knowledge');
-    window.PonyOffice?.view(name);
     document.body.dataset.view = name;
+    window.PonyOffice?.view(name);
+    window.PonyMarketFeed?.view();
     window.DesktopPoll?.view(name);
     if (name !== 'analysis') inspector(false);
     else if (previous !== 'analysis' && AnalysisMode.read('ui')) restoreUI(AnalysisMode.read('ui'));
@@ -1508,6 +1543,8 @@ window.Workbench = (() => {
     window.DesktopPoll?.stop();
     clearTimeout(noticeTimer); $('notice').hidden = true;
     AnalysisMode.activate(mode);
+    pendingReceipt = null;
+    window.PonyMarketFeed?.view();
     window.DesktopRecords?.identityChanged();
     ++sessionEpoch;
     const epoch = ++selectionEpoch, scope = AnalysisMode.capture();
@@ -1518,6 +1555,7 @@ window.Workbench = (() => {
     renderTurns();
     $('conversation-id').replaceChildren(new Option('独立任务', ''));
     const position = AnalysisMode.read('position') || {};
+    pinnedTask = Boolean(position.pinnedTask);
     const ui = AnalysisMode.read('ui');
     attachConversation(memoryKey ? (position.conversation || '') : '');
     targetTask = position.task || null;
@@ -1622,6 +1660,7 @@ window.Workbench = (() => {
     window.DesktopSessions?.removed(id);
     if (selected !== id) { await refreshMemory(); return; }
     changeSelection();
+    pinnedTask = false;
     clearTimeout(draftTimer); ++selectionEpoch; selected = ''; turns = []; $('conversation-id').value = '';
     clearTask(); clearFollowup(); resetPredictionInput(); renderTurns(); heading('新建分析');
     window.DesktopInteractions?.reset();
@@ -1731,7 +1770,7 @@ window.Workbench = (() => {
   deleteTask.id = 'task-delete'; deleteTask.hidden = true;
   $('report-expand').before(deleteTask);
   return {init, view, task, submitted: safe(submitted), newAnalysis, attachConversation, record, removedTask, sessions, identityChanged, saveIdentityState:persist, inspector, switchMode,
-    revision, result: () => displayed, resultMode: () => displayed && taskMode(displayed)};
+    revision, receiveLateTask, result: () => displayed, resultMode: () => displayed && taskMode(displayed)};
 })();
 
 /* Private documents, evidence and review. Source text is always rendered as text. */
@@ -14886,9 +14925,8 @@ window.DesktopRecords = (() => {
   };
 })();
 
-/* One desktop read chain per selected task. Backend execution is independent of visibility. */
+/* One read chain per selected task. Backend execution is independent of visibility. */
 window.DesktopPoll=(()=>{
-  const desktop=matchMedia('(min-width: 761px)');if(!desktop.matches)return;
   let job=null,epoch=0,suspended=false,canceling=null;
   const feedback=document.createElement('div');feedback.id='desktop-poll-feedback';feedback.className='desktop-poll-feedback';feedback.hidden=true;
   const status=document.createElement('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
@@ -14937,7 +14975,7 @@ window.DesktopPoll=(()=>{
   function cancelled(task,token){if(!valid(token)||task.id!==token.id)return Promise.resolve();stop();PonyOffice.sync(task,[]);showTask(task);return request(task.id);}
   document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();else resume();});
   window.addEventListener('pagehide',()=>{suspended=true;pause();});window.addEventListener('pageshow',()=>{suspended=false;resume();});
-  return {active:()=>desktop.matches,request,resume,stop,beginCancel,valid,cancelled,endCancel(token){if(canceling===token){canceling=null;$('task-cancel').disabled=false;}},view(name){if(name==='analysis')resume();else pause();}};
+  return {request,resume,stop,beginCancel,valid,cancelled,endCancel(token){if(canceling===token){canceling=null;$('task-cancel').disabled=false;}},view(name){if(name==='analysis')resume();else pause();}};
 })();
 
 /* Desktop session catalog. Selection/drafts stay in the original workbench. */

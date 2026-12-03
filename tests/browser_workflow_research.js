@@ -74,8 +74,8 @@
       row.click();
       await downloadReport($('record-detail'));
       if (!$('record-detail').textContent.includes('模拟投递')) throw Error('Task details do not show the simulated mail receipt');
-      document.querySelector('.rail-nav [data-view="analysis"]').click();
-      const runRow = await wait(() => historyRow(run), 'Research history row missing');
+      $('workflow-chat-nav').click();
+      const runRow = await wait(() => historyRow(run)?.checkVisibility() && historyRow(run), 'Research history row missing');
       const historyMenu = openHistoryMenu(runRow);
       for (const label of ['查看本次运行', '在画布查看本次运行', '下载研究报告', '复制任务 ID', '删除记录']) {
         if (!action(historyMenu, label)) throw Error('History menu missing: ' + label);

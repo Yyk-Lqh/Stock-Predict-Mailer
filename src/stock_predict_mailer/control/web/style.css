@@ -3457,6 +3457,14 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 }
 .settings-nav button:hover { background: var(--surface-2); color: var(--ink); }
 .settings-nav button.active { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+#settings-field-results, #settings-field-matches { width: 100%; }
+.settings-nav .settings-field-match {
+  display: grid; width: 100%; gap: 1px; margin: 2px 0;
+  background: var(--surface-2); overflow-wrap: anywhere;
+}
+.settings-field-match small { color: var(--ink-2); }
+#settings-search-location { padding: 10px 12px; background: var(--accent-soft); border-radius: 8px; color: var(--ink); }
+.settings-content .settings-located:focus { outline: 2px solid var(--accent); outline-offset: 3px; }
 .settings-page-head {
   margin-bottom: 23px; padding-bottom: 18px; border-bottom: 1px solid var(--rule) !important;
 }

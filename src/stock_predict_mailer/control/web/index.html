@@ -484,7 +484,12 @@
   <section class="view settings-page" data-view-pane="settings" hidden>
     <aside class="settings-side" aria-label="设置分类">
       <h1 id="settings-heading" tabindex="-1">设置</h1>
-      <input id="settings-search" type="search" placeholder="搜索设置" aria-label="搜索设置" aria-controls="settings-nav" autocomplete="off">
+      <input id="settings-search" type="search" placeholder="搜索分类或配置项" aria-label="搜索设置" aria-controls="settings-field-results settings-nav" autocomplete="off">
+      <section id="settings-field-results" class="settings-nav settings-nav-group" aria-labelledby="settings-field-results-label" hidden>
+        <p id="settings-field-results-label">匹配的配置项</p>
+        <div id="settings-field-matches"></div>
+        <p id="settings-field-more" class="hint" hidden>继续输入以缩小结果范围。</p>
+      </section>
       <nav id="settings-nav" class="settings-nav" aria-label="设置分类">
         <div class="settings-nav-group">
           <p>账号与界面</p>
@@ -513,6 +518,7 @@
         <h2 id="settings-panel-heading" tabindex="-1">模型服务</h2>
         <p id="settings-panel-description" class="hint">管理工作区的模型连接、密钥和能力。</p>
       </header>
+      <p id="settings-search-location" class="hint" role="status" hidden></p>
 
     <section id="models" class="panel">
       <div class="section-head">
@@ -556,8 +562,8 @@
             <span class="hint hint-block">temperature 由上方的开关管理。</span></label>
           <label class="field"><span>输入 / 输出单价（USD / 百万 token）</span>
             <span class="grid-2">
-              <input id="model-price-in" type="number" min="0" step="0.01" placeholder="输入">
-              <input id="model-price-out" type="number" min="0" step="0.01" placeholder="输出">
+              <input id="model-price-in" type="number" min="0" step="0.01" placeholder="输入" aria-label="输入单价">
+              <input id="model-price-out" type="number" min="0" step="0.01" placeholder="输出" aria-label="输出单价">
             </span>
             <span class="hint hint-block">真实服务必填，Mock 可留空。</span></label>
         </div>

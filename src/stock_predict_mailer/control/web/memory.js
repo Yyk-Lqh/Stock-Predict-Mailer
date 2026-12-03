@@ -223,10 +223,18 @@ window.SettingsNavigation = (() => {
   const panels = [...document.querySelectorAll('.settings-content > .panel')];
   const groups = [...$('settings-form').querySelectorAll('[data-settings-group]')];
   const controls = new Map(buttons.filter(button => button.dataset.panel).map(button => [button.dataset.panel, button]));
-  let active = 'models';
+  const results = $('settings-field-results'), matches = $('settings-field-matches');
+  const guidance = $('settings-search-location');
+  const normalize = value => value.normalize('NFKC').trim().toLowerCase();
+  const categoryName = button => button.textContent.replace('↗', '').trim();
+  let active = 'models', located;
 
   function resolve(id) { return controls.has(id) ? id : active; }
   function show(id) {
+    located?.classList.remove('settings-located');
+    located = null;
+    guidance.hidden = true;
+    guidance.textContent = '';
     active = resolve(id);
     const current = controls.get(active), group = current.dataset.configGroup;
     for (const panel of panels) panel.hidden = panel.id !== (group ? 'settings' : active);
@@ -241,14 +249,86 @@ window.SettingsNavigation = (() => {
     window.ConsoleNavigation?.panelChanged(active);
   }
 
+  function fieldMatches(query, terms) {
+    const entries = [];
+    for (const panel of panels) {
+      for (const field of panel.querySelectorAll('input:not([type="hidden"]), select, textarea')) {
+        const wrapper = field.labels?.[0] || field.closest('label');
+        if (!wrapper) continue;
+        const role = field.closest('.role-row')?.querySelector('h3').textContent;
+        if (field.id === 'role-main-endpoint_id' || (field.id.endsWith('-tools') && field.disabled)) continue;
+        const label = field.getAttribute('aria-label') || wrapper.querySelector(':scope > span')?.textContent || wrapper.textContent;
+        const title = [role, label.trim()].filter(Boolean).join(' · ');
+        const group = field.closest('[data-settings-group]')?.dataset.settingsGroup;
+        const category = group === 'defaults' ? 'settings' : group || panel.id;
+        const caption = categoryName(controls.get(category));
+        const name = normalize(title);
+        const transport = wrapper.dataset.desktopConditional || '';
+        const searchable = normalize(`${title} ${caption} ${transport}`);
+        if (!terms.every(term => searchable.includes(term))) continue;
+        const rank = name === query ? 0 : name.startsWith(query) ? 1 : terms.every(term => name.includes(term)) ? 2 : 3;
+        entries.push({field, title, category, caption, rank});
+      }
+    }
+    return entries.sort((left, right) => left.rank - right.rank);
+  }
+
+  function locate(entry) {
+    const field = entry.field.id ? $(entry.field.id) : entry.field;
+    if (!field?.isConnected) return;
+    clearSearch();
+    show(entry.category);
+    for (let node = field.parentElement; node; node = node.parentElement)
+      if (node.tagName === 'DETAILS') node.open = true;
+
+    let target = field, message = '';
+    if (field.disabled) {
+      const transport = field.closest('[data-desktop-conditional]')?.dataset.desktopConditional;
+      if (transport) {
+        target = $('mail-transport');
+        message = `在投递方式中选择 ${transport === 'smtp' ? 'SMTP' : 'MCP 邮件工具'} 后可设置「${entry.title}」。`;
+      } else if (field.closest('.desktop-model-remote')) {
+        target = $('model-provider');
+        message = `选择 OpenAI 兼容 API 服务后可设置「${entry.title}」。`;
+      } else if (field.closest('.role-row')) {
+        target = field.closest('.role-row').querySelector('select');
+        message = '请选择支持温度设置的模型。';
+      }
+    }
+    if (target.disabled || target.closest('[inert]') || !target.checkVisibility()) {
+      target = $('settings-panel-heading');
+      message = `「${entry.title}」当前不可编辑。`;
+    }
+    guidance.textContent = message;
+    guidance.hidden = !message;
+    located = target;
+    target.classList.add('settings-located');
+    target.focus({preventScroll: true});
+    target.scrollIntoView({block: 'center', behavior: 'instant'});
+  }
+
   function filter() {
-    const terms = search.value.normalize('NFKC').trim().toLowerCase().split(/\s+/);
+    const query = normalize(search.value);
+    const terms = query.split(/\s+/);
     for (const button of buttons) {
       const content = `${button.textContent} ${button.dataset.keywords}`.toLowerCase();
       button.hidden = !terms.every(term => content.includes(term));
     }
     for (const group of nav.children) group.hidden = !group.querySelector('button:not([hidden])');
-    $('settings-search-empty').hidden = buttons.some(button => !button.hidden);
+    const categoryMatch = buttons.some(button => normalize(categoryName(button)) === query);
+    const found = query && !categoryMatch ? fieldMatches(query, terms) : [];
+    matches.replaceChildren();
+    for (const entry of found.slice(0, 8)) {
+      const button = text(matches, 'button', '', 'settings-field-match');
+      button.type = 'button';
+      button.dataset.settingField = entry.field.id || entry.field.name;
+      text(button, 'span', entry.title);
+      text(button, 'small', entry.caption, 'hint');
+      button.onclick = () => locate(entry);
+    }
+    results.hidden = !found.length;
+    $('settings-field-more').hidden = found.length <= 8;
+    $('settings-search-empty').hidden = Boolean(found.length) || buttons.some(button => !button.hidden);
   }
   function clearSearch() {
     if (!search.value) return;
@@ -257,13 +337,14 @@ window.SettingsNavigation = (() => {
   }
   search.addEventListener('input', filter);
   search.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape' && search.value) {
       event.preventDefault();
       clearSearch();
     }
     if (event.key === 'Enter') {
       event.preventDefault();
-      buttons.find(button => !button.hidden)?.click();
+      (matches.querySelector('button') || buttons.find(button => !button.hidden))?.click();
     }
   });
   for (const [id, button] of controls) button.onclick = () => {

@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<div class="animated-theme-background" aria-hidden="true"></div>
 <div class="pool-background" aria-hidden="true">
   <svg class="pool-characters" viewBox="0 0 1180 681" preserveAspectRatio="xMinYMid slice" focusable="false">
     <defs>
@@ -867,9 +868,14 @@
             <span class="theme-preview" data-preview="pool-drift" aria-hidden="true"></span>
             <strong>泳池漂流 · 动态</strong>
           </label>
+          <label class="theme-option">
+              <input type="radio" name="theme-mode" value="aurora-wash" data-theme-choice="aurora-wash">
+              <span class="theme-preview" data-preview="aurora-wash" aria-hidden="true"></span>
+              <strong>青暖流光 · 动态</strong>
+            </label>
         </div>
         <p id="theme-effective" class="hint mt-14" role="status" aria-live="polite"></p>
-        <label class="pool-motion"><input type="checkbox" id="pool-motion" checked>播放背景动画</label>
+        <label class="theme-motion"><input type="checkbox" id="theme-motion" checked>播放背景动画</label>
       </div>
     </section>
     </div>

@@ -2,7 +2,7 @@
 (() => {
   const preferences = ['blue-gradient', 'lavender-grid', 'yellow-glow', 'purple-grid', 'candy-stripes', 'mist-type',
     'ocean-glow', 'rose-glow', 'lime-mint', 'pastel-cloud', 'blue-sky', 'pool-drift'];
-  const count = preferences.length + 3;
+  const count = preferences.length + 4;
   const last = preferences.at(-1);
   const checkpoint = 'theme-gallery-reload';
   const root = document.documentElement;
@@ -74,9 +74,9 @@
       assert(new Set(actorStyles().map(style => style.animationName)).size === 3 &&
         actorStyles().every((style, index) => style.transform !== poses[index]), 'Each pool character must move independently');
       const runningLayers = () => [poolFrame(), getComputedStyle(pool, '::after'), ...actorStyles()];
-      $('pool-motion').click();
+      $('theme-motion').click();
       assert(runningLayers().every(style => style.animationPlayState === 'paused'), 'Pause must stop water and characters');
-      $('pool-motion').click();
+      $('theme-motion').click();
       assert(runningLayers().every(style => style.animationPlayState === 'running'), 'Play must resume water and characters');
       const hidden = Object.getOwnPropertyDescriptor(document, 'hidden');
       Object.defineProperty(document, 'hidden', {value: true, configurable: true});

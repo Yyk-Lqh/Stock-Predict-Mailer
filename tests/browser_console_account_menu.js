@@ -306,13 +306,16 @@
     transport.dispatchEvent(new Event('change', {bubbles: true}));
     panel('delivery').click();
     assert(!temperature.checkVisibility() && temperature.value === '0.4', 'Settings category switch discarded the draft');
-    $('settings-form').requestSubmit();
-    await wait(() => !settingsDirty && settings.global_temperature === 0.4, 'Save from another category did not write the shared draft');
+    const settingsForm = $('settings-form'), settingsSave = settingsForm.querySelector('[type="submit"]');
+    settingsForm.requestSubmit();
+    await wait(() => !settingsSave.disabled && !settingsDirty && settings.global_temperature === 0.4,
+      'Save from another category did not write the shared draft');
     panel('settings').click();
     temperature.value = initialValue;
     temperature.dispatchEvent(new Event('input', {bubbles: true}));
-    $('settings-form').requestSubmit();
-    await wait(() => !settingsDirty, 'Fixture settings did not restore');
+    settingsForm.requestSubmit();
+    await wait(() => !settingsSave.disabled && !settingsDirty && settings.global_temperature === Number(initialValue),
+      'Fixture settings did not restore');
     await stage('settings');
     search.value = '插件';
     search.dispatchEvent(new Event('input', {bubbles: true}));

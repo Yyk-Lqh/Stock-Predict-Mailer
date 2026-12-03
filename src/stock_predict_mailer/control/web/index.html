@@ -770,20 +770,78 @@
 
     <section id="appearance" class="panel" hidden>
       <div class="setting-group">
-        <h2>界面主题</h2>
+        <h2>全部主题</h2>
         <p class="hint">主题设置保存在当前浏览器。</p>
         <div class="theme-options" role="radiogroup" aria-label="界面主题">
           <label class="theme-option">
             <input type="radio" name="theme-mode" value="light" data-theme-choice="light">
-            <span class="theme-option-body"><strong>浅色</strong></span>
+            <span class="theme-preview theme-preview-ui" data-preview="light" aria-hidden="true"><i></i></span>
+            <strong>浅色</strong>
           </label>
           <label class="theme-option">
             <input type="radio" name="theme-mode" value="dark" data-theme-choice="dark">
-            <span class="theme-option-body"><strong>深色</strong></span>
+            <span class="theme-preview theme-preview-ui" data-preview="dark" aria-hidden="true"><i></i></span>
+            <strong>深色</strong>
           </label>
           <label class="theme-option">
             <input type="radio" name="theme-mode" value="system" data-theme-choice="system">
-            <span class="theme-option-body"><strong>跟随系统</strong></span>
+            <span class="theme-preview theme-preview-ui" data-preview="system" aria-hidden="true"><i></i></span>
+            <strong>跟随系统</strong>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="theme-mode" value="blue-gradient" data-theme-choice="blue-gradient">
+            <span class="theme-preview" data-preview="blue-gradient" aria-hidden="true"></span>
+            <strong>浅蓝渐变</strong>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="theme-mode" value="lavender-grid" data-theme-choice="lavender-grid">
+            <span class="theme-preview" data-preview="lavender-grid" aria-hidden="true"></span>
+            <strong>淡紫网格</strong>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="theme-mode" value="yellow-glow" data-theme-choice="yellow-glow">
+            <span class="theme-preview" data-preview="yellow-glow" aria-hidden="true"></span>
+            <strong>暖黄光晕</strong>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="theme-mode" value="purple-grid" data-theme-choice="purple-grid">
+            <span class="theme-preview" data-preview="purple-grid" aria-hidden="true"></span>
+            <strong>亮紫网格</strong>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="theme-mode" value="candy-stripes" data-theme-choice="candy-stripes">
+            <span class="theme-preview" data-preview="candy-stripes" aria-hidden="true"></span>
+            <strong>糖果条纹</strong>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="theme-mode" value="mist-type" data-theme-choice="mist-type">
+            <span class="theme-preview" data-preview="mist-type" aria-hidden="true"></span>
+            <strong>雾白字纹</strong>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="theme-mode" value="ocean-glow" data-theme-choice="ocean-glow">
+            <span class="theme-preview" data-preview="ocean-glow" aria-hidden="true"></span>
+            <strong>深海微光</strong>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="theme-mode" value="rose-glow" data-theme-choice="rose-glow">
+            <span class="theme-preview" data-preview="rose-glow" aria-hidden="true"></span>
+            <strong>玫瑰霞光</strong>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="theme-mode" value="lime-mint" data-theme-choice="lime-mint">
+            <span class="theme-preview" data-preview="lime-mint" aria-hidden="true"></span>
+            <strong>青柠薄荷</strong>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="theme-mode" value="pastel-cloud" data-theme-choice="pastel-cloud">
+            <span class="theme-preview" data-preview="pastel-cloud" aria-hidden="true"></span>
+            <strong>粉紫云霞</strong>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="theme-mode" value="blue-sky" data-theme-choice="blue-sky">
+            <span class="theme-preview" data-preview="blue-sky" aria-hidden="true"></span>
+            <strong>蓝天白云</strong>
           </label>
         </div>
         <p id="theme-effective" class="hint mt-14" role="status" aria-live="polite"></p>

@@ -2,9 +2,9 @@
 /* ---------- theme ---------- */
 /* The settings store a preference. The button and stylesheet use its resolved theme. */
 const THEME_KEY = 'stock_predict_mailer.console.theme';
-const THEME_MODES = ['light', 'dark', 'system'];
 const DEFAULT_THEME = 'light';
-const THEME_LABELS = {light: '浅色', dark: '深色'};
+const themeChoices = [...document.querySelectorAll('[data-theme-choice]')];
+const THEME_LABELS = Object.fromEntries(themeChoices.map(choice => [choice.value, choice.parentElement.textContent.trim()]));
 const SYSTEM_THEME = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 const THEME_MOTION = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
 const THEME_DURATION = 1740;
@@ -14,13 +14,13 @@ let themeMode = DEFAULT_THEME;
 let themeFlight = [];
 
 function systemTheme() { return SYSTEM_THEME && SYSTEM_THEME.matches ? 'dark' : 'light'; }
-function resolvedTheme() { return themeMode === 'system' ? systemTheme() : themeMode; }
+function resolvedTheme() { return themeMode === 'system' ? systemTheme() : ['dark', 'ocean-glow'].includes(themeMode) ? 'dark' : 'light'; }
 function oppositeTheme(theme) { return theme === 'dark' ? 'light' : 'dark'; }
 
 function syncThemeButton(theme) {
   if (!themeToggle) return;
   const next = THEME_LABELS[oppositeTheme(theme)];
-  const current = themeMode === 'system' ? `跟随系统（当前${THEME_LABELS[theme]}）` : `${THEME_LABELS[theme]}主题`;
+  const current = themeMode === 'system' ? `跟随系统（当前${THEME_LABELS[theme]}）` : `${THEME_LABELS[themeMode]}主题`;
   themeToggle.dataset.state = theme;
   themeToggle.setAttribute('aria-label', `界面主题：${current}。按下切换为${next}。`);
 }
@@ -64,7 +64,7 @@ function animateTheme(theme) {
 
 function applyTheme(mode, options) {
   const {persist = false, announce = false, animate = true} = options || {};
-  themeMode = THEME_MODES.includes(mode) ? mode : DEFAULT_THEME;
+  themeMode = Object.hasOwn(THEME_LABELS, mode) ? mode : DEFAULT_THEME;
   const theme = resolvedTheme();
   const root = document.documentElement;
   const changed = root.dataset.theme !== theme;
@@ -74,7 +74,7 @@ function applyTheme(mode, options) {
   }
   root.dataset.theme = theme;
   root.dataset.themeMode = themeMode;
-  document.querySelectorAll('[data-theme-choice]').forEach(choice => {
+  themeChoices.forEach(choice => {
     const selected = choice.dataset.themeChoice === themeMode;
     if (choice.tagName === 'INPUT') choice.checked = selected;
     else choice.setAttribute('aria-pressed', String(selected));
@@ -90,13 +90,13 @@ function applyTheme(mode, options) {
   if (note) {
     note.textContent = themeMode === 'system'
       ? `正在跟随系统，当前显示${THEME_LABELS[theme]}；系统切换时会自动调整。`
-      : `已固定${THEME_LABELS[theme]}，不随系统变化。`;
+      : `当前主题为${THEME_LABELS[themeMode]}。`;
   }
   const status = document.getElementById('theme-status');
   if (status && announce) {
     status.textContent = themeMode === 'system'
       ? `已跟随系统，当前${THEME_LABELS[theme]}`
-      : `已切换到${THEME_LABELS[theme]}主题`;
+      : `已切换到${THEME_LABELS[themeMode]}主题`;
   }
   if (persist) {
     try { localStorage.setItem(THEME_KEY, themeMode); } catch (_) { /* Theme still works without storage. */ }
@@ -105,7 +105,7 @@ function applyTheme(mode, options) {
 
 themeToggle?.addEventListener('click', () => applyTheme(oppositeTheme(resolvedTheme()), {persist: true, announce: true}));
 
-document.querySelectorAll('[data-theme-choice]').forEach(choice => {
+themeChoices.forEach(choice => {
   const pick = () => applyTheme(choice.dataset.themeChoice, {persist: true, announce: true});
   if (choice.tagName === 'INPUT') choice.addEventListener('change', pick);
   else choice.addEventListener('click', pick);

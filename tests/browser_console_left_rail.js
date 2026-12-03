@@ -91,7 +91,8 @@
       await openAccountItem('设置');
       await wait(() => document.body.dataset.view === 'settings' && !byId('models').hidden, 'Settings did not open the model panel');
       await openAccountItem('个性化');
-      await wait(() => !byId('appearance').hidden, 'Personalization did not open Appearance');
+      await wait(() => location.hash === '#personalization' && visible(byId('appearance')) &&
+        current(byId('account-personalization')) && !current(byId('account-settings')), 'Personalization did not open its own page');
       await openAccountItem('使用指引');
       await wait(() => location.hash === '#overview' && visible(byId('guide-heading')), 'Guide did not open');
       await openAccountItem('个人资料');

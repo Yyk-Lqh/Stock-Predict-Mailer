@@ -1053,7 +1053,11 @@ body { margin-left: var(--rail-inset); }
   .rail-brand { color: var(--ink); font-size: 15px; font-weight: 750; text-decoration: none; }
   .rail-mobile-header .rail-button, .site-rail .rail-button,
   .site-rail :is(#theme-toggle, #account-toggle) { width: 44px; height: 44px; }
-  .site-rail { display: none; top: var(--navigation-height); }
+  .site-rail { display: none; top: var(--navigation-height); width: 152px; padding-inline: 8px; }
+  .rail-nav .rail-button { width: 100%; grid-template-columns: 32px 1fr; justify-items: start; padding-inline: 9px; text-align: start; }
+  .rail-nav .rail-button::before { content: attr(aria-label); grid-area: 1 / 2; font-size: 13px; }
+  #session-menu { width: 100%; }
+  .site-rail .session-menu-content { left: 12px; width: min(320px, calc(100vw - 24px)); }
   body.sidebar-open .site-rail { display: flex; }
   body.sidebar-open #rail-backdrop {
     display: block; position: fixed; z-index: 41; inset: var(--navigation-height) 0 0;

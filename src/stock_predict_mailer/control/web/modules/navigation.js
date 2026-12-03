@@ -26,7 +26,7 @@ window.ConsoleNavigation = (() => {
   }
   function showTooltip(anchor) {
     const label = anchor.dataset.railLabel || anchor.getAttribute('aria-label');
-    if (!label || anchor === summary && sessions.open || anchor.getAttribute('aria-expanded') === 'true') return;
+    if (narrow.matches || !label || anchor === summary && sessions.open || anchor.getAttribute('aria-expanded') === 'true') return;
     tipAnchor = anchor;
     tooltip.textContent = label;
     if (!tooltip.matches(':popover-open')) tooltip.showPopover();
@@ -60,6 +60,7 @@ window.ConsoleNavigation = (() => {
     const visible = narrow.matches && open;
     document.body.classList.toggle('sidebar-open', visible);
     main.inert = visible;
+    $('report-inspector').inert = visible;
     rail.inert = narrow.matches && !visible;
     drawer.setAttribute('aria-expanded', String(visible));
     drawer.setAttribute('aria-label', visible ? '关闭导航' : '打开导航');

@@ -698,8 +698,17 @@ class ConsoleAPITests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
         self.server.shutdown()
+        engine = self.server.engine
+        active = engine.close_admission()
         self.server.server_close()
         self.thread.join(timeout=2)
+        for tid in active:
+            try:
+                engine.cancel(tid)
+            except ServiceError as exc:
+                if exc.code != "TASK_NOT_CANCELABLE":
+                    raise
+        self.wait_for_workers(active)
         self.f.close()
 
     def test_model_connection_test_is_bound_to_the_saved_revision(self):
@@ -1128,11 +1137,16 @@ class ConsoleAPITests(unittest.TestCase):
         self.assertEqual(self.server.store.task(tid)["artifacts"][0]["parts"][0]["data"]["mail"], snapshot)
 
     def wait_for_task(self, tid, headers):
-        for _ in range(200):
-            if tid not in self.server.engine.active:
-                return self.client.get(f"/api/tasks/{tid}", headers=headers).json()
-            time.sleep(.02)
-        self.fail(f"Task {tid} is still active")
+        self.wait_for_workers([tid])
+        return self.client.get(f"/api/tasks/{tid}", headers=headers).json()
+
+    def wait_for_workers(self, task_ids):
+        # Mail and progress writes can outlive a short polling window on Windows CI.
+        deadline = time.monotonic() + 30
+        while active := [tid for tid in task_ids if tid in self.server.engine.active]:
+            if time.monotonic() >= deadline:
+                self.fail(f"Tasks still active: {', '.join(active)}")
+            time.sleep(.05)
 
     def test_external_a2a_bearer_exchange(self):
         with patch.dict(os.environ, {"STOCK_PREDICT_MAILER_A2A_TOKEN": "mock-peer-token"}):

@@ -228,6 +228,7 @@ class ModeIsolationTests(unittest.TestCase):
         normal, pro, mixed, unknown = [memory.new(owner)["id"] for _ in range(4)]
         flow_conversation = memory.flow_conversation(owner, "old-saved-flow")
         with store.db() as con:
+            con.execute("DROP INDEX memory_owner_mode")
             for table in ("conversations", "memory_pending", "memory_vectors"):
                 con.execute(f"ALTER TABLE {table} DROP COLUMN mode")
             for cid, label, workflow in ((normal, "standard", None), (pro, "professional", {"mode": "system"}),
@@ -258,3 +259,4 @@ class ModeIsolationTests(unittest.TestCase):
             self.assertEqual(self.client.get("/api/memory", headers=PROFESSIONAL).json()[0]["id"], "old")
         with store.db() as con:
             self.assertEqual(con.execute("SELECT dedup FROM memory_vectors WHERE id='old'").fetchone()[0], "professional:old-dedup")
+            self.assertEqual([row[2] for row in con.execute("PRAGMA index_info(memory_owner_mode)")], ["owner", "mode"])

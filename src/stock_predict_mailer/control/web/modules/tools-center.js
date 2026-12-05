@@ -357,7 +357,7 @@ globalThis.ToolsCenter = (() => {
   }
 
   function buildPluginDialog() {
-    const dialog = dialogShell('添加插件', '从 GitHub 安装声明式插件，安装前请确认仓库来源可信。', 'plugin');
+    const dialog = dialogShell('添加插件', '从可信的公开 GitHub 仓库导入声明式数据导出插件。', 'plugin');
     const form = node('form', 'tools-dialog-form'); form.noValidate = true;
     const url = input('url', 'https://github.com/owner/repo'); url.required = true;
     const status = statusLine();
@@ -368,7 +368,12 @@ globalThis.ToolsCenter = (() => {
       event.preventDefault(); status.textContent = '';
       if (!url.checkValidity()) { status.textContent = '请输入有效的 GitHub 仓库地址。'; return; }
       footer.submit.disabled = true; status.textContent = '正在从 GitHub 获取插件…';
-      try { await api('plugins/github', 'POST', {url: url.value.trim()}); await load(true); status.textContent = '插件已添加。'; setTimeout(() => dialog.close(), 500); }
+      try {
+        await api('plugins/github', 'POST', {url: url.value.trim()});
+        status.textContent = '插件已添加。';
+        await load(true, window.PonyPluginBoard?.refresh());
+        setTimeout(() => dialog.close(), 500);
+      }
       catch (error) { status.textContent = `添加失败。${error.message}`; }
       finally { footer.submit.disabled = false; }
     });
@@ -484,8 +489,13 @@ globalThis.ToolsCenter = (() => {
     if (item.type === 'mcp') append(footer, actionButton('编辑', () => open('mcp', item.data)), actionButton('测试与发现', () => inspectMcp(item.data)), actionButton(item.data.enabled ? '停用' : '启用', () => toggleMcp(item.data)), actionButton('删除', () => removeMcp(item.data), 'tools-card-button tools-card-button-danger'));
     if (item.type === 'custom') append(footer, actionButton('编辑', () => open('custom', {...item.data, schemaDraft: editableSchema(item.data)})), actionButton('删除', () => removeCustom(item.data), 'tools-card-button tools-card-button-danger'));
     if (item.type === 'plugin') {
-      if (item.data.github_url) { const link = node('a', 'tools-resource-link', '查看来源 ↗'); link.href = item.data.github_url; link.target = '_blank'; link.rel = 'noopener noreferrer'; footer.append(link); }
-      append(footer, actionButton('移除', () => removePlugin(item.data), 'tools-card-button tools-card-button-danger'));
+      if (item.data.github_url) {
+        const link = node('a', 'tools-resource-link', '查看来源 ↗');
+        link.href = item.data.github_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        const remove = actionButton('移除', () => removePlugin(item.data), 'tools-card-button tools-card-button-danger');
+        remove.disabled = Boolean(state.errors.plugin);
+        append(footer, link, remove);
+      } else footer.append(node('small', 'hint', '随控制台提供'));
     }
     if (item.type === 'workflow') append(footer, actionButton(item.data.canvas ? '打开画布' : '加入工作流', () => item.data.canvas ? openWorkflow() : addWorkflowTool(item.data.id)));
     append(card, icon, copy, tags, footer); return card;
@@ -511,7 +521,10 @@ globalThis.ToolsCenter = (() => {
 
   async function removePlugin(item) {
     if (!confirm(`移除插件“${item.label}”？`)) return;
-    try { await api(`plugins/github/${encodeURIComponent(item.id)}`, 'DELETE'); await load(true); }
+    try {
+      await api(`plugins/github/${encodeURIComponent(item.id)}`, 'DELETE');
+      await load(true, window.PonyPluginBoard?.refresh());
+    }
     catch (error) { root.querySelector('#tools-status').textContent = `移除失败。${error.message}`; }
   }
 
@@ -529,11 +542,15 @@ globalThis.ToolsCenter = (() => {
     else notice('请打开可编辑的预测分析流程，并确认节点目录已加载且画布仍可添加节点。', true);
   }
 
-  async function load(force = false) {
+  async function load(force = false, pluginRead = null) {
     if (!root) return;
     if (loading && !force) return loading;
     const request = (async () => {
-      const requests = await Promise.allSettled([api('mcp'), api('plugins'), api('workflows/catalog'), api('settings')]);
+      const get = path => api(path, 'GET', undefined, AbortSignal.timeout(10000));
+      const requests = await Promise.allSettled([
+        get('mcp'), pluginRead || window.PonyPluginBoard?.catalog(true) || get('plugins'),
+        loadWorkflowCatalog(), get('settings')
+      ]);
       if (loading !== request) return;
       state.errors = {};
       const [mcp, plugins, catalog, settings] = requests;

@@ -2336,7 +2336,7 @@ globalThis.ToolsCenter = (() => {
   }
 
   function buildPluginDialog() {
-    const dialog = dialogShell('添加插件', '从 GitHub 安装声明式插件，安装前请确认仓库来源可信。', 'plugin');
+    const dialog = dialogShell('添加插件', '从可信的公开 GitHub 仓库导入声明式数据导出插件。', 'plugin');
     const form = node('form', 'tools-dialog-form'); form.noValidate = true;
     const url = input('url', 'https://github.com/owner/repo'); url.required = true;
     const status = statusLine();
@@ -2347,7 +2347,12 @@ globalThis.ToolsCenter = (() => {
       event.preventDefault(); status.textContent = '';
       if (!url.checkValidity()) { status.textContent = '请输入有效的 GitHub 仓库地址。'; return; }
       footer.submit.disabled = true; status.textContent = '正在从 GitHub 获取插件…';
-      try { await api('plugins/github', 'POST', {url: url.value.trim()}); await load(true); status.textContent = '插件已添加。'; setTimeout(() => dialog.close(), 500); }
+      try {
+        await api('plugins/github', 'POST', {url: url.value.trim()});
+        status.textContent = '插件已添加。';
+        await load(true, window.PonyPluginBoard?.refresh());
+        setTimeout(() => dialog.close(), 500);
+      }
       catch (error) { status.textContent = `添加失败。${error.message}`; }
       finally { footer.submit.disabled = false; }
     });
@@ -2463,8 +2468,13 @@ globalThis.ToolsCenter = (() => {
     if (item.type === 'mcp') append(footer, actionButton('编辑', () => open('mcp', item.data)), actionButton('测试与发现', () => inspectMcp(item.data)), actionButton(item.data.enabled ? '停用' : '启用', () => toggleMcp(item.data)), actionButton('删除', () => removeMcp(item.data), 'tools-card-button tools-card-button-danger'));
     if (item.type === 'custom') append(footer, actionButton('编辑', () => open('custom', {...item.data, schemaDraft: editableSchema(item.data)})), actionButton('删除', () => removeCustom(item.data), 'tools-card-button tools-card-button-danger'));
     if (item.type === 'plugin') {
-      if (item.data.github_url) { const link = node('a', 'tools-resource-link', '查看来源 ↗'); link.href = item.data.github_url; link.target = '_blank'; link.rel = 'noopener noreferrer'; footer.append(link); }
-      append(footer, actionButton('移除', () => removePlugin(item.data), 'tools-card-button tools-card-button-danger'));
+      if (item.data.github_url) {
+        const link = node('a', 'tools-resource-link', '查看来源 ↗');
+        link.href = item.data.github_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        const remove = actionButton('移除', () => removePlugin(item.data), 'tools-card-button tools-card-button-danger');
+        remove.disabled = Boolean(state.errors.plugin);
+        append(footer, link, remove);
+      } else footer.append(node('small', 'hint', '随控制台提供'));
     }
     if (item.type === 'workflow') append(footer, actionButton(item.data.canvas ? '打开画布' : '加入工作流', () => item.data.canvas ? openWorkflow() : addWorkflowTool(item.data.id)));
     append(card, icon, copy, tags, footer); return card;
@@ -2490,7 +2500,10 @@ globalThis.ToolsCenter = (() => {
 
   async function removePlugin(item) {
     if (!confirm(`移除插件“${item.label}”？`)) return;
-    try { await api(`plugins/github/${encodeURIComponent(item.id)}`, 'DELETE'); await load(true); }
+    try {
+      await api(`plugins/github/${encodeURIComponent(item.id)}`, 'DELETE');
+      await load(true, window.PonyPluginBoard?.refresh());
+    }
     catch (error) { root.querySelector('#tools-status').textContent = `移除失败。${error.message}`; }
   }
 
@@ -2508,11 +2521,15 @@ globalThis.ToolsCenter = (() => {
     else notice('请打开可编辑的预测分析流程，并确认节点目录已加载且画布仍可添加节点。', true);
   }
 
-  async function load(force = false) {
+  async function load(force = false, pluginRead = null) {
     if (!root) return;
     if (loading && !force) return loading;
     const request = (async () => {
-      const requests = await Promise.allSettled([api('mcp'), api('plugins'), api('workflows/catalog'), api('settings')]);
+      const get = path => api(path, 'GET', undefined, AbortSignal.timeout(10000));
+      const requests = await Promise.allSettled([
+        get('mcp'), pluginRead || window.PonyPluginBoard?.catalog(true) || get('plugins'),
+        loadWorkflowCatalog(), get('settings')
+      ]);
       if (loading !== request) return;
       state.errors = {};
       const [mcp, plugins, catalog, settings] = requests;
@@ -6423,7 +6440,8 @@ globalThis.PonyPluginBoard=(()=>{
   async function load(force){
     if(cache&&!force)return cache;
     if(pending)return pending;
-    pending=api('plugins').then(body=>{cache=body;return body;}).finally(()=>{pending=null;});
+    pending=api('plugins','GET',undefined,AbortSignal.timeout(10000))
+      .then(body=>{cache=body;return body;}).finally(()=>{pending=null;});
     return pending;
   }
   const saved=()=>{try{return JSON.parse(localStorage.getItem(KEY))||{};}catch{return{};}};
@@ -6440,7 +6458,10 @@ globalThis.PonyPluginBoard=(()=>{
     const button=document.createElement('button');
     button.type='button';button.textContent='移除';
     button.setAttribute('aria-label',`移除插件 ${plugin.label}`);
-    button.onclick=()=>mutate(container,button,`plugins/github/${encodeURIComponent(plugin.id)}`,'DELETE',undefined,'插件已移除');
+    button.onclick=()=>{
+      if(confirm(`移除插件“${plugin.label}”？`))
+        mutate(container,button,`plugins/github/${encodeURIComponent(plugin.id)}`,'DELETE',undefined,'插件已移除');
+    };
     return button;
   }
 
@@ -6492,9 +6513,12 @@ globalThis.PonyPluginBoard=(()=>{
     if(kindForNode && plugin.available){
       const use=text(meta,'button','应用到流程');use.type='button';
       use.setAttribute('aria-label',`将${plugin.label}应用到流程`);
-      use.onclick=()=>{
+      use.onclick=async()=>{
+        const scope=AnalysisMode.capture(), dialog=container.closest('dialog');
+        await window.DesktopWorkbench?.ensureToolCatalog();
+        if(!AnalysisMode.current(scope) || !dialog.open)return;
         if(window.DesktopWorkbench?.useRenderer(kindForNode,plugin.id))container.closest('dialog').close();
-        else container.querySelector('.plugin-feedback').textContent='暂时无法应用，请检查工作流是否已加载及节点数量。';
+        else container.querySelector('.plugin-feedback').textContent='请打开可编辑的预测分析流程，并确认节点目录已加载且画布仍可添加节点。';
       };
     }
     foot.append(meta);node.append(main,foot);return node;
@@ -6522,10 +6546,12 @@ globalThis.PonyPluginBoard=(()=>{
 
   async function refresh(){
     if(pending)await pending.catch(()=>{});
+    cache=null;
     const body=await load(true);
     const hall=document.getElementById('plugin-board-hall');
     if(hall?.dataset.state==='ready')fill(hall,body);
     renderWorkspace?.(body);
+    return body;
   }
 
   function githubForm(container){
@@ -6611,7 +6637,7 @@ globalThis.PonyPluginBoard=(()=>{
   async function fillWorkflowTools(host,dialog){
     host.textContent='正在读取工作流工具…';
     try {
-      const catalog=await api('workflows/catalog');
+      const catalog=await window.ToolsCenter.loadWorkflowCatalog();
       host.replaceChildren();
       for (const [id,spec] of Object.entries(catalog.nodes.tool?.options||{})) {
         const tool=document.createElement('article');tool.className='plugin-tool-entry';
@@ -6621,9 +6647,12 @@ globalThis.PonyPluginBoard=(()=>{
         button.type='button';
         button.textContent='添加到画布';
         button.setAttribute('aria-label',`添加${spec.label}节点`);
-        button.onclick=()=>{
+        button.onclick=async()=>{
+          const scope=AnalysisMode.capture();
+          await window.DesktopWorkbench?.ensureToolCatalog();
+          if(!AnalysisMode.current(scope) || !dialog.open)return;
           if (window.DesktopWorkbench?.addBuiltinTool?.(id)) dialog.close();
-          else dialog.querySelector('.plugin-feedback').textContent='无法添加节点，请检查当前是否为可编辑流程及节点数量。';
+          else dialog.querySelector('.plugin-feedback').textContent='请打开可编辑的预测分析流程，并确认节点目录已加载且画布仍可添加节点。';
         };
         tool.append(copy,button);host.append(tool);
       }
@@ -6734,6 +6763,7 @@ globalThis.PonyPluginBoard=(()=>{
       dialog.showModal();
       const status=board.querySelector('.plugin-feedback');
       if(professional&&!cache)status.textContent='正在读取插件…';
+      if(!professional&&!cache)board.textContent='正在读取插件…';
       load().then(body=>{
         if(professional){renderWorkspace(body);status.textContent='';}
         else fill(board,body);
@@ -6744,6 +6774,9 @@ globalThis.PonyPluginBoard=(()=>{
         note.className='plugin-board-hint';
         note.textContent=`插件状态读取失败：${error.message}`;
         board.append(note);
+        const retry=text(board,'button','重试读取插件','btn tiny');
+        retry.type='button';
+        retry.onclick=()=>{dialog.close();button.click();};
       });
     };
   }
@@ -6768,7 +6801,7 @@ globalThis.PonyPluginBoard=(()=>{
     if(event.matches)requestAnimationFrame(install);
     else document.querySelector('.plugin-workspace[open]')?.close();
   });
-  return{install};
+  return{install, catalog:load, refresh};
 })();
 
 /* Articulated SVG office; backend state is never inferred from animation. */

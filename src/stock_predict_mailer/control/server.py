@@ -399,9 +399,8 @@ def make_server(root, port=8767, master_key=None, market=None):
                     elif method == "POST" and parts[2:] == ["preview"]:
                         body = self.body()
                         raw = body.get("request")
-                        settings = store.settings()
-                        if isinstance(raw, dict):
-                            settings = engine.execution_settings(settings, raw.get("model_id"), raw.get("tools"))
+                        choices = raw if isinstance(raw, dict) else {}
+                        settings = engine.execution_settings(store.settings(), choices.get("model_id"), choices.get("tools"))
                         spec = freeze(body.get("workflow"), engine, settings)
                         if isinstance(raw, dict) and not spec.get("variables"):
                             owner = engine.memory.owner(self.headers.get("X-Memory-Key", "")) if raw.get("conversation_id") is not None else None

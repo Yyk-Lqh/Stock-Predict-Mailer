@@ -166,9 +166,6 @@ def validate_node(item, engine, settings, dataflow):
             graph_error("工具须为已授权的服务 ID:工具名", key)
         if enabled and not (dataflow and kind == "tool" and binding == workflow_stock.TOOL):
             check_tool(engine, binding, settings, key)
-    elif kind == "retrieval" and enabled:
-        for binding in settings["agents"]["main"]["tools"]:
-            check_tool(engine, binding, settings, key)
     if kind == "analysis":
         instruction, tools = config.get("instruction", ""), config.get("tools", [])
         if not isinstance(instruction, str) or len(instruction) > 2000:
@@ -281,7 +278,7 @@ def check_tool(engine, binding, settings, node):
     if binding not in settings["agents"]["main"]["tools"]:
         raise ServiceError("PERMISSION_DENIED", f"{node} · 主 Agent 未获此 MCP 工具授权")
     profile = profile_for(engine, "mcp", sid, node)
-    if not profile["enabled"] or name not in profile["allowed_tools"] or profile["effects"].get(name) != "read":
+    if not workflow_tools.can_read_mcp(profile, name):
         raise ServiceError("PERMISSION_DENIED", f"{node} · MCP 工具必须启用并授权为只读")
 
 
@@ -329,7 +326,7 @@ def bindings(engine, graph, settings):
             reference = config["binding"].split(":", 1)[0]
             groups["mcp"][reference] = identity(profile_for(engine, "mcp", reference, key))
         elif data["type"] == "retrieval":
-            for binding in ([config["binding"]] if "binding" in config else main["tools"]):
+            for binding in ([config["binding"]] if "binding" in config else workflow_tools.authorized_mcp(engine.store, main["tools"])):
                 reference = binding.split(":", 1)[0]
                 groups["mcp"][reference] = identity(profile_for(engine, "mcp", reference, key))
         elif data["type"] == "http":

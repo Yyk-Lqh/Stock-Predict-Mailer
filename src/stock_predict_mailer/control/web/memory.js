@@ -2263,7 +2263,7 @@ globalThis.ToolsCenter = (() => {
   }
 
   function buildCustomDialog(existing = null) {
-    const dialog = dialogShell(existing ? '编辑自定义工具' : '创建自定义工具', '粘贴 OpenAPI 或 Swagger Schema，将接口整理成可复用工具。', 'custom');
+    const dialog = dialogShell(existing ? '编辑自定义工具' : '创建自定义工具', '保存 OpenAPI 或 Swagger 接口摘要供查阅。', 'custom');
     const form = node('form', 'tools-dialog-form'); form.noValidate = true;
     const name = input('text', '例如：公司天气服务', existing?.name || ''); name.required = true;
     const icon = node('select', 'tools-input'); [['spark', '✦ 星标'], ['chart', '◒ 图表'], ['database', '▦ 数据'], ['globe', '◎ 网络']].forEach(([value, label]) => icon.add(new Option(label, value))); icon.value = existing?.icon || 'spark';
@@ -2283,7 +2283,7 @@ globalThis.ToolsCenter = (() => {
     const importRow = node('div', 'tools-inline-fields'); append(importRow, importUrl, importButton); append(basic, field('从 URL 导入', importRow));
     const exampleRow = node('div', 'tools-inline-fields'); const fillExample = node('button', 'tools-outline-button', '填入示例'); fillExample.type = 'button'; append(exampleRow, example, fillExample); append(basic, field('快速开始', exampleRow));
     const details = node('section', 'tools-form-section');
-    append(details, node('h3', '', '工具预览'), preview, node('p', 'tools-field-hint', '解析结果只展示名称、描述、方法和路径。保存后可在工具中心加入工作流。'));
+    append(details, node('h3', '', '接口预览'), preview, node('p', 'tools-field-hint', '摘要保存在此浏览器。分析可调用的外部工具通过 MCP 连接。'));
     const policy = node('section', 'tools-form-section');
     append(policy, node('h3', '', '权限和说明'), field('鉴权方式', auth), field('标签', tags), field('隐私协议', privacy), field('自定义免责声明', disclaimer));
     const customStatus = statusLine();
@@ -2425,8 +2425,17 @@ globalThis.ToolsCenter = (() => {
 
   function records() {
     const result = [];
-    for (const item of state.mcp) result.push({type: 'mcp', id: item.id, label: item.name, description: item.transport === 'stdio' ? '本地 stdio 服务' : item.url, tags: ['MCP', item.enabled ? '已启用' : '已停用'], status: item.enabled ? '已启用' : '已停用', data: item});
-    for (const item of state.custom) result.push({type: 'custom', id: item.id, label: item.name, description: `${item.tools.length} 个 OpenAPI 工具 · ${item.schemaTitle}`, tags: ['自定义', ...(item.tags || [])], status: '本地工具', data: item});
+    for (const item of state.mcp) {
+      const grants = item.allowed_tools.filter(name => item.effects?.[name] === 'read');
+      const assigned = state.settings?.agents?.main?.tools;
+      const ready = item.enabled ? grants.filter(name => assigned?.includes(item.id + ':' + name)).length : 0;
+      const usage = state.errors.mcp || state.errors.settings || !assigned ? '工具配置待确认' :
+        `${grants.length} 个只读授权 · ${ready} 个可用于分析`;
+      const endpoint = item.transport === 'stdio' ? '本地 stdio 服务' : item.url;
+      result.push({type: 'mcp', id: item.id, label: item.name, description: `${endpoint} · ${usage}`,
+        tags: ['MCP', item.enabled ? '已启用' : '已停用'], status: item.enabled ? '已启用' : '已停用', data: item});
+    }
+    for (const item of state.custom) result.push({type: 'custom', id: item.id, label: item.name, description: `${item.tools.length} 个 OpenAPI 接口 · ${item.schemaTitle}`, tags: ['自定义', ...(item.tags || [])], status: '本地摘要', data: item});
     for (const item of state.plugins) result.push({type: 'plugin', id: item.id, label: item.label, description: item.capabilities?.join(' · ') || '插件能力', tags: ['插件', item.kind || '扩展'], status: item.available ? '可用' : '缺依赖', data: item});
     const options = state.catalog?.nodes?.tool?.options || {};
     for (const [id, item] of Object.entries(options)) result.push({type: 'workflow', id: `workflow-tool-${id}`, label: item.label, description: item.detail, tags: ['工作流', '内置工具'], status: '可加入流程', data: {id, ...item}});
@@ -2465,7 +2474,12 @@ globalThis.ToolsCenter = (() => {
     const copy = node('div', 'tools-resource-copy'); append(copy, heading, node('p', '', item.description));
     const tags = node('div', 'tools-card-tags'); for (const tag of item.tags || []) tags.append(node('span', '', tag));
     const footer = node('footer', 'tools-resource-footer');
-    if (item.type === 'mcp') append(footer, actionButton('编辑', () => open('mcp', item.data)), actionButton('测试与发现', () => inspectMcp(item.data)), actionButton(item.data.enabled ? '停用' : '启用', () => toggleMcp(item.data)), actionButton('删除', () => removeMcp(item.data), 'tools-card-button tools-card-button-danger'));
+    if (item.type === 'mcp') {
+      append(footer, actionButton('编辑', () => open('mcp', item.data)), actionButton('测试与发现', () => inspectMcp(item.data)),
+        actionButton('主 Agent 授权', () => window.ConsoleNavigation.navigate('settings', {panel: 'roles'})),
+        actionButton(item.data.enabled ? '停用' : '启用', () => toggleMcp(item.data)),
+        actionButton('删除', () => removeMcp(item.data), 'tools-card-button tools-card-button-danger'));
+    }
     if (item.type === 'custom') append(footer, actionButton('编辑', () => open('custom', {...item.data, schemaDraft: editableSchema(item.data)})), actionButton('删除', () => removeCustom(item.data), 'tools-card-button tools-card-button-danger'));
     if (item.type === 'plugin') {
       if (item.data.github_url) {

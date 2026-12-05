@@ -188,7 +188,7 @@ window.ConsoleNavigation = (() => {
   }
   function commit(value, replace = false, panel = null) {
     const hasSection = value === 'personalization' && panel !== defaultPersonalPanel ||
-      value === 'settings' && panel === 'memory';
+      value === 'settings' && panel === 'memory' || value === 'overview' && panel !== 'start';
     const section = hasSection && panel ? '/' + panel : '';
     const nextHash = '#' + value + section, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
     const prior = history.state;
@@ -226,6 +226,7 @@ window.ConsoleNavigation = (() => {
     let activePanel = null;
     if (value === 'settings') activePanel = window.SettingsNavigation.resolve(panel);
     if (value === 'personalization') activePanel = personalPanels.has(panel) ? panel : defaultPersonalPanel;
+    if (value === 'overview') activePanel = window.ConsoleGuide.resolve(panel);
     const shouldFocus = focus || drawerOpen();
     applying = true;
     try {
@@ -235,6 +236,7 @@ window.ConsoleNavigation = (() => {
       }
       if (value === 'analysis' || surface) window.WorkflowChat?.navigate(surface || 'canvas');
       commit(value, replace, activePanel);
+      if (value === 'overview') window.ConsoleGuide.showChapter(activePanel);
       showView(surface ? 'analysis' : value);
       if (value === 'settings') showPanel(activePanel);
       if (value === 'personalization') showPersonalPanel(activePanel);
@@ -247,8 +249,9 @@ window.ConsoleNavigation = (() => {
     const shouldFocus = drawerOpen();
     setDrawer(false);
     if (name === 'analysis') window.WorkflowChat?.navigate('canvas');
-    const panel = name === 'personalization' ? defaultPersonalPanel : null;
-    if (panel) showPersonalPanel(panel);
+    const panel = name === 'personalization' ? defaultPersonalPanel : name === 'overview' ? 'start' : null;
+    if (name === 'personalization') showPersonalPanel(panel);
+    if (name === 'overview') window.ConsoleGuide.showChapter(panel);
     commit(name, false, panel);
     if (shouldFocus) focusPage(name);
   }
@@ -256,13 +259,14 @@ window.ConsoleNavigation = (() => {
     const hash = location.hash.slice(1);
     const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization', 'settings/memory': 'memory'};
     const personal = /^personalization(?:\/([^/]+))?$/.exec(hash);
+    const guide = /^overview(?:\/([^/]+))?$/.exec(hash);
     const saved = history.state;
     const {workspace, owner} = AnalysisMode.capture();
     const state = !saved?.workspace || saved.workspace === workspace && saved.owner === owner ? saved : null;
     const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
-    const value = personal ? 'personalization' : Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
+    const value = personal ? 'personalization' : guide ? 'overview' : Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
       pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial || 'analysis';
-    const panel = personal ? personal[1] : {models: 'models', collab: 'settings'}[hash] || state?.panel;
+    const panel = personal ? personal[1] : guide ? guide[1] : {models: 'models', collab: 'settings'}[hash] || state?.panel;
     ready = true;
     navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, replace: true});
   }
@@ -288,7 +292,7 @@ window.ConsoleNavigation = (() => {
       if (mode === AnalysisMode.active()) { if (drawerOpen()) setDrawer(false, true); return; }
       const value = onAnalysis && mode === 'professional' ? workflowRoutes[window.WorkflowChat.surface()] :
         onAnalysis ? 'analysis' : route || 'analysis';
-      navigate(value, {analysisMode: mode, panel: value === 'personalization' ? history.state?.panel : undefined});
+      navigate(value, {analysisMode: mode, panel: value === 'personalization' || value === 'overview' ? history.state?.panel : undefined});
     };
   }
   setDrawer(false);
@@ -302,7 +306,7 @@ window.ConsoleNavigation = (() => {
       if (!ready) return;
       const surface = AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : 'analysis';
       const page = route === 'analysis' || Object.hasOwn(surfaces, route) ? surface || 'analysis' : route;
-      navigate(page, {replace:true, panel: page === 'personalization' ? history.state?.panel : undefined});
+      navigate(page, {replace:true, panel: page === 'personalization' || page === 'overview' ? history.state?.panel : undefined});
     },
     workflowChanged(surface) { if (!applying && ready) commit(workflowRoutes[surface]); },
     panelChanged(panel) {
@@ -18176,105 +18180,168 @@ window.WorkflowChat = (() => {
     downloadResearchReport, showCanvas:() => setSurface('canvas'), showDirectory};
 })();
 
-/* The guide shows the same configuration, tasks and entry points as the console. */
+/* Guide chapters are readable while their optional status requests are loading. */
 window.ConsoleGuide = (() => {
-  let request = 0, owner, loading = false, configError, knowledge, taskError, tasks = [];
-  const model = () => profiles.find(profile => profile.id === settings?.default_model_id);
-  const modelReady = () => Boolean(model()?.enabled && modelConfigured(model()));
-  const configured = () => Boolean(settings && !configError);
+  const root = document.querySelector?.('[data-view-pane="overview"]');
+  const chapters = new Map(Array.from(root?.querySelectorAll('[data-guide-chapter]') || [],
+    chapter => [chapter.dataset.guideChapter, chapter]));
+  const positions = new Map();
   const guideVisible = () => document.body.dataset.view === 'overview';
   const normal = () => window.DesktopWorkbench.setMode('hall');
-  const route = (view, panel) => { showView(view); if(panel)showPanel(panel); };
-  function modelSettings() {
-    const selected=model();
-    if(selected?.enabled&&!modelConfigured(selected)){route('settings','models');editModel(selected);}
-    else if(profiles.some(profile=>profile.enabled&&modelConfigured(profile))) route('settings','settings');
-    else route('settings','models');
+  const route = (view, panel, analysisMode) =>
+    window.ConsoleNavigation.navigate(view, {panel, analysisMode, focus: true});
+  const resolve = id => chapters.has(id) ? id : 'start';
+  let active = 'start', scope, controller, retrying = false;
+  let configuration = {}, recent = {};
+  const model = () => {
+    const defaults = configuration.data?.settings;
+    const id = AnalysisMode.read('model', 'standard') || defaults?.agents.main.model_id || defaults?.default_model_id;
+    return configuration.data?.models.find(profile => profile.id === id);
+  };
+  function records(tab, mode, task) {
+    route('records', undefined, mode);
+    if (mode) window.DesktopRecords.useRange(mode);
+    if (task) window.DesktopRecords.openDetail(task);
+    else if (tab === 'forecasts') window.DesktopRecords.selectTab(tab);
+    else window.DesktopRecords.returnToTasks();
   }
-  function records(tab='tasks') { showView('records');window.DesktopRecords.selectTab(tab); }
-  const professional = chat => window.ConsoleNavigation.navigate(chat ? 'workflow-chat' : 'workflow-catalog');
   function draftReady() {
-    const active=AnalysisMode.active()==='standard';
-    const cid=active?$('conversation-id').value:AnalysisMode.read('position','standard')?.conversation;
-    const draft=active?draftSnapshot():AnalysisMode.read(draftKey(cid || ''),'standard');
-    return {existing:Boolean(draft?.form?.['p-subject']||draft?.message||draft?.constraints||draft?.facts?.length),
-      prediction:Boolean(draft?.form?.['p-subject']&&Date.parse(draft.form['p-valid-until'])>Date.now())};
+    const current = AnalysisMode.active() === 'standard';
+    const cid = AnalysisMode.read('position', 'standard')?.conversation;
+    const draft = current ? draftSnapshot() : AnalysisMode.read(draftKey(cid || ''), 'standard');
+    return Boolean(draft?.form?.['p-subject'] || draft?.message || draft?.constraints || draft?.facts?.length || draft?.numeric);
   }
   function render() {
-    if(owner!==memoryKey){owner=memoryKey;tasks=[];knowledge=null;taskError=null;}
-    const defaultModel=model(), ready=configured()&&modelReady();
-    $('guide-readiness').textContent=ready?`可开始分析 · 默认模型 ${defaultModel.name}`:configured()
-      ? defaultModel?(defaultModel.enabled?'默认模型缺少报价，请补全模型配置。':'默认模型已停用，请选择已启用的模型。'):'先选择默认模型，再开始分析。'
-      : loading?'正在读取运行配置…':'运行配置暂未读取。';
-    $('guide-retry').hidden=!(configError||taskError||knowledge?.error);
-    $('start-analysis').textContent=configured()&&!ready?'配置分析模型':'开始一次分析';
-    const draft=draftReady(), latest=tasks[0], finished=tasks.find(task=>task.status.state==='completed');
-    const pro=tasks.find(task=>taskMode(task)==='professional');
-    const taskLine=latest?`${taskBrief(latest).subject || latest.metadata?.workflow?.flow?.name || '分析任务'} · ${TASK_STATE[latest.status.state]||latest.status.state} · ${shortTime(latest.status.timestamp)}`
-      : taskError?'任务状态暂未读取。':loading?'正在读取任务状态…':'提交后，在任务详情查看进度、报告、证据与失败原因。';
-    const steps=[
-      ['检查运行配置', ready?'默认模型可用。知识库、工具和邮件可按需配置。':'启用模型后，在「默认参数」中选择默认模型。', ready,
-        [['模型服务',()=>route('settings','models')],['默认参数',()=>route('settings','settings')]]],
-      ['在普通模式提供预测与问题',draft.prediction?'预测草稿已就绪，可以继续补充问题或约束。':'填写或导入上游预测，再输入问题与约束。示例使用合成数据。',draft.prediction,
-        [[draft.existing?'继续普通模式草稿':'打开分析工作台',async()=>{await normal();if(guideVisible())showView('analysis');}]]],
-      ['在专业模式编排并运行流程',pro?'已有专业模式运行记录。':'在画布新建或打开流程，保存并校验后，在流程对话中选择该流程并提交。',Boolean(pro),
-        [['打开画布',()=>professional(false)],['打开流程对话',()=>professional(true)]]],
-      ['查看执行与结果',taskLine,Boolean(finished),
-        [['任务记录',()=>records()],...(latest?[['查看最近任务',()=>window.DesktopRecords.openDetail(latest)]]:[]),
-          ['预测归档',()=>records('forecasts')],['邮件设置',()=>route('settings','delivery')]]],
-    ];
-    $('steps-count').textContent=`${steps.filter(step=>step[2]).length} / ${steps.length} 已完成`;
-    const host=$('steps'); host.replaceChildren();
-    steps.forEach(([title,detail,done,actions], index)=>{
-      const row=document.createElement('li');host.append(row);
-      if(done)row.dataset.done='true';
-      text(row,'span',done?'✓':String(index+1),'mark').setAttribute('aria-hidden','true');
-      const body=text(row,'div','','body');text(body,'b',title);text(body,'span',detail,'meta');
-      const links=text(row,'div','','go actions');
-      for(const [label,callback]of actions)links.append(action(label,callback));
-    });
-    const tools=servers.reduce((total,item)=>total+(item.enabled===false?0:item.allowed_tools.length),0);
-    const mail=settings?.mail;
-    const mailLabel={file:'本地文件模拟',smtp:'SMTP',mcp:'MCP 邮件工具'}[mail?.transport];
-    const vitals=$('vitals');vitals.replaceChildren();
-    const unavailable=loading?'正在读取…':'暂未读取';
-    for(const [title,value,type,callback]of [
-      ['默认模型',configured()?(defaultModel?defaultModel.name+(defaultModel.enabled?' · 已启用':' · 已停用'):'未选择'):unavailable,'必需',modelSettings],
-      ['知识库',knowledge?.data?`${knowledge.data.counts.ready||0} 份可检索 · ${knowledge.data.waiting||0} 份待处理`:unavailable,'可选',()=>route('knowledge')],
-      ['工具中心',configured()?`${tools} 个已授权工具`:unavailable,'可选',()=>route('tools')],
-      ['邮件',configured()?`${mailLabel} · ${mail.recipient_allowlist.length} 个授权地址`:unavailable,'可选',
-        ()=>route('settings','delivery')],
-    ]){
-      const row=text(vitals,'div','','vital');
-      text(row,'span',title,'label');text(row,'span',value,'value');
-      const cell=text(row,'div',type,'flag');cell.append(action('打开',callback));
-      cell.lastChild.setAttribute('aria-label','打开'+title);
+    if (!guideVisible()) return;
+    const current = AnalysisMode.sameOwner(scope);
+    const status = current ? configuration.status : 'loading';
+    const selected = current && model();
+    let message = '正在读取模型配置…';
+    if (status === 'failed') message = '模型配置读取失败，可重新读取状态。';
+    if (status === 'ready') {
+      message = !selected ? '尚未选择普通模式的模型。可配置默认模型或使用离线示例。' :
+        !selected.enabled ? selected.name + ' 已停用，请选用启用的模型。' :
+        !modelConfigured(selected) ? selected.name + ' 缺少价格配置，请在模型服务补齐。' :
+        '模型配置齐备 · ' + selected.name + '。外部连接结果以「测试连接」为准。';
     }
+    $('guide-readiness').textContent = message;
+    $('guide-draft').textContent = !AnalysisMode.capture().owner ? '本机身份暂未就绪。' :
+      draftReady() ? '有保留的资料或问题。打开工作台核对，发送时会重新校验。' :
+        '当前没有已填写的资料。可用示例或在工作台填写。';
+    const task = current && recent.data;
+    const taskStatus = current ? recent.status : 'loading';
+    let taskLine = '正在读取普通模式任务…';
+    if (taskStatus === 'failed') taskLine = '普通模式任务读取失败，可重新读取状态。';
+    if (taskStatus === 'unavailable') taskLine = '本机身份暂未就绪，请刷新控制台。';
+    if (taskStatus === 'ready') taskLine = '暂无普通模式任务。';
+    if (task) {
+      const state = task.status.state, result = task.artifacts?.[0]?.parts?.[0]?.data?.analysis;
+      const detail = state === 'completed' ? (result ? (result.status === 'degraded' ? '报告可查看 · 分析已降级' : '报告可查看') : '当前无可读报告') : '';
+      taskLine = [taskBrief(task).subject || '分析任务', TASK_STATE[state] || state, detail].filter(Boolean).join(' · ');
+    }
+    $('guide-task').textContent = taskLine;
+    $('guide-retry').hidden = !current || !retrying && ![status, taskStatus].includes('failed');
+    $('guide-recent').hidden = !task;
   }
   async function load() {
-    const generation=++request, context=AnalysisMode.capture();
-    loading=true;render();
-    const [config,recent,kb]=await Promise.allSettled([
-      refresh(),api('tasks?order=desc&limit=30','GET',undefined,undefined,{key:context.key}),
-      api('knowledge/queue','GET',undefined,undefined,{key:context.key,knowledgeScope:window.KnowledgeUI?.scope()||'local'}),
-    ]);
-    if(generation!==request||context.key!==memoryKey)return;
-    loading=false;configError=config.status==='rejected';taskError=recent.status==='rejected';
-    if(!taskError)tasks=recent.value.items.filter(topLevel);
-    knowledge=kb.status==='fulfilled'?{data:kb.value}:{error:true};
-    if(guideVisible())render();
+    if (active !== 'start') return;
+    controller?.abort();
+    const request = new AbortController(), context = AnalysisMode.capture();
+    scope = context;
+    controller = request;
+    configuration = {status: 'loading'};
+    recent = {status: context.key ? 'loading' : 'unavailable'};
+    render();
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
+    const get = (path, context) => api(path, 'GET', undefined, signal, context);
+    const record = async (promise, apply) => {
+      let result;
+      try { result = {status: 'ready', data: await promise}; }
+      catch (_) { result = {status: 'failed'}; }
+      if (controller !== request || !AnalysisMode.sameOwner(context)) return;
+      apply(result);
+      render();
+    };
+    const reads = [record(Promise.all([get('models', context), get('settings', context)])
+      .then(([models, settings]) => ({models, settings})), value => { configuration = value; })];
+    if (context.key) reads.push(record(get('tasks/records?limit=1', {...context, mode: 'standard'})
+      .then(page => page.items[0]), value => { recent = value; }));
+    await Promise.all(reads);
   }
-  $('guide-retry').onclick=load;
-  $('start-analysis').onclick=async()=>{
-    if(configured()&&!modelReady())return modelSettings();
-    await normal();if(guideVisible())showView('analysis');
+  function showChapter(id) {
+    const next = resolve(id);
+    if (guideVisible() && next !== active) remember();
+    active = next;
+    for (const [key, chapter] of chapters) chapter.hidden = key !== active;
+    for (const link of root.querySelectorAll('.guide-index [data-guide-topic]')) {
+      if (link.dataset.guideTopic === active) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    }
+    $('guide-topic').value = active;
+    const top = positions.get(next);
+    if (top) requestAnimationFrame(() => {
+      if (guideVisible() && active === next) scrollTo({top, behavior: 'instant'});
+    });
+  }
+  function remember() { positions.set(active, scrollY); }
+  function choose(id) {
+    positions.delete(resolve(id));
+    window.ConsoleNavigation.navigate('overview', {panel: id});
+    chapters.get(active)?.querySelector('h2').focus({preventScroll: true});
+  }
+  if (root) {
+    for (const group of root.querySelectorAll('[data-guide-group]')) {
+      const options = document.createElement('optgroup');
+      options.label = group.dataset.guideGroup;
+      for (const link of group.querySelectorAll('a')) options.append(new Option(link.textContent, link.dataset.guideTopic));
+      $('guide-topic').append(options);
+    }
+    $('guide-topic').onchange = event => choose(event.target.value);
+    root.addEventListener('click', event => {
+      const link = event.target.closest('[data-guide-topic]');
+      if (link && !event.button && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        choose(link.dataset.guideTopic);
+      }
+      const button = event.target.closest('[data-guide-route]');
+      if (!button) return;
+      const {guideRoute: view, guidePanel: panel, guideMode: mode} = button.dataset;
+      if (view === 'records') records(panel, mode);
+      else {
+        route(view, panel, mode);
+        if (view === 'tools' && panel === 'mcp') document.querySelector('[data-tools-tab="mcp"]').click();
+      }
+    });
+  }
+  $('guide-retry').onclick = async () => {
+    const button = $('guide-retry');
+    if (retrying) return;
+    retrying = true;
+    button.setAttribute('aria-busy', 'true');
+    try {
+      await load();
+      if (document.activeElement === button && ![configuration.status, recent.status].includes('failed'))
+        $('guide-readiness').focus({preventScroll: true});
+    } finally {
+      retrying = false;
+      button.removeAttribute('aria-busy');
+      render();
+    }
   };
+  $('guide-model').onclick = () => {
+    const profile = model(), anyReady = configuration.data?.models.some(item => item.enabled && modelConfigured(item));
+    route('settings', !profile && anyReady ? 'settings' : 'models');
+  };
+  $('guide-recent').onclick = () => {
+    if (AnalysisMode.sameOwner(scope) && recent.data) records('tasks', 'standard', recent.data);
+  };
+  $('start-analysis').onclick = () => route('analysis', undefined, 'standard');
   $('try-sample').onclick=async()=>{
     const button=$('try-sample');
     if(button.disabled)return;
     const fromGuide=guideVisible();
     if(!fromGuide&&document.body.dataset.view!=='analysis')return;
-    if(fromGuide&&draftReady().existing&&!confirm('保留当前普通模式草稿，并另开一个示例会话？'))return;
+    if(fromGuide&&draftReady()&&!confirm('保留当前普通模式草稿，并另开一个示例会话？'))return;
     const current=profiles.find(item=>item.enabled&&item.id===AnalysisMode.model());
     if(!fromGuide&&(window.AnalysisInput.currentPrediction()?.subject||current&&current.provider!=='mock')&&
       !confirm('准备示例会为当前模式选择 Mock 模型，并替换本轮预测与事实。当前问题会保留。继续？'))return;
@@ -18302,10 +18369,10 @@ window.ConsoleGuide = (() => {
     }catch(error){notice(error.message,true);}
     finally{button.disabled=false;}
   };
-  return {load,render,task(value){
-    if(owner!==memoryKey)return;
-    tasks=[value,...tasks.filter(task=>task.id!==value.id)];
-    if(guideVisible())render();
+  return {load, render, resolve, showChapter, remember, task(value) {
+    if (!AnalysisMode.sameOwner(scope) || !topLevel(value) || taskMode(value) !== 'standard') return;
+    recent = {status: 'ready', data: value};
+    render();
   }};
 })();
 

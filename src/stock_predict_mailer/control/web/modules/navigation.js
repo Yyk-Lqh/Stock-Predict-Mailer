@@ -121,7 +121,7 @@ window.ConsoleNavigation = (() => {
   }
   function commit(value, replace = false, panel = null) {
     const hasSection = value === 'personalization' && panel !== defaultPersonalPanel ||
-      value === 'settings' && panel === 'memory';
+      value === 'settings' && panel === 'memory' || value === 'overview' && panel !== 'start';
     const section = hasSection && panel ? '/' + panel : '';
     const nextHash = '#' + value + section, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
     const prior = history.state;
@@ -159,6 +159,7 @@ window.ConsoleNavigation = (() => {
     let activePanel = null;
     if (value === 'settings') activePanel = window.SettingsNavigation.resolve(panel);
     if (value === 'personalization') activePanel = personalPanels.has(panel) ? panel : defaultPersonalPanel;
+    if (value === 'overview') activePanel = window.ConsoleGuide.resolve(panel);
     const shouldFocus = focus || drawerOpen();
     applying = true;
     try {
@@ -168,6 +169,7 @@ window.ConsoleNavigation = (() => {
       }
       if (value === 'analysis' || surface) window.WorkflowChat?.navigate(surface || 'canvas');
       commit(value, replace, activePanel);
+      if (value === 'overview') window.ConsoleGuide.showChapter(activePanel);
       showView(surface ? 'analysis' : value);
       if (value === 'settings') showPanel(activePanel);
       if (value === 'personalization') showPersonalPanel(activePanel);
@@ -180,8 +182,9 @@ window.ConsoleNavigation = (() => {
     const shouldFocus = drawerOpen();
     setDrawer(false);
     if (name === 'analysis') window.WorkflowChat?.navigate('canvas');
-    const panel = name === 'personalization' ? defaultPersonalPanel : null;
-    if (panel) showPersonalPanel(panel);
+    const panel = name === 'personalization' ? defaultPersonalPanel : name === 'overview' ? 'start' : null;
+    if (name === 'personalization') showPersonalPanel(panel);
+    if (name === 'overview') window.ConsoleGuide.showChapter(panel);
     commit(name, false, panel);
     if (shouldFocus) focusPage(name);
   }
@@ -189,13 +192,14 @@ window.ConsoleNavigation = (() => {
     const hash = location.hash.slice(1);
     const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization', 'settings/memory': 'memory'};
     const personal = /^personalization(?:\/([^/]+))?$/.exec(hash);
+    const guide = /^overview(?:\/([^/]+))?$/.exec(hash);
     const saved = history.state;
     const {workspace, owner} = AnalysisMode.capture();
     const state = !saved?.workspace || saved.workspace === workspace && saved.owner === owner ? saved : null;
     const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
-    const value = personal ? 'personalization' : Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
+    const value = personal ? 'personalization' : guide ? 'overview' : Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
       pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial || 'analysis';
-    const panel = personal ? personal[1] : {models: 'models', collab: 'settings'}[hash] || state?.panel;
+    const panel = personal ? personal[1] : guide ? guide[1] : {models: 'models', collab: 'settings'}[hash] || state?.panel;
     ready = true;
     navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, replace: true});
   }
@@ -221,7 +225,7 @@ window.ConsoleNavigation = (() => {
       if (mode === AnalysisMode.active()) { if (drawerOpen()) setDrawer(false, true); return; }
       const value = onAnalysis && mode === 'professional' ? workflowRoutes[window.WorkflowChat.surface()] :
         onAnalysis ? 'analysis' : route || 'analysis';
-      navigate(value, {analysisMode: mode, panel: value === 'personalization' ? history.state?.panel : undefined});
+      navigate(value, {analysisMode: mode, panel: value === 'personalization' || value === 'overview' ? history.state?.panel : undefined});
     };
   }
   setDrawer(false);
@@ -235,7 +239,7 @@ window.ConsoleNavigation = (() => {
       if (!ready) return;
       const surface = AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : 'analysis';
       const page = route === 'analysis' || Object.hasOwn(surfaces, route) ? surface || 'analysis' : route;
-      navigate(page, {replace:true, panel: page === 'personalization' ? history.state?.panel : undefined});
+      navigate(page, {replace:true, panel: page === 'personalization' || page === 'overview' ? history.state?.panel : undefined});
     },
     workflowChanged(surface) { if (!applying && ready) commit(workflowRoutes[surface]); },
     panelChanged(panel) {

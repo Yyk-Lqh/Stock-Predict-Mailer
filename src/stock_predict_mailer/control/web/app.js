@@ -434,6 +434,7 @@ const fmt = value => {
 function showView(name) {
   AccountMenu.close();
   const previous = document.body.dataset.view;
+  if (previous === 'overview' && name !== previous) window.ConsoleGuide?.remember();
   if (previous === 'records' && name !== previous) window.DesktopRecords?.remember();
   if (previous === 'settings' && name !== previous) window.SettingsNavigation?.clearSearch();
   document.querySelectorAll('[data-view-pane]').forEach(el => { el.hidden = el.dataset.viewPane !== name; });

@@ -201,10 +201,7 @@ const AnalysisMode = (() => {
   function capture() { return {workspace, owner, mode, epoch, key:memoryKey, knowledgeScope:window.KnowledgeUI?.taskScope() || 'local'}; }
   const current = token => sameOwner(token) && token.mode === mode && token.epoch === epoch;
   const model = () => read('model') || settings?.agents?.main?.model_id || settings?.default_model_id;
-  const tools = () => {
-    const allowed = settings?.agents?.main?.tools || [];
-    return (read('tools') || allowed).filter(tool => allowed.includes(tool));
-  };
+  const tools = () => window.ToolsCenter.activeTools(read('tools'));
   return {read, write, configure, setIdentity, importLegacy, activate, capture, sameOwner, current, model, tools,
     active: () => mode, workspaceId: () => workspace, canImportLegacy: () => legacy};
 })();

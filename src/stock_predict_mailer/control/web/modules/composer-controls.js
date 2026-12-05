@@ -86,19 +86,31 @@ window.ComposerControls = (() => {
       const group = document.createElement('fieldset');
       text(group, 'legend', '本模式的上下文工具');
       const chosen = new Set(AnalysisMode.tools());
+      const fields = new Map();
       for (const binding of authorized) {
-        const [id, name] = binding.split(':', 2);
+        const access = window.ToolsCenter.toolAccess(binding);
         const label = document.createElement('label'); label.className = 'check';
         const field = document.createElement('input'); field.type = 'checkbox'; field.checked = chosen.has(binding);
+        field.disabled = Boolean(access.reason);
+        fields.set(binding, field);
         field.onchange = () => {
           if (field.checked) chosen.add(binding); else chosen.delete(binding);
           AnalysisMode.write('tools', [...chosen]);
         };
-        label.append(field, document.createTextNode(`${servers.find(server => server.id === id)?.name || id} · ${name}`));
+        label.append(field, document.createTextNode([access.label, access.reason].filter(Boolean).join(' · ')));
         group.append(label);
       }
       host.append(group);
+      row('恢复主 Agent 默认工具', () => {
+        AnalysisMode.write('tools', null);
+        chosen.clear();
+        for (const binding of AnalysisMode.tools()) chosen.add(binding);
+        for (const [binding, field] of fields) field.checked = chosen.has(binding);
+      }, false, host);
+    } else {
+      text(host, 'p', '主 Agent 尚未配置只读工具。请先发现工具、保存只读授权，再加入主 Agent 的读取工具。', 'hint');
     }
+    row('配置主 Agent 读取工具…', () => {close();settingsPage('roles');}, false, host);
     row('管理工具中心…',()=>{close();showView('tools');},false,host);
   }
   function categories() {

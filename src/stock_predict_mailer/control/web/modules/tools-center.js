@@ -4,6 +4,31 @@ globalThis.ToolsCenter = (() => {
   const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'options', 'head'];
   const TABS = {all: '工具', custom: '自定义', workflow: '工作流', mcp: 'MCP', plugin: '插件'};
   const state = {mcp: [], plugins: [], catalog: null, settings: null, custom: [], errors: {}, loaded: false};
+  const reads = new Map();
+  function readCatalog(path) {
+    if (reads.has(path)) return reads.get(path);
+    const request = api(path, 'GET', undefined, AbortSignal.timeout(10000))
+      .finally(() => { if (reads.get(path) === request) reads.delete(path); });
+    reads.set(path, request);
+    return request;
+  }
+  const loadMcpChoices = () => readCatalog('workflows/tools/mcp');
+  const loadWorkflowCatalog = () => readCatalog('workflows/catalog');
+
+  function toolAccess(binding, services = servers) {
+    const separator = binding.indexOf(':');
+    const id = binding.slice(0, separator), name = binding.slice(separator + 1);
+    const profile = services.find(server => server.id === id);
+    const label = `${profile?.name || id} · ${name}`;
+    const reason = !profile ? '服务已移除' : !profile.enabled ? '服务已停用' :
+      !profile.allowed_tools.includes(name) || profile.effects?.[name] !== 'read' ? '缺少只读授权' : '';
+    return {label, reason};
+  }
+
+  function activeTools(selected) {
+    const granted = settings?.agents?.main?.tools || [];
+    return (selected ?? granted).filter(tool => granted.includes(tool) && !toolAccess(tool).reason);
+  }
   let root = null;
   let loading = null;
   let activeTab = 'all';
@@ -220,6 +245,7 @@ globalThis.ToolsCenter = (() => {
       if (authToken.value) body.auth_token = authToken.value;
       try {
         await api(`mcp${existing ? '/' + existing.id : ''}`, existing ? 'PUT' : 'POST', body);
+        reads.delete('workflows/tools/mcp');
         authToken.value = ''; clientSecret.value = '';
         mcpStatus.textContent = existing ? 'MCP 服务已更新。' : 'MCP 服务已添加。请在工具中心测试连接并授权工具。';
         await window.refreshConsole?.();
@@ -382,13 +408,23 @@ globalThis.ToolsCenter = (() => {
   }
 
   async function toggleMcp(item) {
-    try { await api(`mcp/${item.id}`, 'PUT', {...item, enabled: !item.enabled}); await window.refreshConsole?.(); await load(true); }
+    try {
+      await api(`mcp/${item.id}`, 'PUT', {...item, enabled: !item.enabled});
+      reads.delete('workflows/tools/mcp');
+      await window.refreshConsole?.();
+      await load(true);
+    }
     catch (error) { root.querySelector('#tools-status').textContent = `更新失败。${error.message}`; }
   }
 
   async function removeMcp(item) {
     if (!confirm(`删除 MCP 服务“${item.name}”？被工作流或邮件引用的服务需要先解除引用。`)) return;
-    try { await api(`mcp/${item.id}`, 'DELETE'); await window.refreshConsole?.(); await load(true); }
+    try {
+      await api(`mcp/${item.id}`, 'DELETE');
+      reads.delete('workflows/tools/mcp');
+      await window.refreshConsole?.();
+      await load(true);
+    }
     catch (error) { root.querySelector('#tools-status').textContent = `删除失败。${error.message}`; }
   }
 
@@ -562,5 +598,6 @@ globalThis.ToolsCenter = (() => {
 
   document.addEventListener('click', handleGlobalAction, true);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safeInstall, {once: true}); else safeInstall();
-  return {install, view, refresh: () => load(true), openAction: kind => open(kind)};
+  return {install, view, refresh: () => load(true), openAction: kind => open(kind),
+    activeTools, toolAccess, loadMcpChoices, loadWorkflowCatalog};
 })();

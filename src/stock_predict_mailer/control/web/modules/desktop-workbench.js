@@ -583,16 +583,15 @@ window.DesktopWorkbench = (() => {
   }
   function addBuiltinTool(id) {
     const spec=workflowCatalog?.nodes.tool?.options[id];
-    if (AnalysisMode.active() !== professional || !spec) return false;
-    if(variableDraft())switchCanvasContract(false);
+    if (AnalysisMode.active() !== professional || !spec || variableDraft()) return false;
     if(graph.nodes.length>=24)return false;
     if(showingRun()){workSurface='edit';clearArchive();updateWorkspaceTabs();}
     addNode('tool',{label:spec.label,detail:spec.detail,config:{tool:id,required:false}});
     return true;
   }
   function useRenderer(kind,id) {
-    if(AnalysisMode.active() !== professional || !['chart','report'].includes(kind) || !Object.hasOwn(workflowCatalog?.nodes[kind]?.options||{},id))return false;
-    if(variableDraft())switchCanvasContract(false);
+    if(AnalysisMode.active() !== professional || variableDraft() || !['chart','report'].includes(kind) ||
+      !Object.hasOwn(workflowCatalog?.nodes[kind]?.options||{},id))return false;
     const target=graph.nodes.find(node=>node.id===selected && node.data.type===kind) || graph.nodes.find(node=>node.data.type===kind);
     if(!target && graph.nodes.length>=24)return false;
     if(showingRun()){workSurface='edit';clearArchive();updateWorkspaceTabs();}
@@ -600,7 +599,7 @@ window.DesktopWorkbench = (() => {
     if(!target){addNode(kind,{config:{renderer:id}});return true;}
     selected=target.id;
     if(nodeDrafts.has(selected))nodeDrafts.get(selected).renderer=id;
-    const updated={...target,data:{...target.data,config:{renderer:id}}};
+    const updated={...target,data:{...target.data,config:{...target.data.config,renderer:id}}};
     commit({...graph,nodes:graph.nodes.map(node=>node.id===selected?updated:node)},'已将渲染插件应用到流程草稿');
     return true;
   }
@@ -1962,16 +1961,28 @@ window.DesktopWorkbench = (() => {
     return ()=>{if(!requested) scan();};
   }
 
-  let mcpTools, mcpToolsAt=0;
-  function fillMcpTools(form) {
+  async function fillMcpTools(form, force=false) {
     const list=form.querySelector('#workflow-mcp-tools');
-    if(list.dataset.requested) return;
+    const refresh=form.querySelector('[data-reload-mcp]'), status=form.querySelector('[data-mcp-status]');
+    if((list.dataset.requested && !force) || refresh.disabled) return;
     list.dataset.requested='true';
-    if(!mcpTools || Date.now()-mcpToolsAt>5000) {
-      mcpToolsAt=Date.now();
-      mcpTools=api('workflows/tools/mcp').catch(()=>{mcpTools=null;return {bindings:{}};});
+    refresh.disabled=true;
+    status.textContent='正在读取主 Agent 的只读工具…';
+    try{
+      const {bindings}=await window.ToolsCenter.loadMcpChoices();
+      if(!form.isConnected)return;
+      list.replaceChildren(...Object.entries(bindings).map(([id,label])=>new Option(label,id)));
+      const saved=form.elements.binding.value;
+      status.textContent=saved && !Object.hasOwn(bindings,saved) ? '当前绑定已失效，可重新授权或选择其他工具。' :
+        Object.keys(bindings).length ? '留空时继承本次可用的主 Agent 工具。' : '当前没有可用的只读工具。';
+    }catch(error){
+      if(form.isConnected){
+        list.replaceChildren();
+        status.textContent='工具读取失败，可刷新重试。'+error.message;
+      }
+    }finally{
+      refresh.disabled=false;
     }
-    mcpTools.then(data=>list.replaceChildren(...Object.entries(data.bindings).map(([id,label])=>new Option(label,id))));
   }
 
   function nodeEditor(host,node) {
@@ -1989,6 +2000,7 @@ window.DesktopWorkbench = (() => {
     controls.innerHTML=(panel?'<input type="hidden" name="type">':'<label>节点类型<select name="type"></select></label>')+
       '<label data-node-config="binding">授权 MCP 工具<input name="binding" list="workflow-mcp-tools" maxlength="145" placeholder="留空继承主 Agent 已授权工具"></label>'+
       '<datalist id="workflow-mcp-tools"></datalist>'+
+      '<div data-node-config="binding"><p role="status" class="hint" data-mcp-status></p><button type="button" data-reload-mcp>刷新工具</button></div>'+
       '<label data-node-config="tool">选择工具<select name="tool" required></select></label>'+
       '<p data-node-config="tool" data-tool-detail class="hint"></p>'+
       '<label data-node-config="tool" class="desktop-flow-check"><input name="required" type="checkbox"> 缺少所需数据时触发失败策略</label>'+
@@ -2009,6 +2021,7 @@ window.DesktopWorkbench = (() => {
       '<label data-node-config="sqlite">标的列（可选）<input name="symbol_column" maxlength="128" placeholder="例如 symbol"></label>'+
       '<label data-node-config="database">返回条数<input name="limit" type="number" min="1" step="1" required></label>'+
       '<label data-node-config="database" class="desktop-flow-check"><input name="include_fact" type="checkbox"> 将返回条数作为事实传给下游</label>';
+    form.querySelector('[data-reload-mcp]').onclick=()=>fillMcpTools(form,true);
     const policy=nodeSection(form,'执行策略');
     policy.innerHTML='<label>失败处理<select name="failurePolicy"><option value="stop">停止流程</option></select></label>'+
       '<label class="desktop-flow-check"><input name="enabled" type="checkbox"> 启用此节点</label>';
@@ -3236,23 +3249,26 @@ window.DesktopWorkbench = (() => {
       source ? (count ? location : '没有匹配的兼容节点，请调整搜索') :
       !count ? '没有匹配的节点，试试其他关键词' : variables ? '' : '选择通用变量节点可打开对应草稿。';
   }
-  async function loadWorkflowCatalog() {
-    if(catalogLoading)return;
-    catalogLoading=true;refreshLibrary();
-    try {
-      const data=await api('workflows/catalog');
-      if(!data?.nodes || !Array.isArray(data.system?.nodes))throw Error('节点目录格式无效');
-      workflowCatalog=data;systemTemplate=data.system;catalogFailed=false;
-      if(graph.mode==='system' && !dirty){
-        graph=savedGraph=defaultGraph();
-        requestAnimationFrame(()=>{if(mode==='focus' && !hasViewport) fitCanvas();});
+  function loadWorkflowCatalog() {
+    if(catalogLoading)return catalogLoading;
+    catalogLoading=(async()=>{
+      try {
+        const data=await window.ToolsCenter.loadWorkflowCatalog();
+        if(!data?.nodes || !Array.isArray(data.system?.nodes))throw Error('节点目录格式无效');
+        workflowCatalog=data;systemTemplate=data.system;catalogFailed=false;
+        if(graph.mode==='system' && !dirty){
+          graph=savedGraph=defaultGraph();
+          requestAnimationFrame(()=>{if(mode==='focus' && !hasViewport) fitCanvas();});
+        }
+        renderCanvas();renderInspector();
+      } catch(error) {
+        catalogFailed=true;setMessage('节点目录读取失败 · '+error.message);
+      } finally {
+        catalogLoading=false;refreshLibrary();
       }
-      renderCanvas();renderInspector();
-    } catch(error) {
-      catalogFailed=true;setMessage('节点目录读取失败 · '+error.message);
-    } finally {
-      catalogLoading=false;refreshLibrary();
-    }
+    })();
+    refreshLibrary();
+    return catalogLoading;
   }
   async function runWorkflow() {
     canvasUI?.flush();
@@ -3748,7 +3764,8 @@ window.DesktopWorkbench = (() => {
       const current=read('workflow'), library=read('workflow-library') || [];
       return [...library, ...(current?.mode==='custom' ? [{label:'本机已保存流程', graph:current, key:'saved-canvas'}] : [])];
     },
-    addBuiltinTool, useRenderer, checkWorkflow, showWorkflowIssues:showIssues, workflowPayload, acceptWorkflow,
+    addBuiltinTool, useRenderer, ensureToolCatalog:()=>workflowCatalog || loadWorkflowCatalog(),
+    checkWorkflow, showWorkflowIssues:showIssues, workflowPayload, acceptWorkflow,
     queueWorkflow:queueSubmittedRun, submissionPosition:()=>canvasKey('submitted-run'), explainError, mode: () => mode,
     modelCatalogChanged() { inspectedSettings=undefined;update();checkedGraph=null;scheduleValidation(); },
     observeProgressTask(value) { if (AnalysisMode.active() === professional && taskMode(value) === professional) { task=value;deriveRuntime(task); } },

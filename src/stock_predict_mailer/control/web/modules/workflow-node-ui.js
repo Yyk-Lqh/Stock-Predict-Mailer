@@ -919,8 +919,11 @@ window.WorkflowNodeUI = (() => {
     const picker=text(sections.tools,'div','','workflow-agent-tool-picker');picker.popover='auto';
     const search=control(picker,'','input','');search.placeholder='搜索授权工具';search.setAttribute('aria-label','搜索授权工具');
     const choices=text(picker,'div','','workflow-agent-tool-choices');
+    const retry=text(picker,'button','重新读取工具');
+    retry.type='button';retry.onclick=loadTools;
+    retry.hidden=true;
     const selected=new Map(configRows(cfg.tools).map(id=>[id,!configRows(cfg.disabled_tools).includes(id)]));
-    let catalog=null, loadError=null;
+    let catalog=null, loadError=null, loading=false;
     const drawChoices=()=>{
       choices.replaceChildren();
       const matches=Object.entries(catalog || {}).filter(([id,name])=>!selected.has(id) &&
@@ -943,22 +946,37 @@ window.WorkflowNodeUI = (() => {
         text(labels,'small',tool?service.toUpperCase():'MCP');
         text(labels,'span',catalog && !Object.hasOwn(catalog,id)?'授权已失效 · '+name:tool || name);
         const toggle=checkbox(row,'',enabled);toggle.setAttribute('aria-label','启用 '+name);
-        toggle.oninput=()=>{selected.set(id,toggle.checked);count.textContent=
-          Array.from(selected.values()).filter(Boolean).length+'/'+selected.size+' 启用';};
+        const unavailable=catalog && !Object.hasOwn(catalog,id);
+        toggle.disabled=Boolean(unavailable && !enabled);
+        toggle.oninput=()=>{
+          selected.set(id,toggle.checked);
+          if(unavailable)toggle.disabled=true;
+          count.textContent=Array.from(selected.values()).filter(Boolean).length+'/'+selected.size+' 启用';
+        };
         const remove=text(row,'button','×');remove.type='button';remove.setAttribute('aria-label','删除 '+name);
         remove.onclick=()=>{selected.delete(id);drawTools();change();};
       }
     }
-    add.onclick=()=>{drawChoices();picker.showPopover();search.focus();};
+    add.onclick=()=>{loadTools();picker.showPopover();search.focus();};
     search.addEventListener('input',event=>{event.stopPropagation();drawChoices();});
-    api('workflows/tools/mcp').then(({bindings,agent_tools})=>{
-      catalog=prediction?bindings:{...bindings,...agent_tools};
-      agentToolNames.clear();for(const [id,name] of Object.entries(catalog))agentToolNames.set(id,name);
-      for(const icon of document.querySelectorAll('.workflow-agent-card-tools [data-agent-tool]'))
-        styleToolBadge(icon,agentToolNames.get(icon.dataset.agentTool) || 'MCP');
-      drawTools();drawChoices();
-    })
-      .catch(error=>{loadError=error.message;drawChoices();});
+    async function loadTools(){
+      if(loading)return;
+      loading=true;catalog=null;loadError=null;retry.hidden=true;drawChoices();
+      try{
+        const {bindings,agent_tools}=await window.ToolsCenter.loadMcpChoices();
+        if(!list.isConnected)return;
+        catalog=prediction?bindings:{...bindings,...agent_tools};
+        agentToolNames.clear();for(const [id,name] of Object.entries(catalog))agentToolNames.set(id,name);
+        for(const icon of document.querySelectorAll('.workflow-agent-card-tools [data-agent-tool]'))
+          styleToolBadge(icon,agentToolNames.get(icon.dataset.agentTool) || 'MCP');
+        drawTools();
+      }catch(error){
+        loadError='工具读取失败。'+error.message;retry.hidden=false;
+      }finally{
+        loading=false;drawChoices();
+      }
+    }
+    loadTools();
     drawTools();
     readers.tools=()=>Array.from(selected.keys());
     readers.disabled_tools=()=>{
@@ -3022,22 +3040,31 @@ window.WorkflowNodeUI = (() => {
     if(kind==='analysis')agentFeatures(sections,cfg,refs,models,readers);
     if(kind==='tool') {
       const select=control(host,'授权工具','select','',{'':'请选择'});
-      const current=[cfg.binding].filter(Boolean);
-      for(const item of current)select.append(new Option(item,item,true,true));
+      if(cfg.binding)select.append(new Option(cfg.binding,cfg.binding,true,true));
       read('binding',select);
-      const status=text(host,'small', '工具参数使用上游 JSON 对象，留空时传入空对象。','hint');
-      api('workflows/tools/mcp').then(({bindings,agent_tools})=>{
-        bindings={...bindings,...agent_tools};
-        for(const [id,label] of Object.entries(bindings)) {
-          const option=Array.from(select.options).find(item=>item.value===id);
-          if(option)option.textContent=label;
-          else select.append(new Option(label,id));
+      const status=text(host,'p','','hint');
+      status.setAttribute('role','status');
+      const refresh=text(host,'button','刷新工具','btn tiny');
+      refresh.type='button';refresh.onclick=loadTools;
+      async function loadTools(){
+        refresh.disabled=true;status.textContent='正在读取授权工具…';
+        try{
+          const {bindings,agent_tools}=await window.ToolsCenter.loadMcpChoices();
+          if(!select.isConnected)return;
+          const available={...bindings,...agent_tools}, selected=select.value;
+          select.replaceChildren(new Option('请选择',''),...Object.entries(available).map(([id,label])=>new Option(label,id)));
+          const invalid=selected && !Object.hasOwn(available,selected);
+          if(invalid)select.append(new Option('授权已失效 · '+selected,selected));
+          select.value=selected;
+          status.textContent=invalid ? '已保存的工具绑定失效，可重新授权或选择其他工具。' :
+            Object.keys(available).length ? '参数使用上游 JSON 对象，留空时传入空对象。' : '工作区暂无可用的只读工具。';
+        }catch(error){
+          status.textContent='工具读取失败，可刷新重试。'+error.message;
+        }finally{
+          refresh.disabled=false;
         }
-        const invalid=current.filter(id=>!Object.hasOwn(bindings,id));
-        for(const option of select.options)if(invalid.includes(option.value))option.textContent='授权已失效 · '+option.value;
-        if(invalid.length)status.textContent='已保存的工具绑定失效。请重新授权或选择可用工具。';
-        else if(!Object.keys(bindings).length)status.textContent='工作区暂无可用的只读工具。';
-      }).catch(error=>{status.textContent=error.message;});
+      }
+      loadTools();
     }
     if(kind==='aggregate') {
       reviewHeading(host,'聚合变量');

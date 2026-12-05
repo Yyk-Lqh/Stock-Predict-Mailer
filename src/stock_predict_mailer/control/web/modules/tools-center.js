@@ -519,11 +519,14 @@ globalThis.ToolsCenter = (() => {
     window.ConsoleNavigation.navigate('workflow-canvas');
   }
 
-  function addWorkflowTool(id) {
+  async function addWorkflowTool(id) {
     openWorkflow();
-    const ready = window.DesktopWorkbench?.addBuiltinTool?.(id);
+    const scope = AnalysisMode.capture(), workbench = window.DesktopWorkbench;
+    await workbench?.ensureToolCatalog();
+    if (!AnalysisMode.current(scope) || location.hash !== '#workflow-canvas') return;
+    const ready = workbench?.addBuiltinTool(id);
     if (ready) notice('已将工作流工具加入当前流程。');
-    else notice('请先打开专业工作流画布，再将工具加入流程。', true);
+    else notice('请打开可编辑的预测分析流程，并确认节点目录已加载且画布仍可添加节点。', true);
   }
 
   async function load(force = false) {

@@ -3935,3 +3935,25 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
   .profile-hero #profile-edit { grid-column: 1 / -1; justify-self: start; }
   .profile-day-picker { max-width: none; }
 }
+
+.memory-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+}
+.memory-filters .field:first-child { flex: 1 1 220px; min-width: 0; }
+.memory-entry { margin-top: 10px; overflow-wrap: anywhere; }
+.memory-entry > * + *, .memory-entry details p { margin-top: 8px; }
+.memory-content { overflow-wrap: anywhere; white-space: pre-wrap; }
+#memory-dialog {
+  box-sizing: border-box;
+  width: min(540px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: 20px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--ink);
+}
+#memory-dialog::backdrop { background: rgb(0 0 0 / .55); }

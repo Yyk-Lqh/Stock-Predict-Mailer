@@ -197,7 +197,7 @@ const AnalysisMode = (() => {
     } catch (_) { /* Storage can be unavailable. */ }
     return true;
   }
-  function activate(value) { mode = value; ++epoch; }
+  function activate(value) { mode = value; ++epoch; window.MemoryManagement?.reset(); }
   function capture() { return {workspace, owner, mode, epoch, key:memoryKey, knowledgeScope:window.KnowledgeUI?.taskScope() || 'local'}; }
   const current = token => sameOwner(token) && token.mode === mode && token.epoch === epoch;
   const model = () => read('model') || settings?.agents?.main?.model_id || settings?.default_model_id;
@@ -447,6 +447,7 @@ function showView(name) {
   if (name === 'records') window.DesktopRecords?.view(previous !== name);
   window.ProfilePage?.view(name === 'profile');
   window.ToolsCenter?.view(name);
+  if (name !== 'settings') window.MemoryManagement?.view(false);
 }
 function showPanel(id) {
   window.SettingsNavigation?.show(id);

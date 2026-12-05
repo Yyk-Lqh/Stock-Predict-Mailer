@@ -72,9 +72,6 @@
       <button type="button" class="rail-button" data-view="tools" aria-label="工具中心">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7 17 10l3-3a5 5 0 0 1-6.5 6.5l-6.2 6.2a2.1 2.1 0 0 1-3-3l6.2-6.2A5 5 0 0 1 17 4z"/></svg>
       </button>
-      <button type="button" class="rail-button" data-view="memory" aria-label="记忆">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9v11h14V9m-9 4h4"/><rect x="3" y="4" width="18" height="5" rx="1"/></svg>
-      </button>
     </div>
     <div class="rail-group" id="rail-modes" role="group" aria-label="分析模式">
       <button type="button" class="rail-button" data-desktop-mode="hall" aria-label="普通模式" aria-pressed="true">
@@ -606,6 +603,7 @@
         <div class="settings-nav-group">
           <p>账号</p>
           <button type="button" data-console-link="profile" data-keywords="账号 头像 名称 昵称 任务活动">个人资料</button>
+          <button type="button" data-panel="memory" data-summary="调整跨会话记忆策略，查看和管理当前分析模式的长期记忆。" data-keywords="隐私 数据 长期记忆 召回">记忆管理</button>
         </div>
         <div class="settings-nav-group">
           <p>分析配置</p>
@@ -619,7 +617,6 @@
           <p>投递与集成</p>
           <button type="button" data-panel="delivery" data-config-group="delivery" data-summary="选择投递通道并管理收件人授权。" data-keywords="邮箱 SMTP MCP 邮箱 发送 投递 通知 允许列表">邮件与授权</button>
           <button type="button" data-console-link="tools" data-tools-section="plugin" data-keywords="工具 MCP 插件 集成">工具与插件<span aria-hidden="true">↗</span></button>
-          <button type="button" data-console-link="memory" data-keywords="隐私 数据 长期记忆">记忆管理<span aria-hidden="true">↗</span></button>
         </div>
       </nav>
       <p id="settings-search-empty" class="hint" role="status" hidden>没有匹配的设置。</p>
@@ -798,6 +795,60 @@
       </form>
     </section>
 
+    <section id="memory" class="panel" aria-labelledby="settings-panel-heading" hidden>
+      <div id="memory-status" class="note" role="status">
+        <p id="memory-status-text">正在打开记忆空间…</p>
+        <button type="button" class="btn tiny mt-6" id="memory-reload" hidden>重新加载</button>
+      </div>
+      <div id="memory-details" hidden>
+        <p id="memory-scope" class="note"></p>
+        <form id="memory-policy" class="card" aria-labelledby="memory-policy-heading">
+          <div class="section-head"><h3 id="memory-policy-heading">记忆策略</h3></div>
+          <p id="memory-policy-state" class="hint" role="status"></p>
+          <fieldset id="memory-policy-fields" class="plain-fieldset" disabled>
+            <label class="check mb-14"><input id="memory-enabled" type="checkbox"> 启用跨会话写入和召回</label>
+            <div class="grid-2">
+              <div class="field"><label for="memory-threshold">压缩阈值（估算字节）</label><input id="memory-threshold" type="number" min="1024" max="15000" aria-describedby="memory-threshold-hint" required><small id="memory-threshold-hint" class="hint">默认 10000，范围 1024–15000。达到阈值时摘要较早轮次。</small></div>
+              <div class="field"><label for="memory-recent">保留近期轮数</label><input id="memory-recent" type="number" min="1" max="6" aria-describedby="memory-recent-hint" required><small id="memory-recent-hint" class="hint">默认 2，范围 1–6。压缩时保留这些轮次供当前会话使用。</small></div>
+            </div>
+            <div id="memory-settings-actions" class="actions mt-14"><button type="submit" class="btn primary">保存记忆设置</button></div>
+          </fieldset>
+          <p class="hint mt-10">关闭后暂停自动写入、待写重试和长期召回。当前会话仍可续接和压缩，已有记忆和历史报告保留。</p>
+          <p id="memory-policy-feedback" class="hint" role="status"></p>
+          <button type="button" class="btn tiny" id="memory-policy-retry" hidden>重试读取策略</button>
+        </form>
+        <section class="card mt-16" aria-labelledby="memory-list-heading">
+          <div class="section-head"><h3 id="memory-list-heading" tabindex="-1">长期记忆</h3></div>
+          <p class="hint">从分析中明确要求记住的内容可以保存到这里。相关条目会在后续分析时作为背景。</p>
+          <p id="memory-pending" class="hint" role="status"></p>
+          <form id="memory-filters" class="memory-filters">
+            <label class="field"><span>搜索长期记忆</span><input id="memory-query" type="search" maxlength="80" placeholder="正文、标签、标的或数据版本"></label>
+            <label class="field"><span>条目类型</span><select id="memory-kind"><option value="">全部类型</option></select></label>
+            <button class="btn" type="submit">搜索</button>
+            <button class="btn" type="button" id="memory-refresh">刷新</button>
+          </form>
+          <p id="memory-list-feedback" class="hint mt-10" role="status"></p>
+          <p id="memory-list-status" class="hint" role="status"></p>
+          <div id="memory-entries"></div>
+          <div class="actions mt-14" id="memory-pages" hidden>
+            <button type="button" class="btn tiny" id="memory-prev">上一页</button>
+            <button type="button" class="btn tiny" id="memory-next">下一页</button>
+          </div>
+        </section>
+      </div>
+      <dialog id="memory-dialog" aria-labelledby="memory-dialog-title">
+        <form id="memory-dialog-form" class="stack">
+          <h3 id="memory-dialog-title"></h3>
+          <div id="memory-dialog-body"></div>
+          <p id="memory-dialog-feedback" class="hint" role="status"></p>
+          <div class="actions">
+            <button type="button" class="btn" id="memory-dialog-close" autofocus>关闭</button>
+            <button type="submit" class="btn primary" id="memory-dialog-submit" hidden>保存</button>
+          </div>
+        </form>
+      </dialog>
+    </section>
+
     </div>
   </section>
 
@@ -946,32 +997,6 @@
         </aside>
       </div>
     </section>
-  </section>
-
-  <section class="view" data-view-pane="memory" hidden>
-    <div id="memory" class="panel">
-      <div class="page-head">
-        <h1>记忆</h1>
-      </div>
-
-      <div id="memory-status" class="note" role="status">
-        <p id="memory-status-text">正在打开记忆空间…</p>
-        <button type="button" class="btn tiny mt-6" id="memory-reload" hidden>重新加载</button>
-      </div>
-      <div class="mt-16" id="memory-details" hidden>
-        <div class="card">
-          <div class="section-head"><h2>记忆策略</h2><span class="hint">压缩阈值越大，保留的原文越多</span></div>
-          <div class="mb-14"><label class="check"><input id="memory-enabled" type="checkbox"> 启用跨会话写入和召回</label></div>
-          <div class="grid-2">
-            <label class="field"><span>压缩阈值（估算字节）</span><input id="memory-threshold" type="number" min="1024" max="15000"></label>
-            <label class="field"><span>保留近期轮数</span><input id="memory-recent" type="number" min="1" max="6"></label>
-          </div>
-          <div id="memory-settings-actions" class="actions mt-14"></div>
-          <p id="memory-pending" class="hint mt-10" role="status"></p>
-        </div>
-        <div class="mt-16" id="memory-entries"></div>
-      </div>
-    </div>
   </section>
 
   <section class="view tools-page" data-view-pane="tools" hidden>

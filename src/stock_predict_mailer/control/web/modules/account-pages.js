@@ -9,10 +9,11 @@ window.SettingsNavigation = (() => {
   const guidance = $('settings-search-location');
   const normalize = value => value.normalize('NFKC').trim().toLowerCase();
   const categoryName = button => button.textContent.replace('↗', '').trim();
-  let active = 'models', located;
+  let active = 'models', located, selection = 0;
 
   function resolve(id) { return controls.has(id) ? id : active; }
   function show(id) {
+    ++selection;
     located?.classList.remove('settings-located');
     located = null;
     guidance.hidden = true;
@@ -28,6 +29,7 @@ window.SettingsNavigation = (() => {
     }
     $('settings-panel-heading').textContent = current.textContent.trim();
     $('settings-panel-description').textContent = current.dataset.summary;
+    window.MemoryManagement?.view(active === 'memory');
     window.ConsoleNavigation?.panelChanged(active);
   }
 
@@ -55,11 +57,16 @@ window.SettingsNavigation = (() => {
     return entries.sort((left, right) => left.rank - right.rank);
   }
 
-  function locate(entry) {
+  async function locate(entry) {
     const field = entry.field.id ? $(entry.field.id) : entry.field;
     if (!field?.isConnected) return;
     clearSearch();
     show(entry.category);
+    if (entry.category === 'memory') {
+      const selected = selection, scope = AnalysisMode.capture();
+      await window.MemoryManagement?.policyReady();
+      if (selected !== selection || document.body.dataset.view !== 'settings' || !AnalysisMode.current(scope)) return;
+    }
     for (let node = field.parentElement; node; node = node.parentElement)
       if (node.tagName === 'DETAILS') node.open = true;
 
@@ -77,7 +84,7 @@ window.SettingsNavigation = (() => {
         message = '请选择支持温度设置的模型。';
       }
     }
-    if (target.disabled || target.closest('[inert]') || !target.checkVisibility()) {
+    if (target.matches(':disabled') || target.closest('[inert]') || !target.checkVisibility()) {
       target = $('settings-panel-heading');
       message = `「${entry.title}」当前不可编辑。`;
     }

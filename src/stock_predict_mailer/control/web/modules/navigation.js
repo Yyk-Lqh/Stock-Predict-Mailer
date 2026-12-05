@@ -3,7 +3,7 @@ window.ConsoleNavigation = (() => {
   const rail = $('sidebar'), drawer = $('sidebar-toggle'), main = $('main-content');
   const sessions = $('session-menu'), summary = sessions.querySelector('summary');
   const tooltip = $('rail-tooltip'), narrow = matchMedia('(max-width: 640px)');
-  const pages = new Set(['analysis', 'knowledge', 'records', 'memory', 'tools', 'settings', 'profile', 'personalization', 'overview']);
+  const pages = new Set(['analysis', 'knowledge', 'records', 'tools', 'settings', 'profile', 'personalization', 'overview']);
   const accountPages = {settings: 'account-settings', profile: 'account-personal',
     personalization: 'account-personalization', overview: 'account-guide'};
   const personalLinks = [...$('personalization-nav').querySelectorAll('[data-personalization-link]')];
@@ -120,7 +120,9 @@ window.ConsoleNavigation = (() => {
     $('account-toggle').classList.toggle('account-page-active', Object.hasOwn(accountPages, route));
   }
   function commit(value, replace = false, panel = null) {
-    const section = value === 'personalization' && panel && panel !== defaultPersonalPanel ? '/' + panel : '';
+    const hasSection = value === 'personalization' && panel !== defaultPersonalPanel ||
+      value === 'settings' && panel === 'memory';
+    const section = hasSection && panel ? '/' + panel : '';
     const nextHash = '#' + value + section, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
     const prior = history.state;
     const changed = location.hash !== nextHash || prior?.analysisMode !== analysisMode;
@@ -150,6 +152,7 @@ window.ConsoleNavigation = (() => {
     for (const [key, panel] of personalPanels) panel.hidden = key !== id;
   }
   function navigate(value, {analysisMode, panel, replace = false, focus = false} = {}) {
+    if (value === 'memory') { value = 'settings'; panel = 'memory'; }
     if (value === 'settings' && panel === 'appearance') value = 'personalization';
     if (!pages.has(value) && !Object.hasOwn(surfaces, value)) return;
     const surface = surfaces[value], nextMode = surface ? 'professional' : analysisMode;
@@ -184,13 +187,13 @@ window.ConsoleNavigation = (() => {
   }
   function restore() {
     const hash = location.hash.slice(1);
-    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization'};
+    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization', 'settings/memory': 'memory'};
     const personal = /^personalization(?:\/([^/]+))?$/.exec(hash);
     const saved = history.state;
     const {workspace, owner} = AnalysisMode.capture();
     const state = !saved?.workspace || saved.workspace === workspace && saved.owner === owner ? saved : null;
     const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
-    const value = personal ? 'personalization' : Object.hasOwn(alias, hash) ? alias[hash] :
+    const value = personal ? 'personalization' : Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
       pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial || 'analysis';
     const panel = personal ? personal[1] : {models: 'models', collab: 'settings'}[hash] || state?.panel;
     ready = true;
@@ -236,7 +239,7 @@ window.ConsoleNavigation = (() => {
     },
     workflowChanged(surface) { if (!applying && ready) commit(workflowRoutes[surface]); },
     panelChanged(panel) {
-      if (!applying && route === 'settings') history.replaceState({...history.state, panel}, '', location.href);
+      if (!applying && route === 'settings') commit('settings', false, panel);
     }
   };
 })();

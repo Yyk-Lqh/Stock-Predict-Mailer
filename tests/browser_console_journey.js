@@ -39,18 +39,18 @@
       await setup();
       showView('overview');
       await wait(()=>el('guide-readiness').textContent.includes('默认模型'),'Guide readiness did not load');
-      assert(el('vitals').textContent.includes('知识库')&&el('steps').textContent.includes('专业模式'),'Guide missing optional services or professional path');
+      assert(document.querySelector('[data-guide-topic=knowledge]')&&document.querySelector('[data-guide-topic=workflows]'),'Guide missing knowledge or professional path');
       const real=window.fetch;
-      window.fetch=(url,...options)=>String(url)==='/api/knowledge/queue'?Promise.resolve(new Response('{"error":{"message":"读取中断"}}',
+      window.fetch=(url,...options)=>String(url)==='/api/settings'?Promise.resolve(new Response('{"error":{"message":"读取中断"}}',
         {status:503,headers:{'Content-Type':'application/json'}})):real(url,...options);
-      try{await window.ConsoleGuide.load();assert(!el('guide-retry').hidden&&el('vitals').textContent.includes('暂未读取'),'Guide did not expose retry');}
+      try{await window.ConsoleGuide.load();assert(!el('guide-retry').hidden&&el('guide-readiness').textContent.includes('读取失败'),'Guide did not expose retry');}
       finally{window.fetch=real;}
       el('guide-retry').click();
       await wait(()=>el('guide-retry').hidden,'Guide retry did not recover');
       return 'guide loaded';
     },
     async model(){
-      press(el('steps'),'模型服务');
+      el('guide-model').click();
       assert(!pane('settings').hidden&&!el('models').hidden,'Guide model route not active');
       el('model-new').click();set('model-name',modelName);
       assert(el('model-url').disabled&&el('model-key').disabled,'Mock form exposed remote requirements');
@@ -133,7 +133,8 @@
       ],edges:[{source:'start',target:'reply'}]};
       flow=await api('workflows/definitions','POST',{name:runPrefix,graph},undefined,context('professional'));
       showView('overview');
-      press(el('steps'),'打开流程对话');
+      document.querySelector('.guide-index [data-guide-topic=workflows]').click();
+      press(document.querySelector('[data-guide-chapter=workflows]'),'打开专业模式流程对话');
       await wait(()=>!el('workflow-chat').hidden,'Guide did not open flow chat');
       el('workflow-chat-choose').click();
       const item=await wait(()=>[...document.querySelectorAll('dialog[open] .wfchat-choice')].find(row=>row.textContent.includes(runPrefix)),'Saved flow missing from chooser');

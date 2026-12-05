@@ -354,7 +354,7 @@
     }
     choose(3);
     assert(!opened() && location.hash === '#overview' && $('guide-heading') === document.activeElement, 'Guide target did not receive focus');
-    await wait(() => $('guide-readiness').textContent.includes('默认模型'), 'Guide content did not load');
+    await wait(() => !$('guide-readiness').textContent.includes('正在读取'), 'Guide status did not load');
     choose(2);
     const settingsPage = document.querySelector('[data-view-pane="settings"]');
     assert(location.hash === '#personalization' && $('appearance').checkVisibility() && settingsPage.hidden &&

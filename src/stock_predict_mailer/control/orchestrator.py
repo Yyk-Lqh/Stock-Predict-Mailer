@@ -640,6 +640,10 @@ class Orchestrator:
         for index, binding in enumerate(tools):
             sid, name = binding.split(":", 1)
             safe_name = name if re.fullmatch(r"[\w.-]{1,80}", name) else "已授权行情工具"
+
+            def authorize(binding=binding):
+                check_tool(self, binding, self.store.settings(), step)
+
             for attempt in range(1, 3):
                 try:
                     progress.tool_attempt()
@@ -649,7 +653,9 @@ class Orchestrator:
                     return facts, series
                 progress.emit("tool", step=step, status="running", label=f"调用 {safe_name} 补充上下文", attempt=attempt)
                 try:
-                    raw = await self.mcp.call(sid, name, {"subject": p["subject"]}, role_tools=tools)
+                    authorize()
+                    raw = await self.mcp.call(sid, name, {"subject": p["subject"]}, role_tools=tools,
+                                              before_call=authorize)
                     extra = chart_data(raw.get("chart_data"), p)
                     validated = context({k: v for k, v in raw.items() if k != "chart_data"}, p["subject"])
                     incoming = validated["facts"]

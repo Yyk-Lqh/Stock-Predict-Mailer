@@ -29,8 +29,9 @@ from .memory import LOCAL_KNOWLEDGE_OWNER, Memory, MemoryEntry, ReportFormat, ex
 from .models import Budget, ModelAdapter
 from .modes import MODES, PROFESSIONAL, STANDARD, require_mode, task_mode
 from .schemas import Closed
-from .workflow import check_system_analysis, freeze
+from .workflow import check_system_analysis, check_tool, freeze
 from .workflow_pauses import WorkflowPauses
+from .workflow_tools import authorized_mcp
 
 RISK_TEXT = {"DATA_LIMITED": "现有事实不足以验证模型可靠性，应补充独立资料。", "MARKET_RISK": "市场波动、模型偏差及分布漂移可能导致损失。"}
 UNCERTAINTY = {"NO_CONFIDENCE": "上游未提供置信度。", "NO_CONTEXT": "未提供可验证上下文。", "MODEL_UNVERIFIED": "模型输出尚未独立验证。"}
@@ -232,7 +233,11 @@ class Orchestrator:
         if tools is not None:
             if not isinstance(tools, list) or any(not isinstance(tool, str) or tool not in main["tools"] for tool in tools):
                 raise ServiceError("PERMISSION_DENIED", "本轮仅可使用主 Agent 已授权的工具")
-            main["tools"] = list(dict.fromkeys(tools))
+        selected = main["tools"] if tools is None else tools
+        available = authorized_mcp(self.store, selected)
+        if tools is not None and any(tool not in available for tool in tools):
+            raise ServiceError("PERMISSION_DENIED", "本轮有工具已停用或失去只读授权，请刷新工具选择")
+        main["tools"] = list(dict.fromkeys(tool for tool in selected if tool in available))
         return {**settings, "agents": {**settings["agents"], "main": main}}
 
     def submit(self, raw, owner=None, *, knowledge_owner=None, mode=None, workflow_ref=None):
@@ -635,6 +640,10 @@ class Orchestrator:
         for index, binding in enumerate(tools):
             sid, name = binding.split(":", 1)
             safe_name = name if re.fullmatch(r"[\w.-]{1,80}", name) else "已授权行情工具"
+
+            def authorize(binding=binding):
+                check_tool(self, binding, self.store.settings(), step)
+
             for attempt in range(1, 3):
                 try:
                     progress.tool_attempt()
@@ -644,7 +653,9 @@ class Orchestrator:
                     return facts, series
                 progress.emit("tool", step=step, status="running", label=f"调用 {safe_name} 补充上下文", attempt=attempt)
                 try:
-                    raw = await self.mcp.call(sid, name, {"subject": p["subject"]}, role_tools=tools)
+                    authorize()
+                    raw = await self.mcp.call(sid, name, {"subject": p["subject"]}, role_tools=tools,
+                                              before_call=authorize)
                     extra = chart_data(raw.get("chart_data"), p)
                     validated = context({k: v for k, v in raw.items() if k != "chart_data"}, p["subject"])
                     incoming = validated["facts"]

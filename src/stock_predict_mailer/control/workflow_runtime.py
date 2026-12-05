@@ -13,6 +13,7 @@ from . import workflow_agent, workflow_llm
 from .execution import LABELS
 from .workflow import NODES, SYSTEM_STEPS, TEST_BLOCKED, check_tool, condition_matches, profile_for
 from .workflow_database import query as database_query
+from .workflow_tools import authorized_mcp
 from .workflow_tools import call as call_tool
 
 
@@ -24,7 +25,7 @@ def _reason(kind, request, settings, debug):
     if kind == "knowledge" and not request["knowledge_query"]:
         return "任务未选择知识检索"
     if kind == "retrieval" and not settings["agents"]["main"]["tools"]:
-        return "主 Agent 未配置授权工具"
+        return "本次执行没有可用的只读 MCP 工具"
     if kind == "delivery" and not request["notify"]:
         return "任务未启用邮件"
     return None
@@ -96,7 +97,11 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
         current = engine.store.settings()
         frozen = settings["agents"]["main"]["tools"]
         binding = data["config"].get("binding")
-        tools = [binding] if binding else frozen
+        if binding:
+            tools = [binding]
+        else:
+            available = authorized_mcp(engine.store, current["agents"]["main"]["tools"])
+            tools = [tool for tool in frozen if tool in available]
         for tool in tools:
             check_tool(engine, tool, current, key)
             _check_binding(engine, spec["bindings"], "mcp", tool.split(":", 1)[0], key)

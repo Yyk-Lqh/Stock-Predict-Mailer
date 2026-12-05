@@ -12,7 +12,8 @@ globalThis.PonyPluginBoard=(()=>{
   async function load(force){
     if(cache&&!force)return cache;
     if(pending)return pending;
-    pending=api('plugins').then(body=>{cache=body;return body;}).finally(()=>{pending=null;});
+    pending=api('plugins','GET',undefined,AbortSignal.timeout(10000))
+      .then(body=>{cache=body;return body;}).finally(()=>{pending=null;});
     return pending;
   }
   const saved=()=>{try{return JSON.parse(localStorage.getItem(KEY))||{};}catch{return{};}};
@@ -29,7 +30,10 @@ globalThis.PonyPluginBoard=(()=>{
     const button=document.createElement('button');
     button.type='button';button.textContent='移除';
     button.setAttribute('aria-label',`移除插件 ${plugin.label}`);
-    button.onclick=()=>mutate(container,button,`plugins/github/${encodeURIComponent(plugin.id)}`,'DELETE',undefined,'插件已移除');
+    button.onclick=()=>{
+      if(confirm(`移除插件“${plugin.label}”？`))
+        mutate(container,button,`plugins/github/${encodeURIComponent(plugin.id)}`,'DELETE',undefined,'插件已移除');
+    };
     return button;
   }
 
@@ -81,9 +85,12 @@ globalThis.PonyPluginBoard=(()=>{
     if(kindForNode && plugin.available){
       const use=text(meta,'button','应用到流程');use.type='button';
       use.setAttribute('aria-label',`将${plugin.label}应用到流程`);
-      use.onclick=()=>{
+      use.onclick=async()=>{
+        const scope=AnalysisMode.capture(), dialog=container.closest('dialog');
+        await window.DesktopWorkbench?.ensureToolCatalog();
+        if(!AnalysisMode.current(scope) || !dialog.open)return;
         if(window.DesktopWorkbench?.useRenderer(kindForNode,plugin.id))container.closest('dialog').close();
-        else container.querySelector('.plugin-feedback').textContent='暂时无法应用，请检查工作流是否已加载及节点数量。';
+        else container.querySelector('.plugin-feedback').textContent='请打开可编辑的预测分析流程，并确认节点目录已加载且画布仍可添加节点。';
       };
     }
     foot.append(meta);node.append(main,foot);return node;
@@ -111,10 +118,12 @@ globalThis.PonyPluginBoard=(()=>{
 
   async function refresh(){
     if(pending)await pending.catch(()=>{});
+    cache=null;
     const body=await load(true);
     const hall=document.getElementById('plugin-board-hall');
     if(hall?.dataset.state==='ready')fill(hall,body);
     renderWorkspace?.(body);
+    return body;
   }
 
   function githubForm(container){
@@ -200,7 +209,7 @@ globalThis.PonyPluginBoard=(()=>{
   async function fillWorkflowTools(host,dialog){
     host.textContent='正在读取工作流工具…';
     try {
-      const catalog=await api('workflows/catalog');
+      const catalog=await window.ToolsCenter.loadWorkflowCatalog();
       host.replaceChildren();
       for (const [id,spec] of Object.entries(catalog.nodes.tool?.options||{})) {
         const tool=document.createElement('article');tool.className='plugin-tool-entry';
@@ -210,9 +219,12 @@ globalThis.PonyPluginBoard=(()=>{
         button.type='button';
         button.textContent='添加到画布';
         button.setAttribute('aria-label',`添加${spec.label}节点`);
-        button.onclick=()=>{
+        button.onclick=async()=>{
+          const scope=AnalysisMode.capture();
+          await window.DesktopWorkbench?.ensureToolCatalog();
+          if(!AnalysisMode.current(scope) || !dialog.open)return;
           if (window.DesktopWorkbench?.addBuiltinTool?.(id)) dialog.close();
-          else dialog.querySelector('.plugin-feedback').textContent='无法添加节点，请检查当前是否为可编辑流程及节点数量。';
+          else dialog.querySelector('.plugin-feedback').textContent='请打开可编辑的预测分析流程，并确认节点目录已加载且画布仍可添加节点。';
         };
         tool.append(copy,button);host.append(tool);
       }
@@ -323,6 +335,7 @@ globalThis.PonyPluginBoard=(()=>{
       dialog.showModal();
       const status=board.querySelector('.plugin-feedback');
       if(professional&&!cache)status.textContent='正在读取插件…';
+      if(!professional&&!cache)board.textContent='正在读取插件…';
       load().then(body=>{
         if(professional){renderWorkspace(body);status.textContent='';}
         else fill(board,body);
@@ -333,6 +346,9 @@ globalThis.PonyPluginBoard=(()=>{
         note.className='plugin-board-hint';
         note.textContent=`插件状态读取失败：${error.message}`;
         board.append(note);
+        const retry=text(board,'button','重试读取插件','btn tiny');
+        retry.type='button';
+        retry.onclick=()=>{dialog.close();button.click();};
       });
     };
   }
@@ -357,5 +373,5 @@ globalThis.PonyPluginBoard=(()=>{
     if(event.matches)requestAnimationFrame(install);
     else document.querySelector('.plugin-workspace[open]')?.close();
   });
-  return{install};
+  return{install, catalog:load, refresh};
 })();

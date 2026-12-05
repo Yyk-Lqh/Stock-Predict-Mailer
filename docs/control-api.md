@@ -82,6 +82,8 @@ name 必填；transport=streamable_http（默认）或 stdio；前者 url 必填
 
 enabled 默认 true；allowed_tools 和 allowed_resources 默认空数组。effects 是工具名到 read/email/deny 的映射，未声明等价 deny。工具白名单和效果类型必须同时匹配；角色工具权限必须是服务授权的子集。主 Agent tools 使用 `<server_id>:<tool_name>`，当前仅主 Agent 调用 read 工具，固定传 `{"subject":预测对象}` 并要求返回现有 v1 上下文契约；不同参数/结果结构的服务需要薄适配器。子 Agent 当前只获得预测/校验事实，无工具、无密钥，也不能再委派。这是比配置最大深度更严格的叶子角色限制。
 
+普通分析与专业流程继承主 Agent 工具时，只使用启用服务中仍具只读授权的绑定。请求显式传入 `tools: []` 表示此次不调用继承工具。显式请求已停用、未授权或用途变更的工具会返回 `PERMISSION_DENIED`。预测上下文工具在发现后、实际调用前再次检查当前主 Agent 授权。工作流工具目录继续由 `GET /api/workflows/tools/mcp` 提供。
+
 官方 SDK 负责 MCP initialize、版本协商、stdio/Streamable HTTP 会话、SSE 和回收。发现分页最多 10 页；输入/输出按 JSON Schema 校验，不接受会触发外部网络读取的 Schema 引用。支持 structuredContent 或单个 JSON text 对象；非 JSON 文本不能用作事实。资源内容按受限 JSON 包装返回 UI，作为不可信数据展示，不进入 system 指令。工具 schema/描述不授予权限，服务声明 readOnlyHint 也不替代用户授权。服务配置本身可启停/编辑/删除，停用后调用拒绝。
 
 MCP 邮件工具须接受 `recipient,subject,text,html,idempotency_key`，返回 `{status:"submitted"|"sent"|"simulated"}`；其他状态按 uncertain 处理。工具不匹配此契约时需服务端薄适配，不假装通用服务都能发送。邮件调用同时要求工具白名单、effects=email、settings.mail 指定此服务/工具、recipient_allowlist 精确匹配和 synthetic 授权；每个任务最多一封。持久化发送标记避免重复；MCP 异常结果不确定时不自动重发。file/smtp 沿用原邮件 outbox 重试；普通 API 通过原适配器接入，不能在 MCP 配置里假称已经支持协议。
@@ -148,6 +150,12 @@ JSON-RPC 错误 -32600 请求不合法、-32601 未支持方法、-32602 参数�
 
 GET `/api/memory/pending?limit=100` 返回 `{items:[待写条目],next_before:整数或null}`，使用原同源session和X-Memory-Key授权。条目保留 id/source_conversation/source_message 与记忆内容。limit默认100、范围1..100；before默认2^63−1、范围0..2^63−1，是排他的数据库行游标。按游标倒序读取，next_before非空时用于下一页；为空表示本次扫描已到末尾。读取不消费记录，不触发向量写入或模型调用。
 
-无查询参数时兼容旧数组响应（最早100条），前端应使用带limit的分页形式获取全部待写记录。只接受单个before、limit；未知、重复、空值、非整数和越界参数返回400/INVALID_INPUT。会话列表和长期记忆分页采用相同严格参数检查。游标只对当前owner过滤后的记录有效，不能用于越权。队列不是冻结快照：后台写入成功会移除待写记录；扫描中新加入的较大游标记录从下一次首页刷新获取，删除的记录不返回。
+无查询参数时兼容旧数组响应（最早100条）。使用带 limit 的分页形式获取全部待写记录。待写和会话列表分页接受单个 before、limit。未知、重复、空值、非整数和越界分页参数返回 400/INVALID_INPUT。游标适用于同一所有者、模式和查询条件。后台写入成功会移除待写记录。扫描中新加入的较大游标记录从下一次首页刷新获取。
+
+## 记忆管理列表和来源
+
+- `GET /api/memory?limit=20&q=铜价&kind=watchlist` 返回 `{items,next_before}`。可选 q 最多 80 字符。服务端先按所有者、声明的模式及可选 kind 过滤，再对正文、标签、标的和数据版本做 NFKC 和大小写归一化，空白分隔的词需全部命中。空 q 或空 kind 表示全部。游标按存储行倒序，同一时间戳仍有确定顺序。列表在并发写入时可刷新首页重新读取。无查询参数时继续返回旧版数组。
+- `GET /api/memory/{id}/source` 返回 `{source_conversation,source_message,message}`。长期条目和源消息均须属于已验证所有者与同一模式。来源缺失、已删除或属于其他所有者时返回 404。请求显式声明了其他模式时返回 403。读取来源使用与管理列表相同的会话和身份凭据。
+- `PUT /api/memory/{id}` 保留原始来源。更正命中另一条目的去重键时返回 409/`MEMORY_CONFLICT`，保留两条数据及原待写队列。历史兼容模式沿用现有只读规则。
 
 HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新增后刷新、跨owner隔离、读取不消费和非法参数。超16KiB知识检索的预算回归与正式HTML/analysis JSON/本地模拟EML引用链路已补验。真实外部模型与邮箱收件仍不在本轮验证范围。

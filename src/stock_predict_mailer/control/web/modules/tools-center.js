@@ -4,6 +4,31 @@ globalThis.ToolsCenter = (() => {
   const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'options', 'head'];
   const TABS = {all: '工具', custom: '自定义', workflow: '工作流', mcp: 'MCP', plugin: '插件'};
   const state = {mcp: [], plugins: [], catalog: null, settings: null, custom: [], errors: {}, loaded: false};
+  const reads = new Map();
+  function readCatalog(path) {
+    if (reads.has(path)) return reads.get(path);
+    const request = api(path, 'GET', undefined, AbortSignal.timeout(10000))
+      .finally(() => { if (reads.get(path) === request) reads.delete(path); });
+    reads.set(path, request);
+    return request;
+  }
+  const loadMcpChoices = () => readCatalog('workflows/tools/mcp');
+  const loadWorkflowCatalog = () => readCatalog('workflows/catalog');
+
+  function toolAccess(binding, services = servers) {
+    const separator = binding.indexOf(':');
+    const id = binding.slice(0, separator), name = binding.slice(separator + 1);
+    const profile = services.find(server => server.id === id);
+    const label = `${profile?.name || id} · ${name}`;
+    const reason = !profile ? '服务已移除' : !profile.enabled ? '服务已停用' :
+      !profile.allowed_tools.includes(name) || profile.effects?.[name] !== 'read' ? '缺少只读授权' : '';
+    return {label, reason};
+  }
+
+  function activeTools(selected) {
+    const granted = settings?.agents?.main?.tools || [];
+    return (selected ?? granted).filter(tool => granted.includes(tool) && !toolAccess(tool).reason);
+  }
   let root = null;
   let loading = null;
   let activeTab = 'all';
@@ -220,6 +245,7 @@ globalThis.ToolsCenter = (() => {
       if (authToken.value) body.auth_token = authToken.value;
       try {
         await api(`mcp${existing ? '/' + existing.id : ''}`, existing ? 'PUT' : 'POST', body);
+        reads.delete('workflows/tools/mcp');
         authToken.value = ''; clientSecret.value = '';
         mcpStatus.textContent = existing ? 'MCP 服务已更新。' : 'MCP 服务已添加。请在工具中心测试连接并授权工具。';
         await window.refreshConsole?.();
@@ -258,7 +284,7 @@ globalThis.ToolsCenter = (() => {
   }
 
   function buildCustomDialog(existing = null) {
-    const dialog = dialogShell(existing ? '编辑自定义工具' : '创建自定义工具', '粘贴 OpenAPI 或 Swagger Schema，将接口整理成可复用工具。', 'custom');
+    const dialog = dialogShell(existing ? '编辑自定义工具' : '创建自定义工具', '保存 OpenAPI 或 Swagger 接口摘要供查阅。', 'custom');
     const form = node('form', 'tools-dialog-form'); form.noValidate = true;
     const name = input('text', '例如：公司天气服务', existing?.name || ''); name.required = true;
     const icon = node('select', 'tools-input'); [['spark', '✦ 星标'], ['chart', '◒ 图表'], ['database', '▦ 数据'], ['globe', '◎ 网络']].forEach(([value, label]) => icon.add(new Option(label, value))); icon.value = existing?.icon || 'spark';
@@ -278,7 +304,7 @@ globalThis.ToolsCenter = (() => {
     const importRow = node('div', 'tools-inline-fields'); append(importRow, importUrl, importButton); append(basic, field('从 URL 导入', importRow));
     const exampleRow = node('div', 'tools-inline-fields'); const fillExample = node('button', 'tools-outline-button', '填入示例'); fillExample.type = 'button'; append(exampleRow, example, fillExample); append(basic, field('快速开始', exampleRow));
     const details = node('section', 'tools-form-section');
-    append(details, node('h3', '', '工具预览'), preview, node('p', 'tools-field-hint', '解析结果只展示名称、描述、方法和路径。保存后可在工具中心加入工作流。'));
+    append(details, node('h3', '', '接口预览'), preview, node('p', 'tools-field-hint', '摘要保存在此浏览器。分析可调用的外部工具通过 MCP 连接。'));
     const policy = node('section', 'tools-form-section');
     append(policy, node('h3', '', '权限和说明'), field('鉴权方式', auth), field('标签', tags), field('隐私协议', privacy), field('自定义免责声明', disclaimer));
     const customStatus = statusLine();
@@ -331,7 +357,7 @@ globalThis.ToolsCenter = (() => {
   }
 
   function buildPluginDialog() {
-    const dialog = dialogShell('添加插件', '从 GitHub 安装声明式插件，安装前请确认仓库来源可信。', 'plugin');
+    const dialog = dialogShell('添加插件', '从可信的公开 GitHub 仓库导入声明式数据导出插件。', 'plugin');
     const form = node('form', 'tools-dialog-form'); form.noValidate = true;
     const url = input('url', 'https://github.com/owner/repo'); url.required = true;
     const status = statusLine();
@@ -342,7 +368,12 @@ globalThis.ToolsCenter = (() => {
       event.preventDefault(); status.textContent = '';
       if (!url.checkValidity()) { status.textContent = '请输入有效的 GitHub 仓库地址。'; return; }
       footer.submit.disabled = true; status.textContent = '正在从 GitHub 获取插件…';
-      try { await api('plugins/github', 'POST', {url: url.value.trim()}); await load(true); status.textContent = '插件已添加。'; setTimeout(() => dialog.close(), 500); }
+      try {
+        await api('plugins/github', 'POST', {url: url.value.trim()});
+        status.textContent = '插件已添加。';
+        await load(true, window.PonyPluginBoard?.refresh());
+        setTimeout(() => dialog.close(), 500);
+      }
       catch (error) { status.textContent = `添加失败。${error.message}`; }
       finally { footer.submit.disabled = false; }
     });
@@ -382,13 +413,23 @@ globalThis.ToolsCenter = (() => {
   }
 
   async function toggleMcp(item) {
-    try { await api(`mcp/${item.id}`, 'PUT', {...item, enabled: !item.enabled}); await window.refreshConsole?.(); await load(true); }
+    try {
+      await api(`mcp/${item.id}`, 'PUT', {...item, enabled: !item.enabled});
+      reads.delete('workflows/tools/mcp');
+      await window.refreshConsole?.();
+      await load(true);
+    }
     catch (error) { root.querySelector('#tools-status').textContent = `更新失败。${error.message}`; }
   }
 
   async function removeMcp(item) {
     if (!confirm(`删除 MCP 服务“${item.name}”？被工作流或邮件引用的服务需要先解除引用。`)) return;
-    try { await api(`mcp/${item.id}`, 'DELETE'); await window.refreshConsole?.(); await load(true); }
+    try {
+      await api(`mcp/${item.id}`, 'DELETE');
+      reads.delete('workflows/tools/mcp');
+      await window.refreshConsole?.();
+      await load(true);
+    }
     catch (error) { root.querySelector('#tools-status').textContent = `删除失败。${error.message}`; }
   }
 
@@ -405,8 +446,17 @@ globalThis.ToolsCenter = (() => {
 
   function records() {
     const result = [];
-    for (const item of state.mcp) result.push({type: 'mcp', id: item.id, label: item.name, description: item.transport === 'stdio' ? '本地 stdio 服务' : item.url, tags: ['MCP', item.enabled ? '已启用' : '已停用'], status: item.enabled ? '已启用' : '已停用', data: item});
-    for (const item of state.custom) result.push({type: 'custom', id: item.id, label: item.name, description: `${item.tools.length} 个 OpenAPI 工具 · ${item.schemaTitle}`, tags: ['自定义', ...(item.tags || [])], status: '本地工具', data: item});
+    for (const item of state.mcp) {
+      const grants = item.allowed_tools.filter(name => item.effects?.[name] === 'read');
+      const assigned = state.settings?.agents?.main?.tools;
+      const ready = item.enabled ? grants.filter(name => assigned?.includes(item.id + ':' + name)).length : 0;
+      const usage = state.errors.mcp || state.errors.settings || !assigned ? '工具配置待确认' :
+        `${grants.length} 个只读授权 · ${ready} 个可用于分析`;
+      const endpoint = item.transport === 'stdio' ? '本地 stdio 服务' : item.url;
+      result.push({type: 'mcp', id: item.id, label: item.name, description: `${endpoint} · ${usage}`,
+        tags: ['MCP', item.enabled ? '已启用' : '已停用'], status: item.enabled ? '已启用' : '已停用', data: item});
+    }
+    for (const item of state.custom) result.push({type: 'custom', id: item.id, label: item.name, description: `${item.tools.length} 个 OpenAPI 接口 · ${item.schemaTitle}`, tags: ['自定义', ...(item.tags || [])], status: '本地摘要', data: item});
     for (const item of state.plugins) result.push({type: 'plugin', id: item.id, label: item.label, description: item.capabilities?.join(' · ') || '插件能力', tags: ['插件', item.kind || '扩展'], status: item.available ? '可用' : '缺依赖', data: item});
     const options = state.catalog?.nodes?.tool?.options || {};
     for (const [id, item] of Object.entries(options)) result.push({type: 'workflow', id: `workflow-tool-${id}`, label: item.label, description: item.detail, tags: ['工作流', '内置工具'], status: '可加入流程', data: {id, ...item}});
@@ -445,11 +495,21 @@ globalThis.ToolsCenter = (() => {
     const copy = node('div', 'tools-resource-copy'); append(copy, heading, node('p', '', item.description));
     const tags = node('div', 'tools-card-tags'); for (const tag of item.tags || []) tags.append(node('span', '', tag));
     const footer = node('footer', 'tools-resource-footer');
-    if (item.type === 'mcp') append(footer, actionButton('编辑', () => open('mcp', item.data)), actionButton('测试与发现', () => inspectMcp(item.data)), actionButton(item.data.enabled ? '停用' : '启用', () => toggleMcp(item.data)), actionButton('删除', () => removeMcp(item.data), 'tools-card-button tools-card-button-danger'));
+    if (item.type === 'mcp') {
+      append(footer, actionButton('编辑', () => open('mcp', item.data)), actionButton('测试与发现', () => inspectMcp(item.data)),
+        actionButton('主 Agent 授权', () => window.ConsoleNavigation.navigate('settings', {panel: 'roles'})),
+        actionButton(item.data.enabled ? '停用' : '启用', () => toggleMcp(item.data)),
+        actionButton('删除', () => removeMcp(item.data), 'tools-card-button tools-card-button-danger'));
+    }
     if (item.type === 'custom') append(footer, actionButton('编辑', () => open('custom', {...item.data, schemaDraft: editableSchema(item.data)})), actionButton('删除', () => removeCustom(item.data), 'tools-card-button tools-card-button-danger'));
     if (item.type === 'plugin') {
-      if (item.data.github_url) { const link = node('a', 'tools-resource-link', '查看来源 ↗'); link.href = item.data.github_url; link.target = '_blank'; link.rel = 'noopener noreferrer'; footer.append(link); }
-      append(footer, actionButton('移除', () => removePlugin(item.data), 'tools-card-button tools-card-button-danger'));
+      if (item.data.github_url) {
+        const link = node('a', 'tools-resource-link', '查看来源 ↗');
+        link.href = item.data.github_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        const remove = actionButton('移除', () => removePlugin(item.data), 'tools-card-button tools-card-button-danger');
+        remove.disabled = Boolean(state.errors.plugin);
+        append(footer, link, remove);
+      } else footer.append(node('small', 'hint', '随控制台提供'));
     }
     if (item.type === 'workflow') append(footer, actionButton(item.data.canvas ? '打开画布' : '加入工作流', () => item.data.canvas ? openWorkflow() : addWorkflowTool(item.data.id)));
     append(card, icon, copy, tags, footer); return card;
@@ -475,7 +535,10 @@ globalThis.ToolsCenter = (() => {
 
   async function removePlugin(item) {
     if (!confirm(`移除插件“${item.label}”？`)) return;
-    try { await api(`plugins/github/${encodeURIComponent(item.id)}`, 'DELETE'); await load(true); }
+    try {
+      await api(`plugins/github/${encodeURIComponent(item.id)}`, 'DELETE');
+      await load(true, window.PonyPluginBoard?.refresh());
+    }
     catch (error) { root.querySelector('#tools-status').textContent = `移除失败。${error.message}`; }
   }
 
@@ -483,18 +546,25 @@ globalThis.ToolsCenter = (() => {
     window.ConsoleNavigation.navigate('workflow-canvas');
   }
 
-  function addWorkflowTool(id) {
+  async function addWorkflowTool(id) {
     openWorkflow();
-    const ready = window.DesktopWorkbench?.addBuiltinTool?.(id);
+    const scope = AnalysisMode.capture(), workbench = window.DesktopWorkbench;
+    await workbench?.ensureToolCatalog();
+    if (!AnalysisMode.current(scope) || location.hash !== '#workflow-canvas') return;
+    const ready = workbench?.addBuiltinTool(id);
     if (ready) notice('已将工作流工具加入当前流程。');
-    else notice('请先打开专业工作流画布，再将工具加入流程。', true);
+    else notice('请打开可编辑的预测分析流程，并确认节点目录已加载且画布仍可添加节点。', true);
   }
 
-  async function load(force = false) {
+  async function load(force = false, pluginRead = null) {
     if (!root) return;
     if (loading && !force) return loading;
     const request = (async () => {
-      const requests = await Promise.allSettled([api('mcp'), api('plugins'), api('workflows/catalog'), api('settings')]);
+      const get = path => api(path, 'GET', undefined, AbortSignal.timeout(10000));
+      const requests = await Promise.allSettled([
+        get('mcp'), pluginRead || window.PonyPluginBoard?.catalog(true) || get('plugins'),
+        loadWorkflowCatalog(), get('settings')
+      ]);
       if (loading !== request) return;
       state.errors = {};
       const [mcp, plugins, catalog, settings] = requests;
@@ -562,5 +632,6 @@ globalThis.ToolsCenter = (() => {
 
   document.addEventListener('click', handleGlobalAction, true);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safeInstall, {once: true}); else safeInstall();
-  return {install, view, refresh: () => load(true), openAction: kind => open(kind)};
+  return {install, view, refresh: () => load(true), openAction: kind => open(kind),
+    activeTools, toolAccess, loadMcpChoices, loadWorkflowCatalog};
 })();

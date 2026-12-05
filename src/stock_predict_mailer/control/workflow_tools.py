@@ -72,13 +72,18 @@ def call(engine, state, config, node):
     return {"tool": config["tool"], "label": label, "ready": ready, "reason": None if ready else requirement, **result}
 
 
-def authorized_mcp(store):
-    allowed = set(store.settings()["agents"]["main"]["tools"])
+def can_read_mcp(profile, tool):
+    return profile["enabled"] and tool in profile["allowed_tools"] and profile["effects"].get(tool) == "read"
+
+
+def authorized_mcp(store, selection=None):
+    allowed = set(store.settings()["agents"]["main"]["tools"] if selection is None else selection)
+    if not allowed:
+        return {}
     bindings = {}
     for profile in store.list("mcp"):
-        if profile["enabled"]:
-            for tool in profile["allowed_tools"]:
-                binding = f"{profile['id']}:{tool}"
-                if binding in allowed and profile["effects"].get(tool) == "read":
-                    bindings[binding] = f"{profile['name']} · {tool}"
+        for tool in profile["allowed_tools"]:
+            binding = f"{profile['id']}:{tool}"
+            if binding in allowed and can_read_mcp(profile, tool):
+                bindings[binding] = f"{profile['name']} · {tool}"
     return bindings

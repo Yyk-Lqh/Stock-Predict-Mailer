@@ -57,7 +57,7 @@
     },
     "control.memory": {
       "source": "stock_predict_mailer/control/memory.py",
-      "source_id": "57bc23ef79d062dcd53afa6d4c638012a911df38dd00bbac9ff321759221351d",
+      "source_id": "99b7b99a89f5e7f8322aedbdaf90b881a91703d13877f97e1aff207fe6817b56",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS memory_owners (id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, settings TEXT NOT NULL);",
         "CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, owner TEXT NOT NULL, state BLOB NOT NULL, updated TEXT NOT NULL);",
@@ -100,11 +100,14 @@
         }
       ],
       "initialize_when_absent": false,
-      "target_revision": "2"
+      "target_revision": "2",
+      "runtime_indexes": [
+        "CREATE INDEX IF NOT EXISTS memory_owner_mode ON memory_vectors(owner,mode);"
+      ]
     },
     "control.workflow_conversations": {
       "source": "stock_predict_mailer/control/memory.py",
-      "source_id": "57bc23ef79d062dcd53afa6d4c638012a911df38dd00bbac9ff321759221351d",
+      "source_id": "99b7b99a89f5e7f8322aedbdaf90b881a91703d13877f97e1aff207fe6817b56",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_conversations (\n                    owner TEXT NOT NULL, workflow TEXT NOT NULL, conversation TEXT NOT NULL, PRIMARY KEY(owner,workflow));",
         "CREATE UNIQUE INDEX IF NOT EXISTS workflow_conversation_id ON workflow_conversations(owner,conversation);"

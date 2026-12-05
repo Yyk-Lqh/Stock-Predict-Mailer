@@ -54,8 +54,7 @@ window.WorkflowChat = (() => {
   function choices(context = mode) {
     const model = AnalysisMode.read('model', context);
     const saved = AnalysisMode.read('tools', context);
-    const allowed = settings?.agents?.main?.tools || [];
-    return {...(model ? {model_id:model} : {}), ...(saved ? {tools:saved.filter(item => allowed.includes(item))} : {})};
+    return {...(model ? {model_id:model} : {}), ...(saved ? {tools:window.ToolsCenter.activeTools(saved)} : {})};
   }
   const effort = () => state().draft.effort || flow()?.reasoning_effort || settings?.default_reasoning_effort || 'extreme';
   async function importLocal(context) {

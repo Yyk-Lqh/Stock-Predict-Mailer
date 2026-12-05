@@ -316,6 +316,22 @@
     settingsForm.requestSubmit();
     await wait(() => !settingsSave.disabled && !settingsDirty && settings.global_temperature === Number(initialValue),
       'Fixture settings did not restore');
+    const memoryRecent = $('memory-recent');
+    const memorySave = $('memory-settings-actions').querySelector('button');
+    searchSettings('保留近期轮数');
+    assert(fieldMatch('memory-recent')?.checkVisibility(), 'Memory fields were missing from settings search');
+    searchKey('Enter');
+    await wait(() => document.activeElement === memoryRecent, 'Memory strategy did not load and receive focus');
+    assert(location.hash === '#settings/memory' && panel('memory').getAttribute('aria-current') === 'location' &&
+      document.activeElement === memoryRecent && !settingsForm.checkVisibility(), 'Search did not focus the memory setting in its own panel');
+    const priorTurns = (await api('memory/settings')).recent_turns;
+    for (const turns of [priorTurns === 6 ? 5 : priorTurns + 1, priorTurns]) {
+      memoryRecent.value = turns;
+      memorySave.click();
+      await wait(async () => !memorySave.disabled && (await api('memory/settings')).recent_turns === turns,
+        'Memory settings did not save from the settings panel');
+    }
+    panel('settings').click();
     await stage('settings');
     search.value = '插件';
     search.dispatchEvent(new Event('input', {bubbles: true}));
@@ -338,7 +354,7 @@
     }
     choose(3);
     assert(!opened() && location.hash === '#overview' && $('guide-heading') === document.activeElement, 'Guide target did not receive focus');
-    await wait(() => $('guide-readiness').textContent.includes('默认模型'), 'Guide content did not load');
+    await wait(() => !$('guide-readiness').textContent.includes('正在读取'), 'Guide status did not load');
     choose(2);
     const settingsPage = document.querySelector('[data-view-pane="settings"]');
     assert(location.hash === '#personalization' && $('appearance').checkVisibility() && settingsPage.hidden &&

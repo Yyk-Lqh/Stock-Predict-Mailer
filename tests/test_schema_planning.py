@@ -303,6 +303,15 @@ class SchemaTests(unittest.TestCase):
         after = self.plan("control")
         self.assertEqual(after["state"], "current", after)
 
+    def test_runtime_memory_index_accepts_existing_workspaces_and_checks_its_definition(self):
+        self.create("control", "control.base", "control.memory")
+        before = self.plan("control")
+        self.assertEqual(before["state"], "current", before)
+
+        with database(self.path("control")) as con:
+            con.execute("CREATE INDEX memory_owner_mode ON memory_vectors(mode,owner)")
+        self.assert_blocked("control", "STRUCTURAL_DRIFT")
+
     def test_partial_optional_memory_blocks(self):
         self.create("control", "control.base", "control.memory")
         with database(self.path("control")) as con:

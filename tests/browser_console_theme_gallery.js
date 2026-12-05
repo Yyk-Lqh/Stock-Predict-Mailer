@@ -145,12 +145,34 @@
       motion.click();
       assert(activeLayers.every(layer => layer.animationPlayState === 'running'), 'New theme did not resume');
     }
+    const transparent = panel => getComputedStyle(panel).backgroundColor === 'rgba(0, 0, 0, 0)';
+    const toolsPage = document.querySelector('[data-view-pane="tools"]');
+    const plugins = toolsPage.querySelector('[data-tools-tab="plugin"]');
+    for (const mode of ['lavender-grid', 'ocean-glow', 'ice-grid', last]) {
+      ConsoleNavigation.navigate('personalization');
+      find(mode).click();
+      document.querySelector('.rail-button[data-view="tools"]').click();
+      plugins.click();
+      check(mode);
+      assert(toolsPage.checkVisibility() && plugins.getAttribute('aria-selected') === 'true', 'Plugins tab did not open');
+      assert(transparent(toolsPage), `Plugins page masks the theme: ${mode}`);
+    }
+    const canvas = $('desktop-workflow-canvas');
+    const canvasLayers = [canvas, canvas.closest('.desktop-flow-layout'), $('desktop-focus')];
+    for (const mode of ['lavender-grid', 'ocean-glow', 'ice-grid', last]) {
+      ConsoleNavigation.navigate('personalization');
+      find(mode).click();
+      ConsoleNavigation.navigate('workflow-canvas');
+      check(mode);
+      assert(location.hash === '#workflow-canvas' && canvas.checkVisibility(), 'Professional canvas did not open');
+      assert(canvasLayers.every(transparent), `Workflow canvas masks the theme: ${mode}`);
+      assert(getComputedStyle(canvas).backgroundImage.startsWith('radial-gradient'), 'Workflow canvas lost its dot grid');
+    }
     const knowledgeLayout = document.querySelector('.knowledge-dify-layout');
     const checkKnowledge = mode => {
       ConsoleNavigation.navigate('personalization');
       find(mode).click();
       document.querySelector('.rail-button[data-view="knowledge"]').click();
-      const transparent = panel => getComputedStyle(panel).backgroundColor === 'rgba(0, 0, 0, 0)';
       const canvases = [knowledgeLayout, ...knowledgeLayout.querySelectorAll('.knowledge-dify-main')];
       assert(knowledgeLayout.checkVisibility() && canvases.every(transparent), 'Knowledge layout masks the theme');
       for (const [button, panel] of [['#knowledge-create-landing', '.knowledge-create-main'],

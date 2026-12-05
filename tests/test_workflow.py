@@ -535,3 +535,49 @@ class WorkflowTests(unittest.TestCase):
         settings["agents"]["main"]["tools"] = [profile["id"] + ":quotes", profile["id"] + ":mail"]
         self.store.save_settings(settings)
         self.assertEqual(authorized_mcp(self.store), {profile["id"] + ":quotes": "Fixture · quotes"})
+
+    def test_inherited_tools_skip_stale_grants_in_both_modes(self):
+        profiles = [
+            self.store.put("mcp", {"name": name, "url": "http://127.0.0.1:9001/mcp",
+                                   "enabled": enabled, "allowed_tools": ["context"], "effects": {"context": effect}})
+            for name, enabled, effect in (("停用", False, "read"), ("只读", True, "read"), ("邮件", True, "email"))
+        ]
+        configured = [profile["id"] + ":context" for profile in profiles]
+        settings = self.store.settings()
+        settings["agents"]["main"]["tools"] = configured
+        self.store.save_settings(settings)
+        p = MockPredictionAdapter().fetch()
+        context = MockContextAdapter().fetch()
+        with patch.object(self.engine.mcp, "call", return_value=context) as invoke:
+            ordinary = self.engine.submit({"prediction": p})
+            self.assertEqual(self.terminal(ordinary["id"])["status"]["state"], "completed")
+            professional = self.engine.submit(self.request("inherit-active"))
+            self.assertEqual(self.terminal(professional["id"])["status"]["state"], "completed")
+        self.assertEqual([call.args[0] for call in invoke.call_args_list], [profiles[1]["id"]] * 2)
+        self.assertEqual(self.store.settings()["agents"]["main"]["tools"], configured)
+        with self.assertRaisesRegex(ServiceError, "失去只读授权"):
+            self.engine.submit({"prediction": p, "tools": [configured[0]]})
+        explicit = graph()
+        explicit["nodes"][2]["data"]["config"]["binding"] = configured[2]
+        with self.assertRaisesRegex(ServiceError, "主 Agent 未获|必须启用并授权为只读"):
+            self.engine.submit(self.request("explicit-revoked", value=explicit))
+
+    def test_context_tool_checks_live_role_after_discovery(self):
+        profile = self.store.put("mcp", {"name": "Fixture", "url": "http://127.0.0.1:9001/mcp",
+                                         "allowed_tools": ["quotes"], "effects": {"quotes": "read"}})
+        settings = self.store.settings()
+        settings["agents"]["main"]["tools"] = [profile["id"] + ":quotes"]
+        self.store.save_settings(settings)
+        sent = []
+
+        async def during_discovery(*args, before_call, **kwargs):
+            settings["agents"]["main"]["tools"] = []
+            self.store.save_settings(settings)
+            before_call()
+            sent.append(args)
+
+        with patch.object(self.engine.mcp, "call", side_effect=during_discovery):
+            task = self.engine.submit({"prediction": MockPredictionAdapter().fetch()})
+            self.assertEqual(self.terminal(task["id"])["status"]["state"], "completed")
+        self.assertEqual(sent, [])
+        self.assertTrue(any(event.get("code") == "PERMISSION_DENIED" for event in self.store.events(task["id"])))

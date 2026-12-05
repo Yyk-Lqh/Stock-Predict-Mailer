@@ -1,10 +1,11 @@
 import sqlite3
 import time
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import test_control
 from stock_predict_mailer.agent_service.adapters import MockContextAdapter, MockPredictionAdapter
+from stock_predict_mailer.control.memory import encoded
 
 
 class MemoryFlowTests(unittest.TestCase):
@@ -163,7 +164,21 @@ class MemoryFlowTests(unittest.TestCase):
         events = self.client.get(f"/api/tasks/{tid}/events").json()["events"]
         self.assertTrue(any("prediction" in event.get("types", []) for event in events))
         mid = next(item["id"] for item in self.client.get("/api/memory").json() if item["kind"] == "preference")
+        source_path = f"/api/memory/{mid}/source"
+        source = self.client.get(source_path).json()
+        self.assertEqual(source["source_conversation"], cid)
+        self.assertEqual(source["message"], "请记住我偏好简版报告")
+        self.assertEqual(self.client.get(source_path, headers={"X-Analysis-Mode": "professional"}).status_code, 403)
+        config = {"enabled": False, "context_bytes": 1024, "recent_turns": 1}
+        self.assertEqual(self.client.put("/api/memory/settings", json=config).json(), config)
+        self.assertEqual(self.client.get("/api/memory/settings", headers={"X-Analysis-Mode": "professional"}).json(), config)
+        disabled_id, disabled = self.run_task(self.conversation(), prediction=p, message="请记住此偏好")
+        self.assertEqual(disabled["report_format"], "standard")
+        self.assertFalse(any("types" in event for event in self.client.get(f"/api/tasks/{disabled_id}/events").json()["events"]))
+        self.assertEqual(self.client.get("/api/tasks/" + tid).json()["artifacts"][0]["parts"][0]["data"]["analysis"]["report_format"], "brief")
+        self.client.put("/api/memory/settings", json={**config, "enabled": True}).raise_for_status()
         self.access()
+        self.assertEqual(self.client.get(source_path).status_code, 404)
         self.assertEqual(self.client.get("/api/memory").json(), [])
         for path in (f"/api/tasks/{tid}", f"/api/tasks/{tid}/events", f"/api/conversations/{cid}"):
             self.assertIn(self.client.get(path).status_code, (403, 404))
@@ -172,9 +187,46 @@ class MemoryFlowTests(unittest.TestCase):
         self.assertEqual(self.client.put(f"/api/memory/{mid}", json={**pref, "content": "偏好标准版", "report_format": "standard"}).status_code, 200)
         _, corrected = self.run_task(self.conversation(), prediction=p)
         self.assertEqual(corrected["report_format"], "standard")
+        self.assertEqual(self.client.delete(f"/api/conversations/{cid}").status_code, 200)
+        self.assertEqual(self.client.get(source_path).status_code, 404)
+        self.assertEqual(self.client.get("/api/memory", params={"kind": "preference"}).json()["items"][0]["id"], mid)
         self.assertEqual(self.client.delete(f"/api/memory/{mid}").status_code, 200)
+        self.assertEqual(self.client.get(source_path).status_code, 404)
         after, _ = self.run_task(self.conversation(), prediction=p)
         self.assertFalse(any("preference" in event.get("types", []) for event in self.client.get(f"/api/tasks/{after}/events").json()["events"]))
+
+    def test_search_all_scoped_pages_and_reject_implicit_merge(self):
+        owner = self.server.engine.memory.owner(self.access())
+        other = self.server.engine.memory.create_owner()["owner"]
+        memory = self.server.engine.memory
+        entry = {"content": "测试 铜价 DEMO", "kind": "preference", "tags": ["风险"],
+                 "report_format": None, "subject": None, "applies_at": None, "expires_at": None,
+                 "data_version": None, "confirmed": True}
+        with memory.store.db() as con:
+            with patch("stock_predict_mailer.control.memory.utcnow") as clock:
+                clock.return_value.isoformat.return_value = "2026-12-05T00:00:00+00:00"
+                first = memory._write_vector(con, owner, entry)
+                second = memory._write_vector(con, owner, {**entry, "tags": ["报告"], "report_format": "brief"})
+                memory._write_vector(con, owner, entry, mode="professional")
+                memory._write_vector(con, other, entry)
+            for index in range(102):
+                memory._write_vector(con, owner, {**entry, "content": str(index), "kind": "user_statement"})
+        path = "/api/memory"
+        scope = {"X-Analysis-Mode": "standard"}
+        params = {"limit": 1, "q": "铜 ＤＥＭＯ", "kind": "preference"}
+        page = self.client.get(path, params=params, headers=scope).json()
+        self.assertEqual([item["id"] for item in page["items"]], [second["id"]])
+        last = self.client.get(path, params={**params, "before": page["next_before"]}, headers=scope).json()
+        self.assertEqual([item["id"] for item in last["items"]], [first["id"]])
+        self.assertIsNone(last["next_before"])
+        self.assertEqual(self.client.get(path, params={"q": "无匹配"}, headers=scope).json()["items"], [])
+        self.assertEqual(self.client.get(path, params={"q": "长" * 81}).status_code, 400)
+        self.assertEqual(self.client.get(path + "/pending?q=铜").status_code, 400)
+        conflict = self.client.put(f"{path}/{first['id']}", headers=scope, json={**entry, "report_format": "standard"})
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        saved = self.client.get(path, params={"kind": "preference"}, headers=scope).json()["items"]
+        self.assertEqual([(item["id"], item["report_format"]) for item in saved],
+                         [(second["id"], "brief"), (first["id"], None)])
 
     def test_vector_write_failure_preserves_turn_until_retry(self):
         self.access()
@@ -193,3 +245,43 @@ class MemoryFlowTests(unittest.TestCase):
         self.run_task(cid, message="继续")
         self.assertEqual(self.client.get("/api/memory/pending").json(), [])
         self.assertEqual(self.client.get("/api/memory").json()[0]["content"], "关注 DEMO.SZ")
+
+    def test_retried_older_write_keeps_the_newer_preference(self):
+        self.access()
+        old, new = self.conversation(), self.conversation()
+        p = MockPredictionAdapter().fetch()
+        with patch.object(self.server.engine.memory, "_write_vector", side_effect=sqlite3.OperationalError("simulated write failure")):
+            self.run_task(old, prediction=p, message="请记住我偏好简版报告")
+        self.run_task(new, prediction=p, message="请记住我偏好标准版报告")
+        self.assertEqual(len(self.client.get("/api/memory/pending").json()), 1)
+        self.run_task(old, message="继续分析")
+        self.assertEqual(self.client.get("/api/memory/pending").json(), [])
+        [item] = self.client.get("/api/memory").json()
+        self.assertEqual((item["report_format"], item["source_conversation"]), ("standard", new))
+
+    def test_management_lists_records_that_recall_must_skip(self):
+        memory = self.server.engine.memory
+        owner = memory.owner(self.access())
+        p = MockPredictionAdapter().fetch()
+        base = {"kind": "watchlist", "importance": 3, "subject": p["subject"],
+                "applies_at": None, "expires_at": None, "data_version": None,
+                "confirmed": True, "report_format": None}
+        with memory.store.db() as con:
+            live = memory._write_vector(con, owner, {**base, "tags": ["有效"], "content": "有效观察"})
+            memory._write_vector(con, owner, {**base, "tags": ["过期"], "content": "过期观察",
+                                             "expires_at": "2000-01-01T00:00:00+00:00"})
+            memory._write_vector(con, owner, {**base, "tags": ["未确认"], "content": "未确认观察", "confirmed": False})
+            memory._write_vector(con, owner, {**base, "tags": ["其他标的"], "content": "其他标的观察", "subject": "OTHER.SZ"})
+        self.assertEqual(len(self.client.get("/api/memory?q=观察").json()["items"]), 4)
+        recalled = memory.recall(owner, {"prediction": p, "message": "关注观察", "goal": "overview"})
+        self.assertEqual([item["id"] for item in recalled], [live["id"]])
+        cid = self.conversation()
+        request = {"prediction": p, "message": "关注观察", "goal": "overview"}
+        progress = Mock()
+        self.assertEqual([item["id"] for item in memory.context(owner, cid, request, 0, progress)["recalled"]],
+                         [live["id"]])
+        progress.emit.assert_called_once()
+        progress.reset_mock()
+        empty = {"summary": [], "recent": [], "recalled": [], "constraints": []}
+        self.assertEqual(memory.context(owner, cid, request, 14500 - len(encoded(empty)), progress), empty)
+        progress.emit.assert_not_called()

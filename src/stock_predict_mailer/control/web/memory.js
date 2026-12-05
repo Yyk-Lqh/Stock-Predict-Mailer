@@ -70,7 +70,7 @@ window.ConsoleNavigation = (() => {
   const rail = $('sidebar'), drawer = $('sidebar-toggle'), main = $('main-content');
   const sessions = $('session-menu'), summary = sessions.querySelector('summary');
   const tooltip = $('rail-tooltip'), narrow = matchMedia('(max-width: 640px)');
-  const pages = new Set(['analysis', 'knowledge', 'records', 'memory', 'tools', 'settings', 'profile', 'personalization', 'overview']);
+  const pages = new Set(['analysis', 'knowledge', 'records', 'tools', 'settings', 'profile', 'personalization', 'overview']);
   const accountPages = {settings: 'account-settings', profile: 'account-personal',
     personalization: 'account-personalization', overview: 'account-guide'};
   const personalLinks = [...$('personalization-nav').querySelectorAll('[data-personalization-link]')];
@@ -187,7 +187,9 @@ window.ConsoleNavigation = (() => {
     $('account-toggle').classList.toggle('account-page-active', Object.hasOwn(accountPages, route));
   }
   function commit(value, replace = false, panel = null) {
-    const section = value === 'personalization' && panel && panel !== defaultPersonalPanel ? '/' + panel : '';
+    const hasSection = value === 'personalization' && panel !== defaultPersonalPanel ||
+      value === 'settings' && panel === 'memory' || value === 'overview' && panel !== 'start';
+    const section = hasSection && panel ? '/' + panel : '';
     const nextHash = '#' + value + section, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
     const prior = history.state;
     const changed = location.hash !== nextHash || prior?.analysisMode !== analysisMode;
@@ -217,12 +219,14 @@ window.ConsoleNavigation = (() => {
     for (const [key, panel] of personalPanels) panel.hidden = key !== id;
   }
   function navigate(value, {analysisMode, panel, replace = false, focus = false} = {}) {
+    if (value === 'memory') { value = 'settings'; panel = 'memory'; }
     if (value === 'settings' && panel === 'appearance') value = 'personalization';
     if (!pages.has(value) && !Object.hasOwn(surfaces, value)) return;
     const surface = surfaces[value], nextMode = surface ? 'professional' : analysisMode;
     let activePanel = null;
     if (value === 'settings') activePanel = window.SettingsNavigation.resolve(panel);
     if (value === 'personalization') activePanel = personalPanels.has(panel) ? panel : defaultPersonalPanel;
+    if (value === 'overview') activePanel = window.ConsoleGuide.resolve(panel);
     const shouldFocus = focus || drawerOpen();
     applying = true;
     try {
@@ -232,6 +236,7 @@ window.ConsoleNavigation = (() => {
       }
       if (value === 'analysis' || surface) window.WorkflowChat?.navigate(surface || 'canvas');
       commit(value, replace, activePanel);
+      if (value === 'overview') window.ConsoleGuide.showChapter(activePanel);
       showView(surface ? 'analysis' : value);
       if (value === 'settings') showPanel(activePanel);
       if (value === 'personalization') showPersonalPanel(activePanel);
@@ -244,22 +249,24 @@ window.ConsoleNavigation = (() => {
     const shouldFocus = drawerOpen();
     setDrawer(false);
     if (name === 'analysis') window.WorkflowChat?.navigate('canvas');
-    const panel = name === 'personalization' ? defaultPersonalPanel : null;
-    if (panel) showPersonalPanel(panel);
+    const panel = name === 'personalization' ? defaultPersonalPanel : name === 'overview' ? 'start' : null;
+    if (name === 'personalization') showPersonalPanel(panel);
+    if (name === 'overview') window.ConsoleGuide.showChapter(panel);
     commit(name, false, panel);
     if (shouldFocus) focusPage(name);
   }
   function restore() {
     const hash = location.hash.slice(1);
-    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization'};
+    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization', 'settings/memory': 'memory'};
     const personal = /^personalization(?:\/([^/]+))?$/.exec(hash);
+    const guide = /^overview(?:\/([^/]+))?$/.exec(hash);
     const saved = history.state;
     const {workspace, owner} = AnalysisMode.capture();
     const state = !saved?.workspace || saved.workspace === workspace && saved.owner === owner ? saved : null;
     const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
-    const value = personal ? 'personalization' : Object.hasOwn(alias, hash) ? alias[hash] :
+    const value = personal ? 'personalization' : guide ? 'overview' : Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
       pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial || 'analysis';
-    const panel = personal ? personal[1] : {models: 'models', collab: 'settings'}[hash] || state?.panel;
+    const panel = personal ? personal[1] : guide ? guide[1] : {models: 'models', collab: 'settings'}[hash] || state?.panel;
     ready = true;
     navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, replace: true});
   }
@@ -285,7 +292,7 @@ window.ConsoleNavigation = (() => {
       if (mode === AnalysisMode.active()) { if (drawerOpen()) setDrawer(false, true); return; }
       const value = onAnalysis && mode === 'professional' ? workflowRoutes[window.WorkflowChat.surface()] :
         onAnalysis ? 'analysis' : route || 'analysis';
-      navigate(value, {analysisMode: mode, panel: value === 'personalization' ? history.state?.panel : undefined});
+      navigate(value, {analysisMode: mode, panel: value === 'personalization' || value === 'overview' ? history.state?.panel : undefined});
     };
   }
   setDrawer(false);
@@ -299,11 +306,11 @@ window.ConsoleNavigation = (() => {
       if (!ready) return;
       const surface = AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : 'analysis';
       const page = route === 'analysis' || Object.hasOwn(surfaces, route) ? surface || 'analysis' : route;
-      navigate(page, {replace:true, panel: page === 'personalization' ? history.state?.panel : undefined});
+      navigate(page, {replace:true, panel: page === 'personalization' || page === 'overview' ? history.state?.panel : undefined});
     },
     workflowChanged(surface) { if (!applying && ready) commit(workflowRoutes[surface]); },
     panelChanged(panel) {
-      if (!applying && route === 'settings') history.replaceState({...history.state, panel}, '', location.href);
+      if (!applying && route === 'settings') commit('settings', false, panel);
     }
   };
 })();
@@ -1240,10 +1247,11 @@ window.SettingsNavigation = (() => {
   const guidance = $('settings-search-location');
   const normalize = value => value.normalize('NFKC').trim().toLowerCase();
   const categoryName = button => button.textContent.replace('↗', '').trim();
-  let active = 'models', located;
+  let active = 'models', located, selection = 0;
 
   function resolve(id) { return controls.has(id) ? id : active; }
   function show(id) {
+    ++selection;
     located?.classList.remove('settings-located');
     located = null;
     guidance.hidden = true;
@@ -1259,6 +1267,7 @@ window.SettingsNavigation = (() => {
     }
     $('settings-panel-heading').textContent = current.textContent.trim();
     $('settings-panel-description').textContent = current.dataset.summary;
+    window.MemoryManagement?.view(active === 'memory');
     window.ConsoleNavigation?.panelChanged(active);
   }
 
@@ -1286,11 +1295,16 @@ window.SettingsNavigation = (() => {
     return entries.sort((left, right) => left.rank - right.rank);
   }
 
-  function locate(entry) {
+  async function locate(entry) {
     const field = entry.field.id ? $(entry.field.id) : entry.field;
     if (!field?.isConnected) return;
     clearSearch();
     show(entry.category);
+    if (entry.category === 'memory') {
+      const selected = selection, scope = AnalysisMode.capture();
+      await window.MemoryManagement?.policyReady();
+      if (selected !== selection || document.body.dataset.view !== 'settings' || !AnalysisMode.current(scope)) return;
+    }
     for (let node = field.parentElement; node; node = node.parentElement)
       if (node.tagName === 'DETAILS') node.open = true;
 
@@ -1308,7 +1322,7 @@ window.SettingsNavigation = (() => {
         message = '请选择支持温度设置的模型。';
       }
     }
-    if (target.disabled || target.closest('[inert]') || !target.checkVisibility()) {
+    if (target.matches(':disabled') || target.closest('[inert]') || !target.checkVisibility()) {
       target = $('settings-panel-heading');
       message = `「${entry.title}」当前不可编辑。`;
     }
@@ -1528,21 +1542,338 @@ window.ProfilePage = (() => {
   return {view, identity};
 })();
 
+window.MemoryManagement = (() => {
+  const kinds = {
+    user_statement: '用户陈述', preference: '偏好', watchlist: '关注标的',
+    constraint: '分析约束', prediction: '历史预测', inference: '历史推断'
+  };
+  const modes = {standard: '普通模式', professional: '专业模式', legacy: '历史兼容模式'};
+  const formats = [['', '无格式偏好'], ['brief', '简版'], ['standard', '标准版']];
+  const policy = $('memory-policy'), fields = $('memory-policy-fields'), list = $('memory-entries');
+  const filters = $('memory-filters'), search = $('memory-query'), kind = $('memory-kind');
+  const dialog = $('memory-dialog'), dialogForm = $('memory-dialog-form'), dialogBody = $('memory-dialog-body');
+  const dialogSubmit = $('memory-dialog-submit'), dialogClose = $('memory-dialog-close');
+  let state, visible = false, activeDialog;
+  for (const [value, name] of Object.entries(kinds)) kind.add(new Option(name, value));
+  const current = value => Boolean(value && value === state && AnalysisMode.current(value.scope));
+  const request = (value, path, method = 'GET', body, signal) =>
+    api(path, method, body, signal || AbortSignal.timeout(12000), value.scope);
+  const readPolicy = () => ({
+    enabled: $('memory-enabled').checked,
+    context_bytes: $('memory-threshold').valueAsNumber,
+    recent_turns: $('memory-recent').valueAsNumber
+  });
+  function showPolicy(config) {
+    $('memory-enabled').checked = config.enabled;
+    $('memory-threshold').value = config.context_bytes;
+    $('memory-recent').value = config.recent_turns;
+    $('memory-policy-state').textContent = config.enabled ? '已启用' : '已关闭';
+  }
+  function showPending(value) {
+    const el = $('memory-pending');
+    if (value.pending == null) return;
+    el.textContent = value.pending === 'error' ? '待写状态读取失败，可刷新重试。' :
+      !value.pending ? '没有待保存的记忆。' :
+      value.config?.enabled === false ? '有待保存的记忆。重新启用后，继续来源会话即可重试。' :
+      '有待保存的记忆。启用长期记忆时，继续来源会话即可重试。';
+  }
+  async function loadPolicy(value) {
+    if (value.policyBusy || value.dirty) return;
+    value.policyBusy = true;
+    fields.disabled = true;
+    $('memory-policy-retry').hidden = true;
+    $('memory-policy-state').textContent = '正在读取策略…';
+    try {
+      const data = await request(value, 'memory/settings');
+      if (!current(value)) return;
+      value.config = data;
+      showPolicy(data);
+      showPending(value);
+    } catch (error) {
+      if (!current(value)) return;
+      $('memory-policy-state').textContent = '读取策略失败。' + error.message;
+      $('memory-policy-retry').hidden = false;
+    } finally {
+      if (current(value)) {
+        value.policyBusy = false;
+        fields.disabled = !value.config || value.scope.mode === 'legacy';
+      }
+    }
+  }
+  policy.oninput = () => {
+    state.dirty = true;
+    $('memory-policy-feedback').textContent = '有未保存的策略修改。';
+  };
+  policy.onsubmit = async event => {
+    event.preventDefault();
+    const value = state;
+    if (!current(value) || fields.disabled || !policy.reportValidity()) return;
+    const draft = readPolicy();
+    fields.disabled = true;
+    value.policyBusy = true;
+    $('memory-policy-feedback').textContent = '正在保存策略…';
+    try {
+      const saved = await request(value, 'memory/settings', 'PUT', draft);
+      if (!current(value)) return;
+      value.config = saved;
+      value.dirty = false;
+      showPolicy(saved);
+      showPending(value);
+      $('memory-policy-feedback').textContent = '记忆设置已保存。';
+    } catch (error) {
+      if (current(value)) $('memory-policy-feedback').textContent = '策略保存失败。' + error.message;
+    } finally {
+      if (current(value)) {
+        value.policyBusy = false;
+        fields.disabled = false;
+      }
+    }
+  };
+  $('memory-policy-retry').onclick = () => { state.policyLoad = loadPolicy(state); };
+
+  async function loadPending(value) {
+    const ticket = ++value.pendingTicket;
+    $('memory-pending').textContent = '正在读取待写状态…';
+    let pending;
+    try {
+      pending = (await request(value, 'memory/pending?limit=1')).items.length > 0;
+    } catch (_) {
+      pending = 'error';
+    }
+    if (!current(value) || value.pendingTicket !== ticket) return;
+    value.pending = pending;
+    showPending(value);
+  }
+  function present(item, value) {
+    const card = text(list, 'article', '', 'execution-panel memory-entry');
+    text(card, 'h4', [kinds[item.kind] || '长期记忆', item.subject].filter(Boolean).join(' · '));
+    const meta = [
+      ...(item.tags || []),
+      item.recorded_at && '更新于 ' + fmt(item.recorded_at),
+      item.applies_at && '适用时间 ' + fmt(item.applies_at),
+      item.expires_at && (Date.parse(item.expires_at) <= Date.now() ? '已过期 ' : '有效至 ') + fmt(item.expires_at),
+      item.data_version && '数据版本 ' + item.data_version,
+      item.confirmed === false && '未确认，跳过召回',
+      item.report_format && '报告偏好 ' + formats.find(([key]) => key === item.report_format)?.[1]
+    ].filter(Boolean);
+    if (meta.length) text(card, 'p', meta.join(' · '), 'hint');
+    const content = item.content || '';
+    if (content.length > 160) {
+      text(card, 'p', content.slice(0, 160) + '…', 'memory-content');
+      const details = text(card, 'details', '');
+      text(details, 'summary', '查看完整内容');
+      text(details, 'p', content, 'memory-content');
+    } else text(card, 'p', content, 'memory-content');
+    const actions = text(card, 'div', '', 'actions');
+    if (item.source_conversation && item.source_message != null) {
+      entryButton(actions, '查看来源', 'source', item, value);
+    } else text(actions, 'span', '无来源记录', 'hint');
+    if (value.scope.mode !== 'legacy') {
+      entryButton(actions, '更正', 'edit', item, value);
+      entryButton(actions, '删除', 'delete', item, value);
+    }
+  }
+  async function loadList(value, {reset = false} = {}) {
+    if (!current(value)) return;
+    if (reset) value.cursors = [null];
+    value.listAbort?.abort();
+    const controller = new AbortController();
+    value.listAbort = controller;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
+    const cursor = value.cursors.at(-1);
+    const params = new URLSearchParams({limit: '20'});
+    if (value.query) params.set('q', value.query);
+    if (value.kind) params.set('kind', value.kind);
+    if (cursor != null) params.set('before', cursor);
+    list.replaceChildren();
+    $('memory-pages').hidden = true;
+    $('memory-list-status').textContent = '正在读取长期记忆…';
+    const latest = () => current(value) && value.listAbort === controller;
+    try {
+      const page = await request(value, 'memory?' + params, 'GET', undefined, signal);
+      if (!latest()) return;
+      for (const item of page.items) present(item, value);
+      value.next = page.next_before;
+      $('memory-next').disabled = value.next == null;
+      $('memory-prev').disabled = value.cursors.length === 1;
+      $('memory-pages').hidden = value.cursors.length === 1 && value.next == null;
+      $('memory-list-status').textContent = page.items.length ?
+        `第 ${value.cursors.length} 页 · ${page.items.length} 条` : (value.query || value.kind) ? '没有匹配的记忆。' : '暂无长期记忆。';
+    } catch (error) {
+      if (latest()) $('memory-list-status').textContent = '读取长期记忆失败。请选择「刷新」重试。' + error.message;
+    }
+  }
+  filters.onsubmit = event => {
+    event.preventDefault();
+    state.query = search.value.trim();
+    state.kind = kind.value;
+    $('memory-list-feedback').textContent = '';
+    loadList(state, {reset: true});
+  };
+  kind.onchange = () => filters.requestSubmit();
+  $('memory-refresh').onclick = () => {
+    loadList(state);
+    loadPending(state);
+  };
+  $('memory-prev').onclick = () => {
+    if (state.cursors.length > 1) state.cursors.pop();
+    $('memory-list-heading').focus();
+    loadList(state);
+  };
+  $('memory-next').onclick = () => {
+    const value = state;
+    if (state.next == null) return;
+    state.cursors.push(state.next);
+    $('memory-list-heading').focus();
+    loadList(value);
+  };
+
+  function entryButton(actions, label, operation, item, value) {
+    const button = text(actions, 'button', label, 'btn tiny');
+    button.type = 'button';
+    button.onclick = () => openEntry(button, operation, item, value);
+  }
+  async function openEntry(trigger, operation, item, value) {
+    if (!current(value) || dialog.open) return;
+    const opened = {value, trigger, operation, item, busy: false};
+    activeDialog = opened;
+    $('memory-dialog-title').textContent = {edit: '更正长期记忆', delete: '删除长期记忆？', source: '记忆来源'}[operation];
+    $('memory-dialog-feedback').textContent = '';
+    dialogBody.replaceChildren();
+    dialogSubmit.hidden = operation === 'source';
+    dialogSubmit.disabled = dialogClose.disabled = false;
+    dialogSubmit.textContent = operation === 'delete' ? '确认删除' : '保存更正';
+    dialogClose.textContent = operation === 'source' ? '关闭' : '取消';
+    if (operation === 'edit') {
+      const label = text(dialogBody, 'label', '记忆内容', 'field');
+      const content = text(label, 'textarea', '');
+      content.value = item.content || '';
+      content.required = true;
+      content.maxLength = 800;
+      content.rows = 5;
+      opened.content = content;
+      if (item.kind === 'preference') {
+        const format = text(text(dialogBody, 'label', '报告格式偏好', 'field mt-10'), 'select', '');
+        for (const [key, name] of formats) format.add(new Option(name, key));
+        format.value = item.report_format || '';
+        opened.format = format;
+      }
+    } else if (operation === 'delete') {
+      text(dialogBody, 'p', (item.content || '').slice(0, 160), 'memory-content');
+      text(dialogBody, 'p', '删除后，此条目将退出后续长期召回。来源会话与已生成报告会保留。', 'hint');
+    } else text(dialogBody, 'p', '正在读取来源…', 'hint');
+    dialog.showModal();
+    opened.content?.focus();
+    if (operation !== 'source') return;
+    try {
+      const source = await request(value, `memory/${encodeURIComponent(item.id)}/source`);
+      if (!current(value) || activeDialog !== opened || !dialog.open) return;
+      dialogBody.replaceChildren();
+      text(dialogBody, 'p', `分析会话 ${source.source_conversation} · 消息 #${source.source_message}`, 'hint memory-content');
+      text(dialogBody, 'p', source.message || '来源会话中的记忆提交未附消息正文。', 'memory-content');
+      text(dialogBody, 'p', '这里显示保存时的原始消息。更正只更新长期条目。', 'hint');
+    } catch (error) {
+      if (current(value) && activeDialog === opened && dialog.open) {
+        dialogBody.replaceChildren();
+        text(dialogBody, 'p', error.status === 404 ? '原会话或消息已不可用。' : '读取来源失败，请关闭后重试。' + error.message, 'hint');
+      }
+    }
+  }
+  dialogClose.onclick = () => dialog.close();
+  dialog.addEventListener('cancel', event => { if (activeDialog?.busy) event.preventDefault(); });
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    const closed = activeDialog;
+    activeDialog = null;
+    dialogBody.replaceChildren();
+    if (closed && visible && current(closed.value)) {
+      (closed.trigger.isConnected ? closed.trigger : $('memory-list-heading')).focus();
+    }
+  });
+  dialogForm.onsubmit = async event => {
+    event.preventDefault();
+    const opened = activeDialog;
+    if (!opened || !current(opened.value) || opened.busy || opened.operation === 'source') return;
+    const {item, value, operation} = opened;
+    const path = 'memory/' + encodeURIComponent(item.id);
+    let body;
+    if (operation === 'edit') {
+      const content = opened.content.value;
+      if (!content.trim()) {
+        $('memory-dialog-feedback').textContent = '请输入记忆内容。';
+        opened.content.focus();
+        return;
+      }
+      const keys = ['kind', 'tags', 'importance', 'subject', 'applies_at', 'expires_at', 'data_version', 'confirmed'];
+      body = Object.fromEntries(keys.map(key => [key, item[key]]));
+      body.content = content;
+      body.report_format = opened.format?.value || null;
+    }
+    opened.busy = dialogSubmit.disabled = dialogClose.disabled = true;
+    if (opened.content) opened.content.readOnly = true;
+    if (opened.format) opened.format.disabled = true;
+    $('memory-dialog-feedback').textContent = operation === 'edit' ? '正在保存更正…' : '正在删除…';
+    try {
+      await request(value, path, operation === 'edit' ? 'PUT' : 'DELETE', body);
+      if (!current(value)) return;
+      if (activeDialog === opened && dialog.open) dialog.close();
+      $('memory-list-feedback').textContent = operation === 'edit' ? '更正已保存。' : '记忆已删除。';
+      if (visible) {
+        loadList(value, {reset: true});
+        loadPending(value);
+      }
+    } catch (error) {
+      if (current(value) && activeDialog === opened && dialog.open) {
+        $('memory-dialog-feedback').textContent = (operation === 'edit' ? '更正失败。' : '删除失败。') + error.message;
+      }
+    } finally {
+      if (activeDialog === opened) {
+        opened.busy = dialogSubmit.disabled = dialogClose.disabled = false;
+        if (opened.content) opened.content.readOnly = false;
+        if (opened.format) opened.format.disabled = false;
+      }
+    }
+  };
+  function reset(reload = true) {
+    state?.listAbort?.abort();
+    if (dialog.open) dialog.close();
+    dialogBody.replaceChildren();
+    activeDialog = null;
+    list.replaceChildren();
+    policy.reset();
+    filters.reset();
+    fields.disabled = true;
+    $('memory-pages').hidden = true;
+    $('memory-details').hidden = true;
+    for (const id of ['memory-policy-feedback', 'memory-list-feedback', 'memory-pending', 'memory-list-status']) $(id).textContent = '';
+    state = {scope: AnalysisMode.capture(), query: '', kind: '', cursors: [null], pendingTicket: 0};
+    if (reload && visible) open();
+  }
+  function open() {
+    if (!current(state)) { reset(false); }
+    if (!state.scope.key || !state.scope.owner) return;
+    $('memory-details').hidden = false;
+    $('memory-scope').textContent = `当前工作区 · ${modes[state.scope.mode]}。条目按身份和模式隔离。策略由当前身份的普通和专业模式共享。` +
+      (state.scope.mode === 'legacy' ? ' 历史条目仅可查看。' : '');
+    state.policyLoad = loadPolicy(state);
+    loadList(state, {reset: true});
+    loadPending(state);
+  }
+  function view(next) {
+    if (next === visible) return;
+    visible = next;
+    if (next) open();
+    else if (dialog.open) dialog.close();
+  }
+  return {view, reset, policyReady: () => state?.policyLoad};
+})();
+
 async function refreshMemory() {
   const scope = AnalysisMode.capture();
-  const active = Boolean(memoryKey);
-  if (!active) {
-    $('memory-details').hidden = true;
-    $('conversation-fields').hidden = true;
-    return;
-  }
-  const [conversations, entries, config, pending] = await Promise.all([
-    api('conversations', 'GET', undefined, undefined, scope), api('memory', 'GET', undefined, undefined, scope),
-    api('memory/settings'), api('memory/pending', 'GET', undefined, undefined, scope)
-  ]);
+  $('conversation-fields').hidden = !scope.key;
+  if (!scope.key) return;
+  const conversations = await api('conversations', 'GET', undefined, undefined, scope);
   if (!AnalysisMode.current(scope)) return;
-  $('memory-details').hidden = false;
-  $('conversation-fields').hidden = false;
   const selector = $('conversation-id');
   const selected = selector.value;
   selector.replaceChildren(new Option('独立任务', ''));
@@ -1551,46 +1882,8 @@ async function refreshMemory() {
   }
   if (selected && ![...selector.options].some(option => option.value === selected)) selector.add(new Option('分析会话', selected));
   selector.value = selected;
-  $('memory-enabled').checked = config.enabled;
-  $('memory-threshold').value = config.context_bytes;
-  $('memory-recent').value = config.recent_turns;
-  $('memory-pending').textContent = pending.length ? `待保存 ${pending.length} 条。继续对应会话时会重试。` : '待写队列为空';
-  const list = $('memory-entries');
-  list.replaceChildren();
-  if (!entries.length) text(list, 'p', '暂无长期记忆。');
-  for (const item of entries) {
-    const card = document.createElement('article');
-    card.className = 'execution-panel';
-    text(card, 'h3', `${item.kind} · ${item.tags.join(' / ')}`);
-    text(card, 'p', [item.subject, item.applies_at, item.data_version, item.recorded_at].filter(Boolean).join(' · '));
-    const field = document.createElement('textarea');
-    field.value = item.content;
-    field.maxLength = 800;
-    field.setAttribute('aria-label', '记忆内容');
-    card.append(field);
-    const format = document.createElement('select');
-    format.setAttribute('aria-label', '报告格式偏好');
-    for (const [value, label] of [['', '普通偏好'], ['brief', '简版'], ['standard', '标准版']]) {
-      format.append(new Option(label, value));
-    }
-    format.value = item.report_format || '';
-    if (item.kind === 'preference') card.append(format);
-    field.readOnly = scope.mode === 'legacy';
-    if (scope.mode !== 'legacy') card.append(action('保存更正', async () => {
-      const {id, mode, owner, recorded_at, source_conversation, source_message, ...body} = item;
-      await api('memory/' + id, 'PUT', {...body, content:field.value, report_format:format.value || null}, undefined, scope);
-      await refreshMemory();
-    }), action('删除记忆', async () => {
-      if (window.confirm('删除这条长期记忆？')) {
-        await api('memory/' + item.id, 'DELETE', undefined, undefined, scope);
-        await refreshMemory();
-      }
-    }));
-    list.append(card);
-  }
-  window.Workbench?.sessions().catch(error => notice(error.message, true));
+  window.Workbench?.sessions().catch(error => { if (AnalysisMode.current(scope)) notice(error.message, true); });
 }
-
 async function useMemoryKey(key, {owner, adoptLegacy = false} = {}) {
   const outgoing = AnalysisMode.capture();
   const changing = key !== memoryKey;
@@ -1607,13 +1900,16 @@ async function useMemoryKey(key, {owner, adoptLegacy = false} = {}) {
     window.MailRecipients?.close();
   }
   window.DesktopPoll?.stop();
+  if (changing) window.MemoryManagement.reset(false);
   memoryKey = key;
   if (!await AnalysisMode.setIdentity(key, {owner, adoptLegacy})) return;
   sessionStorage.setItem('spm_memory_key', memoryKey);
   window.DesktopWorkbench?.restoreWorkspace({reset:changing});
   if (changing) await window.Workbench?.identityChanged();
+  if (AnalysisMode.capture().key !== key) return;
   AccountMenu.refresh();
-  await refreshMemory();
+  if (changing) window.MemoryManagement.reset();
+  await refreshMemory().catch(error => { if (AnalysisMode.capture().key === key) notice(error.message, true); });
   window.WorkflowChat?.syncView();
   if (changing && AnalysisMode.capture().key === key) window.ConsoleNavigation?.identityChanged();
 }
@@ -1657,14 +1953,6 @@ function ensureBrowserMemory() {
   }
   return browserMemoryReady;
 }
-$('memory-settings-actions').append(action('保存记忆设置', async () => {
-  await api('memory/settings', 'PUT', {
-    enabled:$('memory-enabled').checked, context_bytes:Number($('memory-threshold').value),
-    recent_turns:Number($('memory-recent').value)
-  });
-  await refreshMemory();
-  notice('记忆设置已保存。');
-}));
 $('conversation-actions').append(action('新建会话', async () => {
   $('new-analysis').click();
 }), action('沿用上轮输入', async () => {
@@ -1699,6 +1987,31 @@ globalThis.ToolsCenter = (() => {
   const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'options', 'head'];
   const TABS = {all: '工具', custom: '自定义', workflow: '工作流', mcp: 'MCP', plugin: '插件'};
   const state = {mcp: [], plugins: [], catalog: null, settings: null, custom: [], errors: {}, loaded: false};
+  const reads = new Map();
+  function readCatalog(path) {
+    if (reads.has(path)) return reads.get(path);
+    const request = api(path, 'GET', undefined, AbortSignal.timeout(10000))
+      .finally(() => { if (reads.get(path) === request) reads.delete(path); });
+    reads.set(path, request);
+    return request;
+  }
+  const loadMcpChoices = () => readCatalog('workflows/tools/mcp');
+  const loadWorkflowCatalog = () => readCatalog('workflows/catalog');
+
+  function toolAccess(binding, services = servers) {
+    const separator = binding.indexOf(':');
+    const id = binding.slice(0, separator), name = binding.slice(separator + 1);
+    const profile = services.find(server => server.id === id);
+    const label = `${profile?.name || id} · ${name}`;
+    const reason = !profile ? '服务已移除' : !profile.enabled ? '服务已停用' :
+      !profile.allowed_tools.includes(name) || profile.effects?.[name] !== 'read' ? '缺少只读授权' : '';
+    return {label, reason};
+  }
+
+  function activeTools(selected) {
+    const granted = settings?.agents?.main?.tools || [];
+    return (selected ?? granted).filter(tool => granted.includes(tool) && !toolAccess(tool).reason);
+  }
   let root = null;
   let loading = null;
   let activeTab = 'all';
@@ -1915,6 +2228,7 @@ globalThis.ToolsCenter = (() => {
       if (authToken.value) body.auth_token = authToken.value;
       try {
         await api(`mcp${existing ? '/' + existing.id : ''}`, existing ? 'PUT' : 'POST', body);
+        reads.delete('workflows/tools/mcp');
         authToken.value = ''; clientSecret.value = '';
         mcpStatus.textContent = existing ? 'MCP 服务已更新。' : 'MCP 服务已添加。请在工具中心测试连接并授权工具。';
         await window.refreshConsole?.();
@@ -1953,7 +2267,7 @@ globalThis.ToolsCenter = (() => {
   }
 
   function buildCustomDialog(existing = null) {
-    const dialog = dialogShell(existing ? '编辑自定义工具' : '创建自定义工具', '粘贴 OpenAPI 或 Swagger Schema，将接口整理成可复用工具。', 'custom');
+    const dialog = dialogShell(existing ? '编辑自定义工具' : '创建自定义工具', '保存 OpenAPI 或 Swagger 接口摘要供查阅。', 'custom');
     const form = node('form', 'tools-dialog-form'); form.noValidate = true;
     const name = input('text', '例如：公司天气服务', existing?.name || ''); name.required = true;
     const icon = node('select', 'tools-input'); [['spark', '✦ 星标'], ['chart', '◒ 图表'], ['database', '▦ 数据'], ['globe', '◎ 网络']].forEach(([value, label]) => icon.add(new Option(label, value))); icon.value = existing?.icon || 'spark';
@@ -1973,7 +2287,7 @@ globalThis.ToolsCenter = (() => {
     const importRow = node('div', 'tools-inline-fields'); append(importRow, importUrl, importButton); append(basic, field('从 URL 导入', importRow));
     const exampleRow = node('div', 'tools-inline-fields'); const fillExample = node('button', 'tools-outline-button', '填入示例'); fillExample.type = 'button'; append(exampleRow, example, fillExample); append(basic, field('快速开始', exampleRow));
     const details = node('section', 'tools-form-section');
-    append(details, node('h3', '', '工具预览'), preview, node('p', 'tools-field-hint', '解析结果只展示名称、描述、方法和路径。保存后可在工具中心加入工作流。'));
+    append(details, node('h3', '', '接口预览'), preview, node('p', 'tools-field-hint', '摘要保存在此浏览器。分析可调用的外部工具通过 MCP 连接。'));
     const policy = node('section', 'tools-form-section');
     append(policy, node('h3', '', '权限和说明'), field('鉴权方式', auth), field('标签', tags), field('隐私协议', privacy), field('自定义免责声明', disclaimer));
     const customStatus = statusLine();
@@ -2026,7 +2340,7 @@ globalThis.ToolsCenter = (() => {
   }
 
   function buildPluginDialog() {
-    const dialog = dialogShell('添加插件', '从 GitHub 安装声明式插件，安装前请确认仓库来源可信。', 'plugin');
+    const dialog = dialogShell('添加插件', '从可信的公开 GitHub 仓库导入声明式数据导出插件。', 'plugin');
     const form = node('form', 'tools-dialog-form'); form.noValidate = true;
     const url = input('url', 'https://github.com/owner/repo'); url.required = true;
     const status = statusLine();
@@ -2037,7 +2351,12 @@ globalThis.ToolsCenter = (() => {
       event.preventDefault(); status.textContent = '';
       if (!url.checkValidity()) { status.textContent = '请输入有效的 GitHub 仓库地址。'; return; }
       footer.submit.disabled = true; status.textContent = '正在从 GitHub 获取插件…';
-      try { await api('plugins/github', 'POST', {url: url.value.trim()}); await load(true); status.textContent = '插件已添加。'; setTimeout(() => dialog.close(), 500); }
+      try {
+        await api('plugins/github', 'POST', {url: url.value.trim()});
+        status.textContent = '插件已添加。';
+        await load(true, window.PonyPluginBoard?.refresh());
+        setTimeout(() => dialog.close(), 500);
+      }
       catch (error) { status.textContent = `添加失败。${error.message}`; }
       finally { footer.submit.disabled = false; }
     });
@@ -2077,13 +2396,23 @@ globalThis.ToolsCenter = (() => {
   }
 
   async function toggleMcp(item) {
-    try { await api(`mcp/${item.id}`, 'PUT', {...item, enabled: !item.enabled}); await window.refreshConsole?.(); await load(true); }
+    try {
+      await api(`mcp/${item.id}`, 'PUT', {...item, enabled: !item.enabled});
+      reads.delete('workflows/tools/mcp');
+      await window.refreshConsole?.();
+      await load(true);
+    }
     catch (error) { root.querySelector('#tools-status').textContent = `更新失败。${error.message}`; }
   }
 
   async function removeMcp(item) {
     if (!confirm(`删除 MCP 服务“${item.name}”？被工作流或邮件引用的服务需要先解除引用。`)) return;
-    try { await api(`mcp/${item.id}`, 'DELETE'); await window.refreshConsole?.(); await load(true); }
+    try {
+      await api(`mcp/${item.id}`, 'DELETE');
+      reads.delete('workflows/tools/mcp');
+      await window.refreshConsole?.();
+      await load(true);
+    }
     catch (error) { root.querySelector('#tools-status').textContent = `删除失败。${error.message}`; }
   }
 
@@ -2100,8 +2429,17 @@ globalThis.ToolsCenter = (() => {
 
   function records() {
     const result = [];
-    for (const item of state.mcp) result.push({type: 'mcp', id: item.id, label: item.name, description: item.transport === 'stdio' ? '本地 stdio 服务' : item.url, tags: ['MCP', item.enabled ? '已启用' : '已停用'], status: item.enabled ? '已启用' : '已停用', data: item});
-    for (const item of state.custom) result.push({type: 'custom', id: item.id, label: item.name, description: `${item.tools.length} 个 OpenAPI 工具 · ${item.schemaTitle}`, tags: ['自定义', ...(item.tags || [])], status: '本地工具', data: item});
+    for (const item of state.mcp) {
+      const grants = item.allowed_tools.filter(name => item.effects?.[name] === 'read');
+      const assigned = state.settings?.agents?.main?.tools;
+      const ready = item.enabled ? grants.filter(name => assigned?.includes(item.id + ':' + name)).length : 0;
+      const usage = state.errors.mcp || state.errors.settings || !assigned ? '工具配置待确认' :
+        `${grants.length} 个只读授权 · ${ready} 个可用于分析`;
+      const endpoint = item.transport === 'stdio' ? '本地 stdio 服务' : item.url;
+      result.push({type: 'mcp', id: item.id, label: item.name, description: `${endpoint} · ${usage}`,
+        tags: ['MCP', item.enabled ? '已启用' : '已停用'], status: item.enabled ? '已启用' : '已停用', data: item});
+    }
+    for (const item of state.custom) result.push({type: 'custom', id: item.id, label: item.name, description: `${item.tools.length} 个 OpenAPI 接口 · ${item.schemaTitle}`, tags: ['自定义', ...(item.tags || [])], status: '本地摘要', data: item});
     for (const item of state.plugins) result.push({type: 'plugin', id: item.id, label: item.label, description: item.capabilities?.join(' · ') || '插件能力', tags: ['插件', item.kind || '扩展'], status: item.available ? '可用' : '缺依赖', data: item});
     const options = state.catalog?.nodes?.tool?.options || {};
     for (const [id, item] of Object.entries(options)) result.push({type: 'workflow', id: `workflow-tool-${id}`, label: item.label, description: item.detail, tags: ['工作流', '内置工具'], status: '可加入流程', data: {id, ...item}});
@@ -2140,11 +2478,21 @@ globalThis.ToolsCenter = (() => {
     const copy = node('div', 'tools-resource-copy'); append(copy, heading, node('p', '', item.description));
     const tags = node('div', 'tools-card-tags'); for (const tag of item.tags || []) tags.append(node('span', '', tag));
     const footer = node('footer', 'tools-resource-footer');
-    if (item.type === 'mcp') append(footer, actionButton('编辑', () => open('mcp', item.data)), actionButton('测试与发现', () => inspectMcp(item.data)), actionButton(item.data.enabled ? '停用' : '启用', () => toggleMcp(item.data)), actionButton('删除', () => removeMcp(item.data), 'tools-card-button tools-card-button-danger'));
+    if (item.type === 'mcp') {
+      append(footer, actionButton('编辑', () => open('mcp', item.data)), actionButton('测试与发现', () => inspectMcp(item.data)),
+        actionButton('主 Agent 授权', () => window.ConsoleNavigation.navigate('settings', {panel: 'roles'})),
+        actionButton(item.data.enabled ? '停用' : '启用', () => toggleMcp(item.data)),
+        actionButton('删除', () => removeMcp(item.data), 'tools-card-button tools-card-button-danger'));
+    }
     if (item.type === 'custom') append(footer, actionButton('编辑', () => open('custom', {...item.data, schemaDraft: editableSchema(item.data)})), actionButton('删除', () => removeCustom(item.data), 'tools-card-button tools-card-button-danger'));
     if (item.type === 'plugin') {
-      if (item.data.github_url) { const link = node('a', 'tools-resource-link', '查看来源 ↗'); link.href = item.data.github_url; link.target = '_blank'; link.rel = 'noopener noreferrer'; footer.append(link); }
-      append(footer, actionButton('移除', () => removePlugin(item.data), 'tools-card-button tools-card-button-danger'));
+      if (item.data.github_url) {
+        const link = node('a', 'tools-resource-link', '查看来源 ↗');
+        link.href = item.data.github_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        const remove = actionButton('移除', () => removePlugin(item.data), 'tools-card-button tools-card-button-danger');
+        remove.disabled = Boolean(state.errors.plugin);
+        append(footer, link, remove);
+      } else footer.append(node('small', 'hint', '随控制台提供'));
     }
     if (item.type === 'workflow') append(footer, actionButton(item.data.canvas ? '打开画布' : '加入工作流', () => item.data.canvas ? openWorkflow() : addWorkflowTool(item.data.id)));
     append(card, icon, copy, tags, footer); return card;
@@ -2170,7 +2518,10 @@ globalThis.ToolsCenter = (() => {
 
   async function removePlugin(item) {
     if (!confirm(`移除插件“${item.label}”？`)) return;
-    try { await api(`plugins/github/${encodeURIComponent(item.id)}`, 'DELETE'); await load(true); }
+    try {
+      await api(`plugins/github/${encodeURIComponent(item.id)}`, 'DELETE');
+      await load(true, window.PonyPluginBoard?.refresh());
+    }
     catch (error) { root.querySelector('#tools-status').textContent = `移除失败。${error.message}`; }
   }
 
@@ -2178,18 +2529,25 @@ globalThis.ToolsCenter = (() => {
     window.ConsoleNavigation.navigate('workflow-canvas');
   }
 
-  function addWorkflowTool(id) {
+  async function addWorkflowTool(id) {
     openWorkflow();
-    const ready = window.DesktopWorkbench?.addBuiltinTool?.(id);
+    const scope = AnalysisMode.capture(), workbench = window.DesktopWorkbench;
+    await workbench?.ensureToolCatalog();
+    if (!AnalysisMode.current(scope) || location.hash !== '#workflow-canvas') return;
+    const ready = workbench?.addBuiltinTool(id);
     if (ready) notice('已将工作流工具加入当前流程。');
-    else notice('请先打开专业工作流画布，再将工具加入流程。', true);
+    else notice('请打开可编辑的预测分析流程，并确认节点目录已加载且画布仍可添加节点。', true);
   }
 
-  async function load(force = false) {
+  async function load(force = false, pluginRead = null) {
     if (!root) return;
     if (loading && !force) return loading;
     const request = (async () => {
-      const requests = await Promise.allSettled([api('mcp'), api('plugins'), api('workflows/catalog'), api('settings')]);
+      const get = path => api(path, 'GET', undefined, AbortSignal.timeout(10000));
+      const requests = await Promise.allSettled([
+        get('mcp'), pluginRead || window.PonyPluginBoard?.catalog(true) || get('plugins'),
+        loadWorkflowCatalog(), get('settings')
+      ]);
       if (loading !== request) return;
       state.errors = {};
       const [mcp, plugins, catalog, settings] = requests;
@@ -2257,7 +2615,8 @@ globalThis.ToolsCenter = (() => {
 
   document.addEventListener('click', handleGlobalAction, true);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safeInstall, {once: true}); else safeInstall();
-  return {install, view, refresh: () => load(true), openAction: kind => open(kind)};
+  return {install, view, refresh: () => load(true), openAction: kind => open(kind),
+    activeTools, toolAccess, loadMcpChoices, loadWorkflowCatalog};
 })();
 
 /* Conversation workbench. Uses the existing task, memory and report contracts. */
@@ -6099,7 +6458,8 @@ globalThis.PonyPluginBoard=(()=>{
   async function load(force){
     if(cache&&!force)return cache;
     if(pending)return pending;
-    pending=api('plugins').then(body=>{cache=body;return body;}).finally(()=>{pending=null;});
+    pending=api('plugins','GET',undefined,AbortSignal.timeout(10000))
+      .then(body=>{cache=body;return body;}).finally(()=>{pending=null;});
     return pending;
   }
   const saved=()=>{try{return JSON.parse(localStorage.getItem(KEY))||{};}catch{return{};}};
@@ -6116,7 +6476,10 @@ globalThis.PonyPluginBoard=(()=>{
     const button=document.createElement('button');
     button.type='button';button.textContent='移除';
     button.setAttribute('aria-label',`移除插件 ${plugin.label}`);
-    button.onclick=()=>mutate(container,button,`plugins/github/${encodeURIComponent(plugin.id)}`,'DELETE',undefined,'插件已移除');
+    button.onclick=()=>{
+      if(confirm(`移除插件“${plugin.label}”？`))
+        mutate(container,button,`plugins/github/${encodeURIComponent(plugin.id)}`,'DELETE',undefined,'插件已移除');
+    };
     return button;
   }
 
@@ -6168,9 +6531,12 @@ globalThis.PonyPluginBoard=(()=>{
     if(kindForNode && plugin.available){
       const use=text(meta,'button','应用到流程');use.type='button';
       use.setAttribute('aria-label',`将${plugin.label}应用到流程`);
-      use.onclick=()=>{
+      use.onclick=async()=>{
+        const scope=AnalysisMode.capture(), dialog=container.closest('dialog');
+        await window.DesktopWorkbench?.ensureToolCatalog();
+        if(!AnalysisMode.current(scope) || !dialog.open)return;
         if(window.DesktopWorkbench?.useRenderer(kindForNode,plugin.id))container.closest('dialog').close();
-        else container.querySelector('.plugin-feedback').textContent='暂时无法应用，请检查工作流是否已加载及节点数量。';
+        else container.querySelector('.plugin-feedback').textContent='请打开可编辑的预测分析流程，并确认节点目录已加载且画布仍可添加节点。';
       };
     }
     foot.append(meta);node.append(main,foot);return node;
@@ -6198,10 +6564,12 @@ globalThis.PonyPluginBoard=(()=>{
 
   async function refresh(){
     if(pending)await pending.catch(()=>{});
+    cache=null;
     const body=await load(true);
     const hall=document.getElementById('plugin-board-hall');
     if(hall?.dataset.state==='ready')fill(hall,body);
     renderWorkspace?.(body);
+    return body;
   }
 
   function githubForm(container){
@@ -6287,7 +6655,7 @@ globalThis.PonyPluginBoard=(()=>{
   async function fillWorkflowTools(host,dialog){
     host.textContent='正在读取工作流工具…';
     try {
-      const catalog=await api('workflows/catalog');
+      const catalog=await window.ToolsCenter.loadWorkflowCatalog();
       host.replaceChildren();
       for (const [id,spec] of Object.entries(catalog.nodes.tool?.options||{})) {
         const tool=document.createElement('article');tool.className='plugin-tool-entry';
@@ -6297,9 +6665,12 @@ globalThis.PonyPluginBoard=(()=>{
         button.type='button';
         button.textContent='添加到画布';
         button.setAttribute('aria-label',`添加${spec.label}节点`);
-        button.onclick=()=>{
+        button.onclick=async()=>{
+          const scope=AnalysisMode.capture();
+          await window.DesktopWorkbench?.ensureToolCatalog();
+          if(!AnalysisMode.current(scope) || !dialog.open)return;
           if (window.DesktopWorkbench?.addBuiltinTool?.(id)) dialog.close();
-          else dialog.querySelector('.plugin-feedback').textContent='无法添加节点，请检查当前是否为可编辑流程及节点数量。';
+          else dialog.querySelector('.plugin-feedback').textContent='请打开可编辑的预测分析流程，并确认节点目录已加载且画布仍可添加节点。';
         };
         tool.append(copy,button);host.append(tool);
       }
@@ -6410,6 +6781,7 @@ globalThis.PonyPluginBoard=(()=>{
       dialog.showModal();
       const status=board.querySelector('.plugin-feedback');
       if(professional&&!cache)status.textContent='正在读取插件…';
+      if(!professional&&!cache)board.textContent='正在读取插件…';
       load().then(body=>{
         if(professional){renderWorkspace(body);status.textContent='';}
         else fill(board,body);
@@ -6420,6 +6792,9 @@ globalThis.PonyPluginBoard=(()=>{
         note.className='plugin-board-hint';
         note.textContent=`插件状态读取失败：${error.message}`;
         board.append(note);
+        const retry=text(board,'button','重试读取插件','btn tiny');
+        retry.type='button';
+        retry.onclick=()=>{dialog.close();button.click();};
       });
     };
   }
@@ -6444,7 +6819,7 @@ globalThis.PonyPluginBoard=(()=>{
     if(event.matches)requestAnimationFrame(install);
     else document.querySelector('.plugin-workspace[open]')?.close();
   });
-  return{install};
+  return{install, catalog:load, refresh};
 })();
 
 /* Articulated SVG office; backend state is never inferred from animation. */
@@ -7064,19 +7439,31 @@ window.ComposerControls = (() => {
       const group = document.createElement('fieldset');
       text(group, 'legend', '本模式的上下文工具');
       const chosen = new Set(AnalysisMode.tools());
+      const fields = new Map();
       for (const binding of authorized) {
-        const [id, name] = binding.split(':', 2);
+        const access = window.ToolsCenter.toolAccess(binding);
         const label = document.createElement('label'); label.className = 'check';
         const field = document.createElement('input'); field.type = 'checkbox'; field.checked = chosen.has(binding);
+        field.disabled = Boolean(access.reason);
+        fields.set(binding, field);
         field.onchange = () => {
           if (field.checked) chosen.add(binding); else chosen.delete(binding);
           AnalysisMode.write('tools', [...chosen]);
         };
-        label.append(field, document.createTextNode(`${servers.find(server => server.id === id)?.name || id} · ${name}`));
+        label.append(field, document.createTextNode([access.label, access.reason].filter(Boolean).join(' · ')));
         group.append(label);
       }
       host.append(group);
+      row('恢复主 Agent 默认工具', () => {
+        AnalysisMode.write('tools', null);
+        chosen.clear();
+        for (const binding of AnalysisMode.tools()) chosen.add(binding);
+        for (const [binding, field] of fields) field.checked = chosen.has(binding);
+      }, false, host);
+    } else {
+      text(host, 'p', '主 Agent 尚未配置只读工具。请先发现工具、保存只读授权，再加入主 Agent 的读取工具。', 'hint');
     }
+    row('配置主 Agent 读取工具…', () => {close();settingsPage('roles');}, false, host);
     row('管理工具中心…',()=>{close();showView('tools');},false,host);
   }
   function categories() {
@@ -8543,8 +8930,11 @@ window.WorkflowNodeUI = (() => {
     const picker=text(sections.tools,'div','','workflow-agent-tool-picker');picker.popover='auto';
     const search=control(picker,'','input','');search.placeholder='搜索授权工具';search.setAttribute('aria-label','搜索授权工具');
     const choices=text(picker,'div','','workflow-agent-tool-choices');
+    const retry=text(picker,'button','重新读取工具');
+    retry.type='button';retry.onclick=loadTools;
+    retry.hidden=true;
     const selected=new Map(configRows(cfg.tools).map(id=>[id,!configRows(cfg.disabled_tools).includes(id)]));
-    let catalog=null, loadError=null;
+    let catalog=null, loadError=null, loading=false;
     const drawChoices=()=>{
       choices.replaceChildren();
       const matches=Object.entries(catalog || {}).filter(([id,name])=>!selected.has(id) &&
@@ -8567,22 +8957,37 @@ window.WorkflowNodeUI = (() => {
         text(labels,'small',tool?service.toUpperCase():'MCP');
         text(labels,'span',catalog && !Object.hasOwn(catalog,id)?'授权已失效 · '+name:tool || name);
         const toggle=checkbox(row,'',enabled);toggle.setAttribute('aria-label','启用 '+name);
-        toggle.oninput=()=>{selected.set(id,toggle.checked);count.textContent=
-          Array.from(selected.values()).filter(Boolean).length+'/'+selected.size+' 启用';};
+        const unavailable=catalog && !Object.hasOwn(catalog,id);
+        toggle.disabled=Boolean(unavailable && !enabled);
+        toggle.oninput=()=>{
+          selected.set(id,toggle.checked);
+          if(unavailable)toggle.disabled=true;
+          count.textContent=Array.from(selected.values()).filter(Boolean).length+'/'+selected.size+' 启用';
+        };
         const remove=text(row,'button','×');remove.type='button';remove.setAttribute('aria-label','删除 '+name);
         remove.onclick=()=>{selected.delete(id);drawTools();change();};
       }
     }
-    add.onclick=()=>{drawChoices();picker.showPopover();search.focus();};
+    add.onclick=()=>{loadTools();picker.showPopover();search.focus();};
     search.addEventListener('input',event=>{event.stopPropagation();drawChoices();});
-    api('workflows/tools/mcp').then(({bindings,agent_tools})=>{
-      catalog=prediction?bindings:{...bindings,...agent_tools};
-      agentToolNames.clear();for(const [id,name] of Object.entries(catalog))agentToolNames.set(id,name);
-      for(const icon of document.querySelectorAll('.workflow-agent-card-tools [data-agent-tool]'))
-        styleToolBadge(icon,agentToolNames.get(icon.dataset.agentTool) || 'MCP');
-      drawTools();drawChoices();
-    })
-      .catch(error=>{loadError=error.message;drawChoices();});
+    async function loadTools(){
+      if(loading)return;
+      loading=true;catalog=null;loadError=null;retry.hidden=true;drawChoices();
+      try{
+        const {bindings,agent_tools}=await window.ToolsCenter.loadMcpChoices();
+        if(!list.isConnected)return;
+        catalog=prediction?bindings:{...bindings,...agent_tools};
+        agentToolNames.clear();for(const [id,name] of Object.entries(catalog))agentToolNames.set(id,name);
+        for(const icon of document.querySelectorAll('.workflow-agent-card-tools [data-agent-tool]'))
+          styleToolBadge(icon,agentToolNames.get(icon.dataset.agentTool) || 'MCP');
+        drawTools();
+      }catch(error){
+        loadError='工具读取失败。'+error.message;retry.hidden=false;
+      }finally{
+        loading=false;drawChoices();
+      }
+    }
+    loadTools();
     drawTools();
     readers.tools=()=>Array.from(selected.keys());
     readers.disabled_tools=()=>{
@@ -10646,22 +11051,31 @@ window.WorkflowNodeUI = (() => {
     if(kind==='analysis')agentFeatures(sections,cfg,refs,models,readers);
     if(kind==='tool') {
       const select=control(host,'授权工具','select','',{'':'请选择'});
-      const current=[cfg.binding].filter(Boolean);
-      for(const item of current)select.append(new Option(item,item,true,true));
+      if(cfg.binding)select.append(new Option(cfg.binding,cfg.binding,true,true));
       read('binding',select);
-      const status=text(host,'small', '工具参数使用上游 JSON 对象，留空时传入空对象。','hint');
-      api('workflows/tools/mcp').then(({bindings,agent_tools})=>{
-        bindings={...bindings,...agent_tools};
-        for(const [id,label] of Object.entries(bindings)) {
-          const option=Array.from(select.options).find(item=>item.value===id);
-          if(option)option.textContent=label;
-          else select.append(new Option(label,id));
+      const status=text(host,'p','','hint');
+      status.setAttribute('role','status');
+      const refresh=text(host,'button','刷新工具','btn tiny');
+      refresh.type='button';refresh.onclick=loadTools;
+      async function loadTools(){
+        refresh.disabled=true;status.textContent='正在读取授权工具…';
+        try{
+          const {bindings,agent_tools}=await window.ToolsCenter.loadMcpChoices();
+          if(!select.isConnected)return;
+          const available={...bindings,...agent_tools}, selected=select.value;
+          select.replaceChildren(new Option('请选择',''),...Object.entries(available).map(([id,label])=>new Option(label,id)));
+          const invalid=selected && !Object.hasOwn(available,selected);
+          if(invalid)select.append(new Option('授权已失效 · '+selected,selected));
+          select.value=selected;
+          status.textContent=invalid ? '已保存的工具绑定失效，可重新授权或选择其他工具。' :
+            Object.keys(available).length ? '参数使用上游 JSON 对象，留空时传入空对象。' : '工作区暂无可用的只读工具。';
+        }catch(error){
+          status.textContent='工具读取失败，可刷新重试。'+error.message;
+        }finally{
+          refresh.disabled=false;
         }
-        const invalid=current.filter(id=>!Object.hasOwn(bindings,id));
-        for(const option of select.options)if(invalid.includes(option.value))option.textContent='授权已失效 · '+option.value;
-        if(invalid.length)status.textContent='已保存的工具绑定失效。请重新授权或选择可用工具。';
-        else if(!Object.keys(bindings).length)status.textContent='工作区暂无可用的只读工具。';
-      }).catch(error=>{status.textContent=error.message;});
+      }
+      loadTools();
     }
     if(kind==='aggregate') {
       reviewHeading(host,'聚合变量');
@@ -12050,16 +12464,15 @@ window.DesktopWorkbench = (() => {
   }
   function addBuiltinTool(id) {
     const spec=workflowCatalog?.nodes.tool?.options[id];
-    if (AnalysisMode.active() !== professional || !spec) return false;
-    if(variableDraft())switchCanvasContract(false);
+    if (AnalysisMode.active() !== professional || !spec || variableDraft()) return false;
     if(graph.nodes.length>=24)return false;
     if(showingRun()){workSurface='edit';clearArchive();updateWorkspaceTabs();}
     addNode('tool',{label:spec.label,detail:spec.detail,config:{tool:id,required:false}});
     return true;
   }
   function useRenderer(kind,id) {
-    if(AnalysisMode.active() !== professional || !['chart','report'].includes(kind) || !Object.hasOwn(workflowCatalog?.nodes[kind]?.options||{},id))return false;
-    if(variableDraft())switchCanvasContract(false);
+    if(AnalysisMode.active() !== professional || variableDraft() || !['chart','report'].includes(kind) ||
+      !Object.hasOwn(workflowCatalog?.nodes[kind]?.options||{},id))return false;
     const target=graph.nodes.find(node=>node.id===selected && node.data.type===kind) || graph.nodes.find(node=>node.data.type===kind);
     if(!target && graph.nodes.length>=24)return false;
     if(showingRun()){workSurface='edit';clearArchive();updateWorkspaceTabs();}
@@ -12067,7 +12480,7 @@ window.DesktopWorkbench = (() => {
     if(!target){addNode(kind,{config:{renderer:id}});return true;}
     selected=target.id;
     if(nodeDrafts.has(selected))nodeDrafts.get(selected).renderer=id;
-    const updated={...target,data:{...target.data,config:{renderer:id}}};
+    const updated={...target,data:{...target.data,config:{...target.data.config,renderer:id}}};
     commit({...graph,nodes:graph.nodes.map(node=>node.id===selected?updated:node)},'已将渲染插件应用到流程草稿');
     return true;
   }
@@ -13429,16 +13842,28 @@ window.DesktopWorkbench = (() => {
     return ()=>{if(!requested) scan();};
   }
 
-  let mcpTools, mcpToolsAt=0;
-  function fillMcpTools(form) {
+  async function fillMcpTools(form, force=false) {
     const list=form.querySelector('#workflow-mcp-tools');
-    if(list.dataset.requested) return;
+    const refresh=form.querySelector('[data-reload-mcp]'), status=form.querySelector('[data-mcp-status]');
+    if((list.dataset.requested && !force) || refresh.disabled) return;
     list.dataset.requested='true';
-    if(!mcpTools || Date.now()-mcpToolsAt>5000) {
-      mcpToolsAt=Date.now();
-      mcpTools=api('workflows/tools/mcp').catch(()=>{mcpTools=null;return {bindings:{}};});
+    refresh.disabled=true;
+    status.textContent='正在读取主 Agent 的只读工具…';
+    try{
+      const {bindings}=await window.ToolsCenter.loadMcpChoices();
+      if(!form.isConnected)return;
+      list.replaceChildren(...Object.entries(bindings).map(([id,label])=>new Option(label,id)));
+      const saved=form.elements.binding.value;
+      status.textContent=saved && !Object.hasOwn(bindings,saved) ? '当前绑定已失效，可重新授权或选择其他工具。' :
+        Object.keys(bindings).length ? '留空时继承本次可用的主 Agent 工具。' : '当前没有可用的只读工具。';
+    }catch(error){
+      if(form.isConnected){
+        list.replaceChildren();
+        status.textContent='工具读取失败，可刷新重试。'+error.message;
+      }
+    }finally{
+      refresh.disabled=false;
     }
-    mcpTools.then(data=>list.replaceChildren(...Object.entries(data.bindings).map(([id,label])=>new Option(label,id))));
   }
 
   function nodeEditor(host,node) {
@@ -13456,6 +13881,7 @@ window.DesktopWorkbench = (() => {
     controls.innerHTML=(panel?'<input type="hidden" name="type">':'<label>节点类型<select name="type"></select></label>')+
       '<label data-node-config="binding">授权 MCP 工具<input name="binding" list="workflow-mcp-tools" maxlength="145" placeholder="留空继承主 Agent 已授权工具"></label>'+
       '<datalist id="workflow-mcp-tools"></datalist>'+
+      '<div data-node-config="binding"><p role="status" class="hint" data-mcp-status></p><button type="button" data-reload-mcp>刷新工具</button></div>'+
       '<label data-node-config="tool">选择工具<select name="tool" required></select></label>'+
       '<p data-node-config="tool" data-tool-detail class="hint"></p>'+
       '<label data-node-config="tool" class="desktop-flow-check"><input name="required" type="checkbox"> 缺少所需数据时触发失败策略</label>'+
@@ -13476,6 +13902,7 @@ window.DesktopWorkbench = (() => {
       '<label data-node-config="sqlite">标的列（可选）<input name="symbol_column" maxlength="128" placeholder="例如 symbol"></label>'+
       '<label data-node-config="database">返回条数<input name="limit" type="number" min="1" step="1" required></label>'+
       '<label data-node-config="database" class="desktop-flow-check"><input name="include_fact" type="checkbox"> 将返回条数作为事实传给下游</label>';
+    form.querySelector('[data-reload-mcp]').onclick=()=>fillMcpTools(form,true);
     const policy=nodeSection(form,'执行策略');
     policy.innerHTML='<label>失败处理<select name="failurePolicy"><option value="stop">停止流程</option></select></label>'+
       '<label class="desktop-flow-check"><input name="enabled" type="checkbox"> 启用此节点</label>';
@@ -14703,23 +15130,26 @@ window.DesktopWorkbench = (() => {
       source ? (count ? location : '没有匹配的兼容节点，请调整搜索') :
       !count ? '没有匹配的节点，试试其他关键词' : variables ? '' : '选择通用变量节点可打开对应草稿。';
   }
-  async function loadWorkflowCatalog() {
-    if(catalogLoading)return;
-    catalogLoading=true;refreshLibrary();
-    try {
-      const data=await api('workflows/catalog');
-      if(!data?.nodes || !Array.isArray(data.system?.nodes))throw Error('节点目录格式无效');
-      workflowCatalog=data;systemTemplate=data.system;catalogFailed=false;
-      if(graph.mode==='system' && !dirty){
-        graph=savedGraph=defaultGraph();
-        requestAnimationFrame(()=>{if(mode==='focus' && !hasViewport) fitCanvas();});
+  function loadWorkflowCatalog() {
+    if(catalogLoading)return catalogLoading;
+    catalogLoading=(async()=>{
+      try {
+        const data=await window.ToolsCenter.loadWorkflowCatalog();
+        if(!data?.nodes || !Array.isArray(data.system?.nodes))throw Error('节点目录格式无效');
+        workflowCatalog=data;systemTemplate=data.system;catalogFailed=false;
+        if(graph.mode==='system' && !dirty){
+          graph=savedGraph=defaultGraph();
+          requestAnimationFrame(()=>{if(mode==='focus' && !hasViewport) fitCanvas();});
+        }
+        renderCanvas();renderInspector();
+      } catch(error) {
+        catalogFailed=true;setMessage('节点目录读取失败 · '+error.message);
+      } finally {
+        catalogLoading=false;refreshLibrary();
       }
-      renderCanvas();renderInspector();
-    } catch(error) {
-      catalogFailed=true;setMessage('节点目录读取失败 · '+error.message);
-    } finally {
-      catalogLoading=false;refreshLibrary();
-    }
+    })();
+    refreshLibrary();
+    return catalogLoading;
   }
   async function runWorkflow() {
     canvasUI?.flush();
@@ -15215,7 +15645,8 @@ window.DesktopWorkbench = (() => {
       const current=read('workflow'), library=read('workflow-library') || [];
       return [...library, ...(current?.mode==='custom' ? [{label:'本机已保存流程', graph:current, key:'saved-canvas'}] : [])];
     },
-    addBuiltinTool, useRenderer, checkWorkflow, showWorkflowIssues:showIssues, workflowPayload, acceptWorkflow,
+    addBuiltinTool, useRenderer, ensureToolCatalog:()=>workflowCatalog || loadWorkflowCatalog(),
+    checkWorkflow, showWorkflowIssues:showIssues, workflowPayload, acceptWorkflow,
     queueWorkflow:queueSubmittedRun, submissionPosition:()=>canvasKey('submitted-run'), explainError, mode: () => mode,
     modelCatalogChanged() { inspectedSettings=undefined;update();checkedGraph=null;scheduleValidation(); },
     observeProgressTask(value) { if (AnalysisMode.active() === professional && taskMode(value) === professional) { task=value;deriveRuntime(task); } },
@@ -16344,8 +16775,7 @@ window.WorkflowChat = (() => {
   function choices(context = mode) {
     const model = AnalysisMode.read('model', context);
     const saved = AnalysisMode.read('tools', context);
-    const allowed = settings?.agents?.main?.tools || [];
-    return {...(model ? {model_id:model} : {}), ...(saved ? {tools:saved.filter(item => allowed.includes(item))} : {})};
+    return {...(model ? {model_id:model} : {}), ...(saved ? {tools:window.ToolsCenter.activeTools(saved)} : {})};
   }
   const effort = () => state().draft.effort || flow()?.reasoning_effort || settings?.default_reasoning_effort || 'extreme';
   async function importLocal(context) {
@@ -17750,105 +18180,168 @@ window.WorkflowChat = (() => {
     downloadResearchReport, showCanvas:() => setSurface('canvas'), showDirectory};
 })();
 
-/* The guide shows the same configuration, tasks and entry points as the console. */
+/* Guide chapters are readable while their optional status requests are loading. */
 window.ConsoleGuide = (() => {
-  let request = 0, owner, loading = false, configError, knowledge, taskError, tasks = [];
-  const model = () => profiles.find(profile => profile.id === settings?.default_model_id);
-  const modelReady = () => Boolean(model()?.enabled && modelConfigured(model()));
-  const configured = () => Boolean(settings && !configError);
+  const root = document.querySelector?.('[data-view-pane="overview"]');
+  const chapters = new Map(Array.from(root?.querySelectorAll('[data-guide-chapter]') || [],
+    chapter => [chapter.dataset.guideChapter, chapter]));
+  const positions = new Map();
   const guideVisible = () => document.body.dataset.view === 'overview';
   const normal = () => window.DesktopWorkbench.setMode('hall');
-  const route = (view, panel) => { showView(view); if(panel)showPanel(panel); };
-  function modelSettings() {
-    const selected=model();
-    if(selected?.enabled&&!modelConfigured(selected)){route('settings','models');editModel(selected);}
-    else if(profiles.some(profile=>profile.enabled&&modelConfigured(profile))) route('settings','settings');
-    else route('settings','models');
+  const route = (view, panel, analysisMode) =>
+    window.ConsoleNavigation.navigate(view, {panel, analysisMode, focus: true});
+  const resolve = id => chapters.has(id) ? id : 'start';
+  let active = 'start', scope, controller, retrying = false;
+  let configuration = {}, recent = {};
+  const model = () => {
+    const defaults = configuration.data?.settings;
+    const id = AnalysisMode.read('model', 'standard') || defaults?.agents.main.model_id || defaults?.default_model_id;
+    return configuration.data?.models.find(profile => profile.id === id);
+  };
+  function records(tab, mode, task) {
+    route('records', undefined, mode);
+    if (mode) window.DesktopRecords.useRange(mode);
+    if (task) window.DesktopRecords.openDetail(task);
+    else if (tab === 'forecasts') window.DesktopRecords.selectTab(tab);
+    else window.DesktopRecords.returnToTasks();
   }
-  function records(tab='tasks') { showView('records');window.DesktopRecords.selectTab(tab); }
-  const professional = chat => window.ConsoleNavigation.navigate(chat ? 'workflow-chat' : 'workflow-catalog');
   function draftReady() {
-    const active=AnalysisMode.active()==='standard';
-    const cid=active?$('conversation-id').value:AnalysisMode.read('position','standard')?.conversation;
-    const draft=active?draftSnapshot():AnalysisMode.read(draftKey(cid || ''),'standard');
-    return {existing:Boolean(draft?.form?.['p-subject']||draft?.message||draft?.constraints||draft?.facts?.length),
-      prediction:Boolean(draft?.form?.['p-subject']&&Date.parse(draft.form['p-valid-until'])>Date.now())};
+    const current = AnalysisMode.active() === 'standard';
+    const cid = AnalysisMode.read('position', 'standard')?.conversation;
+    const draft = current ? draftSnapshot() : AnalysisMode.read(draftKey(cid || ''), 'standard');
+    return Boolean(draft?.form?.['p-subject'] || draft?.message || draft?.constraints || draft?.facts?.length || draft?.numeric);
   }
   function render() {
-    if(owner!==memoryKey){owner=memoryKey;tasks=[];knowledge=null;taskError=null;}
-    const defaultModel=model(), ready=configured()&&modelReady();
-    $('guide-readiness').textContent=ready?`可开始分析 · 默认模型 ${defaultModel.name}`:configured()
-      ? defaultModel?(defaultModel.enabled?'默认模型缺少报价，请补全模型配置。':'默认模型已停用，请选择已启用的模型。'):'先选择默认模型，再开始分析。'
-      : loading?'正在读取运行配置…':'运行配置暂未读取。';
-    $('guide-retry').hidden=!(configError||taskError||knowledge?.error);
-    $('start-analysis').textContent=configured()&&!ready?'配置分析模型':'开始一次分析';
-    const draft=draftReady(), latest=tasks[0], finished=tasks.find(task=>task.status.state==='completed');
-    const pro=tasks.find(task=>taskMode(task)==='professional');
-    const taskLine=latest?`${taskBrief(latest).subject || latest.metadata?.workflow?.flow?.name || '分析任务'} · ${TASK_STATE[latest.status.state]||latest.status.state} · ${shortTime(latest.status.timestamp)}`
-      : taskError?'任务状态暂未读取。':loading?'正在读取任务状态…':'提交后，在任务详情查看进度、报告、证据与失败原因。';
-    const steps=[
-      ['检查运行配置', ready?'默认模型可用。知识库、工具和邮件可按需配置。':'启用模型后，在「默认参数」中选择默认模型。', ready,
-        [['模型服务',()=>route('settings','models')],['默认参数',()=>route('settings','settings')]]],
-      ['在普通模式提供预测与问题',draft.prediction?'预测草稿已就绪，可以继续补充问题或约束。':'填写或导入上游预测，再输入问题与约束。示例使用合成数据。',draft.prediction,
-        [[draft.existing?'继续普通模式草稿':'打开分析工作台',async()=>{await normal();if(guideVisible())showView('analysis');}]]],
-      ['在专业模式编排并运行流程',pro?'已有专业模式运行记录。':'在画布新建或打开流程，保存并校验后，在流程对话中选择该流程并提交。',Boolean(pro),
-        [['打开画布',()=>professional(false)],['打开流程对话',()=>professional(true)]]],
-      ['查看执行与结果',taskLine,Boolean(finished),
-        [['任务记录',()=>records()],...(latest?[['查看最近任务',()=>window.DesktopRecords.openDetail(latest)]]:[]),
-          ['预测归档',()=>records('forecasts')],['邮件设置',()=>route('settings','delivery')]]],
-    ];
-    $('steps-count').textContent=`${steps.filter(step=>step[2]).length} / ${steps.length} 已完成`;
-    const host=$('steps'); host.replaceChildren();
-    steps.forEach(([title,detail,done,actions], index)=>{
-      const row=document.createElement('li');host.append(row);
-      if(done)row.dataset.done='true';
-      text(row,'span',done?'✓':String(index+1),'mark').setAttribute('aria-hidden','true');
-      const body=text(row,'div','','body');text(body,'b',title);text(body,'span',detail,'meta');
-      const links=text(row,'div','','go actions');
-      for(const [label,callback]of actions)links.append(action(label,callback));
-    });
-    const tools=servers.reduce((total,item)=>total+(item.enabled===false?0:item.allowed_tools.length),0);
-    const mail=settings?.mail;
-    const mailLabel={file:'本地文件模拟',smtp:'SMTP',mcp:'MCP 邮件工具'}[mail?.transport];
-    const vitals=$('vitals');vitals.replaceChildren();
-    const unavailable=loading?'正在读取…':'暂未读取';
-    for(const [title,value,type,callback]of [
-      ['默认模型',configured()?(defaultModel?defaultModel.name+(defaultModel.enabled?' · 已启用':' · 已停用'):'未选择'):unavailable,'必需',modelSettings],
-      ['知识库',knowledge?.data?`${knowledge.data.counts.ready||0} 份可检索 · ${knowledge.data.waiting||0} 份待处理`:unavailable,'可选',()=>route('knowledge')],
-      ['工具中心',configured()?`${tools} 个已授权工具`:unavailable,'可选',()=>route('tools')],
-      ['邮件',configured()?`${mailLabel} · ${mail.recipient_allowlist.length} 个授权地址`:unavailable,'可选',
-        ()=>route('settings','delivery')],
-    ]){
-      const row=text(vitals,'div','','vital');
-      text(row,'span',title,'label');text(row,'span',value,'value');
-      const cell=text(row,'div',type,'flag');cell.append(action('打开',callback));
-      cell.lastChild.setAttribute('aria-label','打开'+title);
+    if (!guideVisible()) return;
+    const current = AnalysisMode.sameOwner(scope);
+    const status = current ? configuration.status : 'loading';
+    const selected = current && model();
+    let message = '正在读取模型配置…';
+    if (status === 'failed') message = '模型配置读取失败，可重新读取状态。';
+    if (status === 'ready') {
+      message = !selected ? '尚未选择普通模式的模型。可配置默认模型或使用离线示例。' :
+        !selected.enabled ? selected.name + ' 已停用，请选用启用的模型。' :
+        !modelConfigured(selected) ? selected.name + ' 缺少价格配置，请在模型服务补齐。' :
+        '模型配置齐备 · ' + selected.name + '。外部连接结果以「测试连接」为准。';
     }
+    $('guide-readiness').textContent = message;
+    $('guide-draft').textContent = !AnalysisMode.capture().owner ? '本机身份暂未就绪。' :
+      draftReady() ? '有保留的资料或问题。打开工作台核对，发送时会重新校验。' :
+        '当前没有已填写的资料。可用示例或在工作台填写。';
+    const task = current && recent.data;
+    const taskStatus = current ? recent.status : 'loading';
+    let taskLine = '正在读取普通模式任务…';
+    if (taskStatus === 'failed') taskLine = '普通模式任务读取失败，可重新读取状态。';
+    if (taskStatus === 'unavailable') taskLine = '本机身份暂未就绪，请刷新控制台。';
+    if (taskStatus === 'ready') taskLine = '暂无普通模式任务。';
+    if (task) {
+      const state = task.status.state, result = task.artifacts?.[0]?.parts?.[0]?.data?.analysis;
+      const detail = state === 'completed' ? (result ? (result.status === 'degraded' ? '报告可查看 · 分析已降级' : '报告可查看') : '当前无可读报告') : '';
+      taskLine = [taskBrief(task).subject || '分析任务', TASK_STATE[state] || state, detail].filter(Boolean).join(' · ');
+    }
+    $('guide-task').textContent = taskLine;
+    $('guide-retry').hidden = !current || !retrying && ![status, taskStatus].includes('failed');
+    $('guide-recent').hidden = !task;
   }
   async function load() {
-    const generation=++request, context=AnalysisMode.capture();
-    loading=true;render();
-    const [config,recent,kb]=await Promise.allSettled([
-      refresh(),api('tasks?order=desc&limit=30','GET',undefined,undefined,{key:context.key}),
-      api('knowledge/queue','GET',undefined,undefined,{key:context.key,knowledgeScope:window.KnowledgeUI?.scope()||'local'}),
-    ]);
-    if(generation!==request||context.key!==memoryKey)return;
-    loading=false;configError=config.status==='rejected';taskError=recent.status==='rejected';
-    if(!taskError)tasks=recent.value.items.filter(topLevel);
-    knowledge=kb.status==='fulfilled'?{data:kb.value}:{error:true};
-    if(guideVisible())render();
+    if (active !== 'start') return;
+    controller?.abort();
+    const request = new AbortController(), context = AnalysisMode.capture();
+    scope = context;
+    controller = request;
+    configuration = {status: 'loading'};
+    recent = {status: context.key ? 'loading' : 'unavailable'};
+    render();
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
+    const get = (path, context) => api(path, 'GET', undefined, signal, context);
+    const record = async (promise, apply) => {
+      let result;
+      try { result = {status: 'ready', data: await promise}; }
+      catch (_) { result = {status: 'failed'}; }
+      if (controller !== request || !AnalysisMode.sameOwner(context)) return;
+      apply(result);
+      render();
+    };
+    const reads = [record(Promise.all([get('models', context), get('settings', context)])
+      .then(([models, settings]) => ({models, settings})), value => { configuration = value; })];
+    if (context.key) reads.push(record(get('tasks/records?limit=1', {...context, mode: 'standard'})
+      .then(page => page.items[0]), value => { recent = value; }));
+    await Promise.all(reads);
   }
-  $('guide-retry').onclick=load;
-  $('start-analysis').onclick=async()=>{
-    if(configured()&&!modelReady())return modelSettings();
-    await normal();if(guideVisible())showView('analysis');
+  function showChapter(id) {
+    const next = resolve(id);
+    if (guideVisible() && next !== active) remember();
+    active = next;
+    for (const [key, chapter] of chapters) chapter.hidden = key !== active;
+    for (const link of root.querySelectorAll('.guide-index [data-guide-topic]')) {
+      if (link.dataset.guideTopic === active) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    }
+    $('guide-topic').value = active;
+    const top = positions.get(next);
+    if (top) requestAnimationFrame(() => {
+      if (guideVisible() && active === next) scrollTo({top, behavior: 'instant'});
+    });
+  }
+  function remember() { positions.set(active, scrollY); }
+  function choose(id) {
+    positions.delete(resolve(id));
+    window.ConsoleNavigation.navigate('overview', {panel: id});
+    chapters.get(active)?.querySelector('h2').focus({preventScroll: true});
+  }
+  if (root) {
+    for (const group of root.querySelectorAll('[data-guide-group]')) {
+      const options = document.createElement('optgroup');
+      options.label = group.dataset.guideGroup;
+      for (const link of group.querySelectorAll('a')) options.append(new Option(link.textContent, link.dataset.guideTopic));
+      $('guide-topic').append(options);
+    }
+    $('guide-topic').onchange = event => choose(event.target.value);
+    root.addEventListener('click', event => {
+      const link = event.target.closest('[data-guide-topic]');
+      if (link && !event.button && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        choose(link.dataset.guideTopic);
+      }
+      const button = event.target.closest('[data-guide-route]');
+      if (!button) return;
+      const {guideRoute: view, guidePanel: panel, guideMode: mode} = button.dataset;
+      if (view === 'records') records(panel, mode);
+      else {
+        route(view, panel, mode);
+        if (view === 'tools' && panel === 'mcp') document.querySelector('[data-tools-tab="mcp"]').click();
+      }
+    });
+  }
+  $('guide-retry').onclick = async () => {
+    const button = $('guide-retry');
+    if (retrying) return;
+    retrying = true;
+    button.setAttribute('aria-busy', 'true');
+    try {
+      await load();
+      if (document.activeElement === button && ![configuration.status, recent.status].includes('failed'))
+        $('guide-readiness').focus({preventScroll: true});
+    } finally {
+      retrying = false;
+      button.removeAttribute('aria-busy');
+      render();
+    }
   };
+  $('guide-model').onclick = () => {
+    const profile = model(), anyReady = configuration.data?.models.some(item => item.enabled && modelConfigured(item));
+    route('settings', !profile && anyReady ? 'settings' : 'models');
+  };
+  $('guide-recent').onclick = () => {
+    if (AnalysisMode.sameOwner(scope) && recent.data) records('tasks', 'standard', recent.data);
+  };
+  $('start-analysis').onclick = () => route('analysis', undefined, 'standard');
   $('try-sample').onclick=async()=>{
     const button=$('try-sample');
     if(button.disabled)return;
     const fromGuide=guideVisible();
     if(!fromGuide&&document.body.dataset.view!=='analysis')return;
-    if(fromGuide&&draftReady().existing&&!confirm('保留当前普通模式草稿，并另开一个示例会话？'))return;
+    if(fromGuide&&draftReady()&&!confirm('保留当前普通模式草稿，并另开一个示例会话？'))return;
     const current=profiles.find(item=>item.enabled&&item.id===AnalysisMode.model());
     if(!fromGuide&&(window.AnalysisInput.currentPrediction()?.subject||current&&current.provider!=='mock')&&
       !confirm('准备示例会为当前模式选择 Mock 模型，并替换本轮预测与事实。当前问题会保留。继续？'))return;
@@ -17876,10 +18369,10 @@ window.ConsoleGuide = (() => {
     }catch(error){notice(error.message,true);}
     finally{button.disabled=false;}
   };
-  return {load,render,task(value){
-    if(owner!==memoryKey)return;
-    tasks=[value,...tasks.filter(task=>task.id!==value.id)];
-    if(guideVisible())render();
+  return {load, render, resolve, showChapter, remember, task(value) {
+    if (!AnalysisMode.sameOwner(scope) || !topLevel(value) || taskMode(value) !== 'standard') return;
+    recent = {status: 'ready', data: value};
+    render();
   }};
 })();
 
@@ -17963,7 +18456,6 @@ window.RelativePicker = (() => {
   return {open: () => { box.open = true; }, reload: load};
 })();
 
-/* The city and route coordinates match the globe reference demo. */
 (() => {
   const scene = $('globe-scene');
   if (!scene) return;
@@ -17985,6 +18477,11 @@ window.RelativePicker = (() => {
     {id: 'dubai', name: '迪拜', location: [25.2048, 55.2708]},
     {id: 'paris', name: '巴黎', location: [48.8566, 2.3522]},
     {id: 'saopaulo', name: '圣保罗', location: [-23.5505, -46.6333]},
+    {id: 'beijing', name: '北京', location: [39.9042, 116.4074]},
+    {id: 'macau', name: '澳门', location: [22.1987, 113.5439]},
+    {id: 'hong-kong', name: '香港', location: [22.3193, 114.1694]},
+    {id: 'guangzhou', name: '广州', location: [23.1291, 113.2644]},
+    {id: 'shanghai', name: '上海', location: [31.2304, 121.4737]},
   ];
   const routes = [
     {id: 'sf-tokyo', from: cities[0], to: cities[2]},

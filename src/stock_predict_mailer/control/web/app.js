@@ -197,14 +197,11 @@ const AnalysisMode = (() => {
     } catch (_) { /* Storage can be unavailable. */ }
     return true;
   }
-  function activate(value) { mode = value; ++epoch; }
+  function activate(value) { mode = value; ++epoch; window.MemoryManagement?.reset(); }
   function capture() { return {workspace, owner, mode, epoch, key:memoryKey, knowledgeScope:window.KnowledgeUI?.taskScope() || 'local'}; }
   const current = token => sameOwner(token) && token.mode === mode && token.epoch === epoch;
   const model = () => read('model') || settings?.agents?.main?.model_id || settings?.default_model_id;
-  const tools = () => {
-    const allowed = settings?.agents?.main?.tools || [];
-    return (read('tools') || allowed).filter(tool => allowed.includes(tool));
-  };
+  const tools = () => window.ToolsCenter.activeTools(read('tools'));
   return {read, write, configure, setIdentity, importLegacy, activate, capture, sameOwner, current, model, tools,
     active: () => mode, workspaceId: () => workspace, canImportLegacy: () => legacy};
 })();
@@ -437,6 +434,7 @@ const fmt = value => {
 function showView(name) {
   AccountMenu.close();
   const previous = document.body.dataset.view;
+  if (previous === 'overview' && name !== previous) window.ConsoleGuide?.remember();
   if (previous === 'records' && name !== previous) window.DesktopRecords?.remember();
   if (previous === 'settings' && name !== previous) window.SettingsNavigation?.clearSearch();
   document.querySelectorAll('[data-view-pane]').forEach(el => { el.hidden = el.dataset.viewPane !== name; });
@@ -447,6 +445,7 @@ function showView(name) {
   if (name === 'records') window.DesktopRecords?.view(previous !== name);
   window.ProfilePage?.view(name === 'profile');
   window.ToolsCenter?.view(name);
+  if (name !== 'settings') window.MemoryManagement?.view(false);
 }
 function showPanel(id) {
   window.SettingsNavigation?.show(id);

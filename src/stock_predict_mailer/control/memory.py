@@ -341,9 +341,17 @@ class Memory:
         identity, topic = entry_identity(value)
         workflow = self._flow(con, owner, value.get("source_conversation"))
         dedup = f"{mode}:{workflow}:{identity}" if workflow else f"{mode}:{identity}"
-        old = con.execute("SELECT id FROM memory_vectors WHERE owner=? AND dedup=?", (owner, dedup)).fetchone()
+        old = con.execute("SELECT id,body FROM memory_vectors WHERE owner=? AND dedup=?", (owner, dedup)).fetchone()
         if mid and old and old[0] != mid:
-            con.execute("DELETE FROM memory_vectors WHERE owner=? AND id=?", (owner, old[0]))
+            raise ServiceError("MEMORY_CONFLICT", "更正后将与另一条长期记忆重复，两条记忆均已保留")
+        if old and mid is None:
+            saved = self.open(old[1])
+            source = value.get("source_message")
+            saved_source = saved.get("source_message")
+            if (isinstance(source, int) and isinstance(saved_source, int) and source < saved_source
+                    and con.execute("SELECT 1 FROM conversation_turns WHERE conversation=? AND seq=?",
+                                    (saved.get("source_conversation"), saved_source)).fetchone()):
+                return None
         mid = mid or (old[0] if old else uuid.uuid4().hex)
         item = {**value, "id": mid, "owner": owner, "recorded_at": utcnow().isoformat()}
         features = vector(" ".join([item["content"], *item["tags"], item["subject"] or "", topic]))
@@ -469,7 +477,7 @@ class Memory:
                 raise ServiceError("NOT_FOUND", "记忆不存在")
             require_mode(row[1], mode)
             workflow = self._flow(con, owner, self.open(row[2]).get("source_conversation"))
-            self._discard_replaced_pending(con, owner, mode, workflow, row[0].rsplit(":", 1)[1])
+            self._discard_replaced_pending(con, owner, mode, workflow, row[0].rsplit(":", 1)[-1])
             con.execute("DELETE FROM memory_vectors WHERE owner=? AND id=?", (owner, mid))
 
     def _discard_replaced_pending(self, con, owner, mode, workflow, *identities):
@@ -483,10 +491,12 @@ class Memory:
     def flush(self, owner, cid, mode=STANDARD):
         with self.store.db() as con:
             pending = con.execute("SELECT id,turn,body FROM memory_pending WHERE owner=? AND conversation=? AND mode=? ORDER BY rowid", (owner, cid, mode)).fetchall()
+            saved = 0
             for pid, seq, body in pending:
-                self._write_vector(con, owner, {**self.open(body), "source_conversation": cid, "source_message": seq}, mode=mode)
+                item = self._write_vector(con, owner, {**self.open(body), "source_conversation": cid, "source_message": seq}, mode=mode)
+                saved += item is not None
                 con.execute("DELETE FROM memory_pending WHERE id=?", (pid,))
-            return len(pending)
+            return saved
 
     def recall(self, owner, request):
         p = request["prediction"]

@@ -870,7 +870,8 @@ def make_server(root, port=8767, master_key=None, market=None):
                 else:
                     raise ServiceError("NOT_FOUND", "配置接口不存在")
             except ServiceError as exc:
-                statuses = {"FORBIDDEN": 403, "PERMISSION_DENIED": 403, "NOT_FOUND": 404, "TASK_CONFLICT": 409}
+                statuses = {"FORBIDDEN": 403, "PERMISSION_DENIED": 403, "NOT_FOUND": 404,
+                            "TASK_CONFLICT": 409, "MEMORY_CONFLICT": 409}
                 self.output(exc.as_dict(), statuses.get(exc.code, 400))
             except PluginError as exc:
                 self.output(exc.as_dict(), 404 if exc.code == "PLUGIN_NOT_FOUND" else 400)

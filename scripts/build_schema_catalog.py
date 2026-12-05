@@ -75,12 +75,16 @@ def build():
     group("control.base", "stock_predict_mailer/control/store.py")
     memory_module = "stock_predict_mailer/control/memory.py"
     workflow_objects = {"workflow_conversations", "workflow_conversation_id"}
+    memory_runtime_indexes = {"memory_owner_mode"}
     # Memory initializes these objects on startup. Older memory databases may omit both.
-    group("control.memory", memory_module, exclude_objects=workflow_objects, additions=[
+    group("control.memory", memory_module, exclude_objects=workflow_objects | memory_runtime_indexes, additions=[
         addition("control.conversations_mode", "conversations", "mode", "TEXT"),
         addition("control.memory_pending_mode", "memory_pending", "mode", "TEXT"),
         addition("control.memory_vectors_mode", "memory_vectors", "mode", "TEXT"),
     ])
+    groups["control.memory"]["runtime_indexes"] = [
+        sql for sql in ddl(memory_module) if object_name(sql) in memory_runtime_indexes
+    ]
     group("control.workflow_conversations", memory_module, objects=workflow_objects)
     groups["control.receipts"] = {"source": "historical control/orchestrator", "ddl": ["CREATE TABLE IF NOT EXISTS mcp_mail (id TEXT PRIMARY KEY,status TEXT);"],
                                   "additions": [], "initialize_when_absent": False, "target_revision": "1"}

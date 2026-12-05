@@ -1,4 +1,3 @@
-/* The city and route coordinates match the globe reference demo. */
 (() => {
   const scene = $('globe-scene');
   if (!scene) return;
@@ -20,6 +19,11 @@
     {id: 'dubai', name: '迪拜', location: [25.2048, 55.2708]},
     {id: 'paris', name: '巴黎', location: [48.8566, 2.3522]},
     {id: 'saopaulo', name: '圣保罗', location: [-23.5505, -46.6333]},
+    {id: 'beijing', name: '北京', location: [39.9042, 116.4074]},
+    {id: 'macau', name: '澳门', location: [22.1987, 113.5439]},
+    {id: 'hong-kong', name: '香港', location: [22.3193, 114.1694]},
+    {id: 'guangzhou', name: '广州', location: [23.1291, 113.2644]},
+    {id: 'shanghai', name: '上海', location: [31.2304, 121.4737]},
   ];
   const routes = [
     {id: 'sf-tokyo', from: cities[0], to: cities[2]},

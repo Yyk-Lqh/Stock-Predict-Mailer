@@ -6,6 +6,10 @@
   const link = document.querySelector('[data-personalization-link="globe"]');
   const spin = document.getElementById('globe-spin');
   const reset = document.getElementById('globe-reset');
+  const featuredCities = [
+    ['beijing', '北京'], ['macau', '澳门'], ['hong-kong', '香港'],
+    ['guangzhou', '广州'], ['shanghai', '上海'],
+  ];
   const fallback = new URLSearchParams(location.search).has('globe-fallback');
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
@@ -26,8 +30,11 @@
       'The globe canvas must be visible and keyboard accessible');
     assert(panel.contains(spin) && panel.contains(reset) && document.documentElement.scrollWidth === innerWidth,
       'The globe controls must remain within the page at this width');
-    assert(panel.querySelectorAll('[data-globe-city]').length === 9 &&
-      panel.querySelectorAll('[data-globe-route]').length === 2, 'The demo cities and route arcs are incomplete');
+    for (const [id, name] of featuredCities) {
+      assert(panel.querySelector(`[data-globe-city="${id}"]`)?.textContent === name, `City shortcut is missing: ${name}`);
+    }
+    assert(panel.querySelectorAll('[data-globe-city]').length === 9 + featuredCities.length &&
+      panel.querySelectorAll('[data-globe-route]').length === 2, 'The cities and route arcs are incomplete');
   }
 
   function observeCanvas() {
@@ -161,6 +168,15 @@
       city.click();
       assert(city.getAttribute('aria-pressed') === 'true', 'City selection did not update');
       await wait(() => trace.fingerprint() !== before, 'City selection did not change the globe view');
+      for (const [id, name] of featuredCities) {
+        const shortcut = panel.querySelector(`[data-globe-city="${id}"]`);
+        shortcut.click();
+        assert(panel.querySelector('[aria-pressed="true"][data-globe-city]') === shortcut &&
+          document.getElementById('globe-status').textContent === `已定位到${name}。`, `City selection failed: ${name}`);
+        const label = [...panel.querySelectorAll('.globe-label')].find(item => item.textContent === name);
+        await wait(() => label && !label.hidden && label.style.left === '50%' && label.style.top === '50%',
+          `City label did not move to the globe center: ${name}`);
+      }
       const arc = panel.querySelector('[data-globe-route="sf-tokyo"]');
       before = trace.fingerprint();
       arc.click();

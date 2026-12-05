@@ -64,10 +64,11 @@
       const bounds = rail.getBoundingClientRect();
       assert(Math.abs(bounds.left) <= 1 && bounds.width >= 52 && bounds.width <= 72, 'Left rail has the wrong position or width');
       assert(!visible(drawer), 'Desktop rail unexpectedly requires a drawer');
-      for (const name of ['analysis', 'knowledge', 'records', 'tools', 'memory']) {
+      for (const name of ['analysis', 'knowledge', 'records', 'tools']) {
         const entry = page(name);
         assert(label(entry) && visible(entry.querySelector('svg')), 'Missing accessible rail icon for ' + name);
       }
+      assert(!page('memory'), 'Memory must not have a separate left-rail entry');
       mode('hall').click();
       await wait(() => AnalysisMode.active() === 'standard' && mode('hall').getAttribute('aria-pressed') === 'true', 'Ordinary mode did not apply');
       assert(!visible(chat) && !visible(catalog), 'Professional entries remained visible in ordinary mode');
@@ -79,7 +80,18 @@
       history.forward();
       await wait(() => document.body.dataset.view === 'records' && current(page('records')), 'Forward did not restore the records highlight');
       await openPage('tools');
-      await openPage('memory');
+      await openAccountItem('设置');
+      const memoryTab = byId('settings-nav').querySelector('[data-panel="memory"]');
+      const onMemory = () => location.hash === '#settings/memory' && document.body.dataset.view === 'settings' &&
+        memoryTab.getAttribute('aria-current') === 'location' && visible(byId('memory-details')) && current(byId('account-settings'));
+      memoryTab.click();
+      await wait(onMemory, 'Memory did not open within settings');
+      history.back();
+      await wait(() => location.hash === '#settings' && visible(byId('models')) && !visible(byId('memory')), 'Back did not restore the model settings');
+      history.forward();
+      await wait(onMemory, 'Forward did not restore memory within settings');
+      history.back();
+      await wait(() => location.hash === '#settings' && visible(byId('models')), 'Settings did not restore before leaving');
       const previous = byId('conversation-id').value;
       byId('new-analysis').click();
       await wait(() => byId('conversation-id').value && byId('conversation-id').value !== previous && current(page('analysis')), 'New analysis did not open a fresh conversation and workbench');

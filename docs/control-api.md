@@ -82,6 +82,8 @@ name 必填；transport=streamable_http（默认）或 stdio；前者 url 必填
 
 enabled 默认 true；allowed_tools 和 allowed_resources 默认空数组。effects 是工具名到 read/email/deny 的映射，未声明等价 deny。工具白名单和效果类型必须同时匹配；角色工具权限必须是服务授权的子集。主 Agent tools 使用 `<server_id>:<tool_name>`，当前仅主 Agent 调用 read 工具，固定传 `{"subject":预测对象}` 并要求返回现有 v1 上下文契约；不同参数/结果结构的服务需要薄适配器。子 Agent 当前只获得预测/校验事实，无工具、无密钥，也不能再委派。这是比配置最大深度更严格的叶子角色限制。
 
+普通分析与专业流程继承主 Agent 工具时，只使用启用服务中仍具只读授权的绑定。请求显式传入 `tools: []` 表示此次不调用继承工具。显式请求已停用、未授权或用途变更的工具会返回 `PERMISSION_DENIED`。预测上下文工具在发现后、实际调用前再次检查当前主 Agent 授权。工作流工具目录继续由 `GET /api/workflows/tools/mcp` 提供。
+
 官方 SDK 负责 MCP initialize、版本协商、stdio/Streamable HTTP 会话、SSE 和回收。发现分页最多 10 页；输入/输出按 JSON Schema 校验，不接受会触发外部网络读取的 Schema 引用。支持 structuredContent 或单个 JSON text 对象；非 JSON 文本不能用作事实。资源内容按受限 JSON 包装返回 UI，作为不可信数据展示，不进入 system 指令。工具 schema/描述不授予权限，服务声明 readOnlyHint 也不替代用户授权。服务配置本身可启停/编辑/删除，停用后调用拒绝。
 
 MCP 邮件工具须接受 `recipient,subject,text,html,idempotency_key`，返回 `{status:"submitted"|"sent"|"simulated"}`；其他状态按 uncertain 处理。工具不匹配此契约时需服务端薄适配，不假装通用服务都能发送。邮件调用同时要求工具白名单、effects=email、settings.mail 指定此服务/工具、recipient_allowlist 精确匹配和 synthetic 授权；每个任务最多一封。持久化发送标记避免重复；MCP 异常结果不确定时不自动重发。file/smtp 沿用原邮件 outbox 重试；普通 API 通过原适配器接入，不能在 MCP 配置里假称已经支持协议。

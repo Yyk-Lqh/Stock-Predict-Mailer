@@ -580,10 +580,6 @@ class Memory:
             recent = recent[trim:]
             if progress:
                 progress.emit("memory", label=f"已压缩 {trim} 轮早期对话，保留精确预测字段与用户约束")
-        if recalled and progress:
-            detail = "，包括报告格式偏好" if any(item["report_format"] for item in recalled) else ""
-            progress.emit("memory", label=f"已召回 {len(recalled)} 条相关记忆{detail}",
-                          types=sorted({item["kind"] for item in recalled}))
         data = {"summary": summary, "recent": recent, "recalled": recalled, "constraints": request.get("constraints", [])}
         if size + len(encoded(data)) > 14500:
             if failed:
@@ -594,4 +590,8 @@ class Memory:
                 data["summary"] = data["summary"][1:]
             if size + len(encoded(data)) > 14500:
                 raise ServiceError("CONTEXT_LIMIT", "当前输入与保留轮次超过模型上下文上限")
+        if data["recalled"] and progress:
+            detail = "，包括报告格式偏好" if any(item["report_format"] for item in data["recalled"]) else ""
+            progress.emit("memory", label=f"已召回 {len(data['recalled'])} 条相关记忆{detail}",
+                          types=sorted({item["kind"] for item in data["recalled"]}))
         return data

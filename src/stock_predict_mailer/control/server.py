@@ -32,6 +32,7 @@ from .forecast_preview import preview as forecast_preview
 from .forecast_views import detail as forecast_detail
 from .forecast_views import listing as forecast_listing
 from .market_feed import MarketFeed
+from .memory import MEMORY_KINDS
 from .modes import LEGACY, MODES, PROFESSIONAL, STANDARD, TASK_MODE_SQL, require_mode, task_mode, with_task_mode
 from .orchestrator import Orchestrator
 from .store import Store
@@ -596,14 +597,21 @@ def make_server(root, port=8767, master_key=None, market=None):
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                     paged_pending = kind == "memory" and route == ["pending"]
                     if (not route or paged_pending) and method == "GET" and query:
-                        if set(query) - {"before", "limit"} or any(len(values) != 1 for values in query.values()):
-                            raise ServiceError("INVALID_INPUT", "分页仅接受单个 before 和 limit")
+                        entry_search = kind == "memory" and not route
+                        allowed = {"before", "limit", "q", "kind"} if entry_search else {"before", "limit"}
+                        if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                            raise ServiceError("INVALID_INPUT", "分页或筛选参数无效")
                         try:
                             before = int(query.get("before", [str(2**63 - 1)])[0])
                             limit = int(query.get("limit", ["100"])[0])
                         except ValueError:
                             raise ServiceError("INVALID_INPUT", "分页参数无效") from None
-                        self.output(engine.memory.page(owner, "pending" if paged_pending else kind, before, limit, mode))
+                        term = query.get("q", [""])[0]
+                        entry_kind = query.get("kind", [""])[0]
+                        if len(term) > 80 or (entry_kind and entry_kind not in MEMORY_KINDS):
+                            raise ServiceError("INVALID_INPUT", "关键词或记忆类型无效")
+                        self.output(engine.memory.page(owner, "pending" if paged_pending else kind, before, limit, mode,
+                                                       query=term, kind=entry_kind))
                         return
                     if kind == "memory" and route == ["access"] and method == "DELETE":
                         self.output(engine.memory.revoke(owner))
@@ -632,6 +640,8 @@ def make_server(root, port=8767, master_key=None, market=None):
                         self.output(engine.memory.pending(owner, mode))
                     elif kind == "memory" and not route and method == "GET":
                         self.output(engine.memory.entries(owner, mode))
+                    elif kind == "memory" and len(route) == 2 and route[1] == "source" and method == "GET":
+                        self.output(engine.memory.entry_source(owner, route[0], mode))
                     elif kind == "memory" and len(route) == 1 and method == "PUT":
                         self.output(engine.memory.update(owner, route[0], self.body(), self.request_mode(write=True)))
                     elif kind == "memory" and len(route) == 1 and method == "DELETE":

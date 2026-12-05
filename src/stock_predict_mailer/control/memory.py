@@ -9,7 +9,8 @@ import secrets
 import sqlite3
 import uuid
 from collections import Counter
-from typing import Literal
+from typing import Literal, get_args
+from unicodedata import normalize
 
 from pydantic import Field, ValidationError, model_validator
 
@@ -18,6 +19,7 @@ from .modes import PROFESSIONAL, STANDARD, migrate, require_mode
 from .schemas import Closed
 
 Kind = Literal["user_statement", "preference", "watchlist", "constraint", "prediction", "inference"]
+MEMORY_KINDS = get_args(Kind)
 ReportFormat = Literal["brief", "standard"]
 LOCAL_KNOWLEDGE_OWNER = "local-knowledge"
 
@@ -136,6 +138,7 @@ class Memory:
                 CREATE INDEX IF NOT EXISTS memory_filter ON memory_vectors(owner,kind,expires);
             """)
             migrate(con, self.open)
+            con.execute("CREATE INDEX IF NOT EXISTS memory_owner_mode ON memory_vectors(owner,mode)")
 
     def seal(self, value):
         return self.store.cipher.encrypt(encoded(value))
@@ -364,7 +367,7 @@ class Memory:
             return [{**self.open(body), "mode": scope} for body, scope in con.execute(
                 "SELECT body,mode FROM memory_vectors WHERE owner=? AND (? IS NULL OR mode=?) ORDER BY rowid DESC LIMIT 100", (owner, mode, mode))]
 
-    def page(self, owner, collection, before=2**63 - 1, limit=100, mode=None):
+    def page(self, owner, collection, before=2**63 - 1, limit=100, mode=None, *, query="", kind=None):
         if type(before) is not int or not 0 <= before <= 2**63 - 1 or type(limit) is not int or not 1 <= limit <= 100:
             raise ServiceError("INVALID_INPUT", "分页参数无效")
         table = {"memory": "memory_vectors", "conversations": "conversations", "pending": "memory_pending"}[collection]
@@ -372,18 +375,63 @@ class Memory:
                    "pending": "rowid,id,conversation,turn,body,mode"}[collection]
         scoped = ("AND NOT EXISTS (SELECT 1 FROM workflow_conversations w WHERE w.owner=conversations.owner "
                   "AND w.conversation=conversations.id)") if collection == "conversations" else ""
+        if collection == "memory":
+            return self._entry_page(owner, mode, before, limit, query, kind)
         with self.store.db() as con:
             rows = con.execute(f"SELECT {columns} FROM {table} WHERE owner=? AND (? IS NULL OR mode=?) AND rowid<? {scoped} ORDER BY rowid DESC LIMIT ?",
                                (owner, mode, mode, before, limit + 1)).fetchall()
         items = []
         for row in rows[:limit]:
-            if collection == "memory":
-                items.append({**self.open(row[1]), "mode": row[2]})
-            elif collection == "pending":
+            if collection == "pending":
                 items.append({**self.open(row[4]), "id": row[1], "source_conversation": row[2], "source_message": row[3], "mode": row[5]})
             else:
                 items.append({"id": row[1], "updated": row[3], "mode": row[4], "subject": self.open(row[2]).get("request", {}).get("prediction", {}).get("subject")})
         return {"items": items, "next_before": rows[limit - 1][0] if len(rows) > limit else None}
+
+    def _entry_page(self, owner, mode, before, limit, query, kind):
+        terms = normalize("NFKC", query).casefold().split()
+        where = ["owner=?", "rowid<?"]
+        params = [owner, before]
+        if mode is not None:
+            where.append("mode=?")
+            params.append(mode)
+        if kind:
+            where.append("kind=?")
+            params.append(kind)
+        sql = "SELECT rowid,body,mode FROM memory_vectors WHERE " + " AND ".join(where) + " ORDER BY rowid DESC"
+        if not terms:
+            sql += " LIMIT ?"
+            params.append(limit + 1)
+        items, cursor = [], None
+        with self.store.db() as con:
+            for rowid, body, scope in con.execute(sql, params):
+                item = self.open(body)
+                if terms:
+                    fields = [item.get(key) for key in ("content", "subject", "data_version")]
+                    fields.extend(item.get("tags") or [])
+                    searchable = normalize("NFKC", " ".join(value for value in fields if isinstance(value, str))).casefold()
+                    if not all(term in searchable for term in terms):
+                        continue
+                if len(items) == limit:
+                    return {"items": items, "next_before": cursor}
+                items.append({**item, "mode": scope})
+                cursor = rowid
+        return {"items": items, "next_before": None}
+
+    def entry_source(self, owner, mid, mode):
+        with self.store.db() as con:
+            row = con.execute("SELECT body,mode FROM memory_vectors WHERE owner=? AND id=?", (owner, mid)).fetchone()
+            if row is None:
+                raise ServiceError("NOT_FOUND", "记忆来源不可用")
+            require_mode(row[1], mode)
+            item = self.open(row[0])
+            cid, seq = item.get("source_conversation"), item.get("source_message")
+            source = con.execute("""SELECT t.body FROM conversation_turns t JOIN conversations c ON c.id=t.conversation
+                WHERE c.owner=? AND c.mode=? AND c.id=? AND t.seq=?""", (owner, row[1], cid, seq)).fetchone()
+        if source is None:
+            raise ServiceError("NOT_FOUND", "原会话或来源消息已不可用")
+        turn = self.open(source[0])
+        return {"source_conversation": cid, "source_message": seq, "message": turn.get("message", "")}
 
     def pending(self, owner, mode=None):
         with self.store.db() as con:

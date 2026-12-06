@@ -15,7 +15,7 @@ from ..agent_service.contracts import ServiceError, utcnow
 from ..core import atomic_write
 from .aliases import expand
 from .cleaner import CleanerAdapter, cleaner_config, extract, fingerprint
-from .embedding import EmbeddingAdapter, configuration
+from .embedding import EmbeddingAdapter, configuration, endpoint_base
 from .parsing import FORMATS, clean, parse
 
 
@@ -302,14 +302,28 @@ class Knowledge:
             if raw is not None:
                 if not isinstance(raw, dict):
                     raise ServiceError("INVALID_CONFIG", "配置须为对象")
-                same_destination = raw.get("provider") == cfg["provider"] and raw.get("base_url") == cfg["base_url"]
-                cfg = configuration({**raw, "api_key": raw.get("api_key") or (cfg.get("api_key", "") if same_destination else "")}, require_consent=False)
+                provider = raw.get("provider", "none")
+                base_url = endpoint_base(provider, raw.get("base_url", ""))
+                same_destination = provider == cfg["provider"] and base_url == endpoint_base(cfg["provider"], cfg["base_url"])
+                cfg = configuration({**raw, "base_url": base_url,
+                                     "api_key": raw.get("api_key") or (cfg.get("api_key", "") if same_destination else "")},
+                                    require_consent=False)
                 con.execute("UPDATE owners SET config=?,revision=revision+1 WHERE owner=?", (self.seal(cfg), owner))
             active = con.execute("SELECT id,dimension,config FROM generations WHERE owner=? AND status='active'", (owner,)).fetchone()
         public = {k: v for k, v in cfg.items() if k != "api_key"}
+        active_cfg = self.opened(active["config"]) if active else None
+        index_fields = ("provider", "model", "version", "allow_external")
+        ready = bool(active and active["dimension"])
+        if ready and (any(active_cfg[key] != cfg[key] for key in index_fields)
+                      or endpoint_base(active_cfg["provider"], active_cfg["base_url"]) != endpoint_base(cfg["provider"], cfg["base_url"])):
+            index_state = "config_changed"
+        elif ready:
+            index_state = "ready"
+        else:
+            index_state = "disabled" if cfg["provider"] == "none" else "unbuilt"
         return {**public, "has_secret": bool(cfg.get("api_key")), "active_index": active["id"] if active else None,
                 "dimension": active["dimension"] if active else None,
-                "active_model": self.opened(active["config"])["model"] if active else None}
+                "active_model": active_cfg["model"] if active_cfg else None, "index_state": index_state}
 
     def private_config(self, owner):
         self.ensure(owner)
@@ -691,10 +705,12 @@ class Knowledge:
         cfg = self.opened(blob)
         current = self.private_config(owner)
         from urllib.parse import urlsplit
+        same_destination = (current["provider"] == cfg["provider"]
+                            and endpoint_base(current["provider"], current["base_url"]) == endpoint_base(cfg["provider"], cfg["base_url"]))
         if (cfg["provider"] != "none" and urlsplit(cfg["base_url"]).hostname not in ("localhost", "127.0.0.1", "::1")
-                and (not current["allow_external"] or current["base_url"] != cfg["base_url"])):
-            raise ServiceError("EXTERNAL_CONSENT", "旧索引的外发授权已撤销，需重建本地索引")
-        return cfg
+                and (not current["allow_external"] or not same_destination)):
+            raise ServiceError("EXTERNAL_CONSENT", "旧索引的外发授权已撤销，请按当前配置重建索引")
+        return {**cfg, "api_key": current.get("api_key", "")} if same_destination else cfg
 
     def _embed(self, cfg, chunks, *, authorize=None):
         vectors = []

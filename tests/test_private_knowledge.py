@@ -308,6 +308,8 @@ class KnowledgeTests(unittest.TestCase):
 
 class EmbedServer(BaseHTTPRequestHandler):
     requests = []
+    auth = []
+    code = 200
     dimension = 3
     invalid = False
 
@@ -317,12 +319,13 @@ class EmbedServer(BaseHTTPRequestHandler):
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         type(self).requests.append((self.path, data))
+        type(self).auth.append(self.headers.get('Authorization'))
         vectors = [[1.0, float('risk' in text.lower() or '风险' in text), .1][:self.dimension] for text in data['input']]
         if self.invalid:
             vectors = [[True]] * len(data['input'])
         result = {'embeddings': vectors} if self.path == '/api/embed' else {'data': [{'index': i, 'embedding': v} for i, v in reversed(list(enumerate(vectors)))]}
         raw = json.dumps(result).encode()
-        self.send_response(200)
+        self.send_response(self.code)
         self.send_header('Content-Length', str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
@@ -333,6 +336,7 @@ class EmbeddingTests(unittest.TestCase):
         self.f = Fixture()
         self.addCleanup(self.f.close)
         EmbedServer.requests, EmbedServer.dimension, EmbedServer.invalid = [], 3, False
+        EmbedServer.auth, EmbedServer.code = [], 200
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), EmbedServer)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -347,18 +351,25 @@ class EmbeddingTests(unittest.TestCase):
     def test_local_and_compatible_real_http_switch_atomic_failure(self):
         kb, owner = self.f.kb, self.f.owner
         self.f.ready('a.txt', b'Company risk')
+        self.assertEqual(kb.config(owner)['index_state'], 'disabled')
         kb.config(owner, self.cfg())
+        self.assertEqual(kb.config(owner)['index_state'], 'unbuilt')
         self.assertEqual(kb.test(owner)['dimension'], 3)
         first = kb.rebuild(owner)
+        self.assertEqual(kb.config(owner)['index_state'], 'ready')
         self.assertEqual(first['dimension'], 3)
         self.assertFalse(EmbedServer.requests[-1][1]['truncate'])
         kb.config(owner, self.cfg('openai_compatible'))
         self.assertEqual(kb.config(owner)['active_index'], first['id'])
+        self.assertEqual(kb.config(owner)['index_state'], 'config_changed')
         EmbedServer.invalid = True
         with self.assertRaises(ServiceError):
             kb.rebuild(owner)
         self.assertEqual(kb.config(owner)['active_index'], first['id'])
         self.assertEqual(kb.indexes(owner)[0]['status'], 'failed')
+        fallback = kb.search(owner, 'risk')
+        self.assertEqual(fallback['retrieval_mode'], 'lexical')
+        self.assertTrue(fallback['results'])
         EmbedServer.invalid = False
         second = kb.rebuild(owner)
         self.assertNotEqual(first['id'], second['id'])
@@ -410,6 +421,29 @@ class EmbeddingTests(unittest.TestCase):
             self.assertTrue(result['results'])
             self.assertTrue(any('EXTERNAL_CONSENT' in warning for warning in result['warnings']))
             self.assertEqual(embed.call_count, before)
+
+    def test_compatible_full_endpoint_and_key_rotation_keep_active_index(self):
+        kb, owner = self.f.kb, self.f.owner
+        self.f.ready('a.txt', b'Company risk')
+        cfg = self.cfg('openai_compatible')
+        saved = kb.config(owner, {**cfg, 'base_url': cfg['base_url'] + '/embeddings/'})
+        self.assertEqual(saved['base_url'], cfg['base_url'])
+        self.assertTrue(saved['has_secret'])
+        self.assertEqual(kb.test(owner)['dimension'], 3)
+        old = kb.rebuild(owner)['id']
+        cfg['api_key'] = 'updated-fixture-key'
+        kb.config(owner, cfg)
+        found = kb.search(owner, 'risk')
+        self.assertEqual(found['retrieval_mode'], 'hybrid')
+        self.assertEqual(kb.config(owner)['active_index'], old)
+        self.assertEqual(EmbedServer.requests[-1][0], '/v1/embeddings')
+        self.assertEqual(EmbedServer.auth[-1], 'Bearer updated-fixture-key')
+        for code, expected in ((401, 'EMBEDDING_AUTH'), (404, 'EMBEDDING_NOT_FOUND'), (429, 'EMBEDDING_RATE_LIMIT')):
+            EmbedServer.code = code
+            with self.assertRaises(ServiceError) as caught:
+                kb.test(owner)
+            self.assertEqual(caught.exception.code, expected)
+        self.assertEqual(kb.config(owner)['active_index'], old)
 
     def test_external_consent_and_secret_destination(self):
         with self.assertRaises(ServiceError):

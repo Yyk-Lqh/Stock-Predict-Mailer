@@ -246,16 +246,16 @@ button { font: inherit; }
 .field { display: block; min-width: 0; }
 .field > span:first-child { display: block; font-size: 11.5px; color: var(--ink-2); margin-bottom: 7px; }
 .field > span:first-child em { font-style: normal; color: var(--ink-3); }
-input, select, textarea {
+input:not(:where([type="checkbox"], [type="radio"])), select, textarea {
   width: 100%; padding: 8px 10px; font: inherit; font-size: 12.5px;
   color: var(--ink); background: var(--surface-2);
   border: 1px solid var(--rule-strong); border-radius: var(--radius-sm);
   transition: border-color 0.15s ease, background 0.15s ease;
 }
-input:hover, select:hover, textarea:hover { border-color: rgba(255, 255, 255, 0.24); }
-input:focus, select:focus, textarea:focus { background: var(--surface-3); border-color: var(--accent-line); }
+input:not(:where([type="checkbox"], [type="radio"])):hover, select:hover, textarea:hover { border-color: rgba(255, 255, 255, 0.24); }
+input:not(:where([type="checkbox"], [type="radio"])):focus, select:focus, textarea:focus { background: var(--surface-3); border-color: var(--accent-line); }
 input::placeholder, textarea::placeholder { color: var(--ink-3); opacity: 1; }
-input:disabled, select:disabled { background: rgba(255, 255, 255, 0.03); color: var(--ink-3); }
+input:not(:where([type="checkbox"], [type="radio"])):disabled, select:disabled { background: rgba(255, 255, 255, 0.03); color: var(--ink-3); }
 textarea { resize: vertical; line-height: 1.65; }
 textarea.mono { font-size: 11.5px; }
 select {
@@ -271,16 +271,10 @@ select {
 .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .stack { display: grid; gap: 14px; }
 .check { display: flex; align-items: flex-start; gap: 9px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
-.check input {
-  flex: none; appearance: none; margin: 3px 0 0;
-  width: 14px; height: 14px; border: 1px solid var(--rule-strong); border-radius: 3px;
-  background: var(--surface-2); cursor: pointer;
-}
-.check input:checked { background: var(--accent); border-color: var(--accent); }
-.check input:checked::after {
-  content: ""; display: block; width: 7px; height: 4px; margin: 2px 0 0 3px;
-  border-left: 2px solid #0a0a0b; border-bottom: 2px solid #0a0a0b; transform: rotate(-45deg);
-}
+input:is([type="checkbox"], [type="radio"]) { accent-color: var(--accent); padding: 0; }
+input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; vertical-align: middle; cursor: pointer; }
+input[type="checkbox"]:disabled { cursor: not-allowed; }
+.check input[type="checkbox"] { margin-block-start: 3px; }
 .seg { display: flex; border: 1px solid var(--rule-strong); border-radius: var(--radius-sm); overflow: hidden; }
 .seg label { flex: 1; position: relative; }
 .seg input { position: absolute; opacity: 0; width: 1px; height: 1px; }
@@ -986,7 +980,7 @@ html[data-theme-mode="system"] .theme-toggle { box-shadow: 0 0 0 2px var(--accen
 }
 @media (max-width: 640px) { .theme-options { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 :root[data-theme="light"] .btn:hover,
-:root[data-theme="light"] input:hover,
+:root[data-theme="light"] input:not(:where([type="checkbox"], [type="radio"])):hover,
 :root[data-theme="light"] select:hover,
 :root[data-theme="light"] textarea:hover,
 :root[data-theme="light"] .chip:hover { border-color: var(--rule-strong); }
@@ -994,7 +988,7 @@ html[data-theme-mode="system"] .theme-toggle { box-shadow: 0 0 0 2px var(--accen
 :root[data-theme="light"] .chip.active,
 :root[data-theme="light"] .steps li[data-done="true"] .mark { color: var(--accent-on); }
 :root[data-theme="light"] .btn.primary::before { background: var(--accent-hover); }
-:root[data-theme="light"] input:disabled,
+:root[data-theme="light"] input:not(:where([type="checkbox"], [type="radio"])):disabled,
 :root[data-theme="light"] select:disabled { background: var(--surface-3); }
 :root[data-theme="light"] .note.warn,
 :root[data-theme="light"] .allow-sum.warn { color: var(--warn); }
@@ -1011,7 +1005,6 @@ html[data-theme-mode="system"] .theme-toggle { box-shadow: 0 0 0 2px var(--accen
   .workspace-bar { gap: 10px; }
   .workspace-bar > #workspace-title { min-width: 0; flex: 1; }
 }
-:root[data-theme="light"] .check input:checked::after { border-color: #ffffff; }
 :root[data-theme="light"] .rail .seg[data-status="running"] { background: var(--accent-soft); }
 :root[data-theme="light"] .rail .seg[data-status="failed"] { background: var(--danger); }
 
@@ -1849,11 +1842,10 @@ body[data-view="analysis"].inspector-visible #analysis-composer { left: calc(var
   .desktop-flow-inspector-head > span[data-state="invalid"] { color: var(--danger); }
   .desktop-flow-form, .desktop-flow-connect { display: grid; gap: 9px; }
   .desktop-flow-form label, .desktop-flow-connect label { display: grid; gap: 4px; color: var(--ink-2); font-size: 10px; }
-  .desktop-flow-form input, .desktop-flow-form textarea, .desktop-flow-form select, .desktop-flow-connect select { width: 100%; min-width: 0; padding: 7px 8px; border: 1px solid var(--rule-strong); border-radius: 5px; color: var(--ink); background: var(--surface-2); font: inherit; font-size: 11px; }
+  .desktop-flow-form input:not(:where([type="checkbox"], [type="radio"])), .desktop-flow-form textarea, .desktop-flow-form select, .desktop-flow-connect select { width: 100%; min-width: 0; padding: 7px 8px; border: 1px solid var(--rule-strong); border-radius: 5px; color: var(--ink); background: var(--surface-2); font: inherit; font-size: 11px; }
   .desktop-flow-form textarea { resize: vertical; line-height: 1.5; }
   .desktop-flow-form input:focus-visible, .desktop-flow-form textarea:focus-visible, .desktop-flow-form select:focus-visible, .desktop-flow-connect select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .desktop-flow-check:not([hidden]) { display: flex !important; align-items: center; grid-template-columns: auto 1fr; gap: 7px !important; }
-  .desktop-flow-check input { width: 15px; height: 15px; padding: 0; }
   .desktop-flow-runtime { display: grid; grid-template-columns: 70px minmax(0,1fr); gap: 6px 9px; margin: 14px 0 0; padding: 10px 0; border-block: 1px solid var(--rule); font-size: 10px; }
   .desktop-flow-runtime dt { color: var(--ink-3); }
   .desktop-flow-runtime dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--ink-2); }
@@ -2399,7 +2391,6 @@ body.tools-center-view .tools-page {
 .tools-inline-fields > .tools-input:last-child { width: 150px; }
 .tools-stack { display: grid; gap: 12px; }
 .tools-switch { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 12px; }
-.tools-switch input { accent-color: var(--accent); }
 .tools-modal-tabs { display: flex; gap: 4px; margin-top: 18px; padding-bottom: 0; border-bottom: 1px solid var(--rule); }
 .tools-modal-tabs button { flex: 1; min-height: 36px; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--ink-3); font-size: 12px; cursor: pointer; }
 .tools-modal-tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 650; }
@@ -3454,7 +3445,6 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
   #desktop-focus :is(.desktop-flow-form,.desktop-flow-form label,.desktop-flow-connect) { display: grid; gap: 6px; }
   #desktop-focus .workflow-node-body :is(input,select,textarea):not([type="checkbox"]) { width: 100%; min-width: 0; color: var(--ink); background: var(--surface-2); border: 1px solid var(--rule-strong); border-radius: 5px; padding: 6px; }
   #desktop-focus .desktop-flow-form .desktop-flow-check { display: flex; align-items: center; }
-  #desktop-focus .desktop-flow-form input[type="checkbox"] { width: auto; }
   #desktop-focus > .desktop-flow-viewport-tools { position: absolute; right: 8px; bottom: 8px; z-index: 8; }
   #desktop-focus .workflow-file-actions { position: absolute; right: 8px; z-index: 8; display: grid; padding: 6px; border-radius: 6px; background: var(--surface); }
 }
@@ -3938,7 +3928,6 @@ body { background-size: calc(100% + 16px) calc(100% + 16px); }
   :root:is([data-theme-mode="pool-drift"], [data-theme-mode="flame-wave"], [data-theme-mode="aurora-wash"], [data-theme-mode="ice-grid"]) .theme-motion {
     display: inline-flex; gap: 7px; align-items: center;
   }
-  .theme-motion input { width: auto; margin: 0; }
   .flame-strip { animation: flame-flicker var(--beat) ease-in-out var(--phase) infinite; }
   .flame-embers { display: block; }
   .flame-embers span { animation: flame-updraft var(--beat) linear var(--phase) infinite; }

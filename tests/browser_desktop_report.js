@@ -97,7 +97,7 @@
   document.querySelector('[data-filter="completed"]').click();
   await wait(() => $('record-list').querySelector(`[data-task-id="${original.id}"]`), 'filtered record');
   const row = $('record-list').querySelector(`[data-task-id="${original.id}"]`);
-  assert($('desktop-record-scope').textContent.includes('有权访问'), 'Workspace search scope missing');
+  assert($('desktop-record-scope').hidden, 'The scope note should only be visible for read-only history');
   window.scrollTo(0, 160); const scroll = window.scrollY;
   row.click();
   const open = [...$('record-detail').querySelectorAll('button')].find(button => /^打开分析/.test(button.textContent));

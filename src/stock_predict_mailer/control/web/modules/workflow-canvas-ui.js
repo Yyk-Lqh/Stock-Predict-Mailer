@@ -4,7 +4,7 @@ window.WorkflowCanvasUI = (() => {
   const icons={'⊕':'M12 8v8m-4-4h8m5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
     '▧':'M5 4h14v12l-4 4H5Zm10 16v-4h4M8 8h8m-8 4h6',
     '➚':'m6 3 12 11-6 1-3 5Zm6 12 4 5',
-    '✋':'M7 12V8a1.5 1.5 0 0 1 3 0v3-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v5-2a1.5 1.5 0 0 1 3 0v5a6 6 0 0 1-6 6h-1c-3 0-4-2-6-4l-2-3a1.5 1.5 0 0 1 2-2l1 1',
+    '□':'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
     '◫':'M4 5h16v14H4Zm10 0v14',
     '↶':'m9 6-4 4 4 4m-4-4h9a4 4 0 1 1 0 8h-2',
     '↷':'m15 6 4 4-4 4m4-4h-9a4 4 0 1 0 0 8h2',
@@ -79,8 +79,8 @@ window.WorkflowCanvasUI = (() => {
     for(const item of [toolbar,menu,comment,box])item.hidden=true;
     menu.setAttribute('role','menu');menu.setAttribute('aria-label','画布操作');
     toolbar.setAttribute('role','toolbar');toolbar.setAttribute('aria-label','注释格式');
-    let drawn, active, editor, clipboard, hand=false, menuAnchor, menuEdge, commentPoint, selection=[];
-    let spaceHeld=false, suppressClick=false;
+    let drawn, active, editor, clipboard, menuAnchor, menuEdge, commentPoint, selection=[];
+    let boxTool=false, spaceHeld=false, suppressClick=false;
     const details=()=>api.data()?.canvas || {notes:[],comments:[]};
     const note=id=>details().notes.find(item=>item.id===id);
     const editing=target=>target.closest?.('input,textarea,select,[contenteditable="true"]');
@@ -308,13 +308,13 @@ window.WorkflowCanvasUI = (() => {
     document.addEventListener('keydown',event=>{
       if(event.defaultPrevented || !api.editable() || !spaceTarget(event.target) || editing(event.target) || document.querySelector('dialog[open]'))return;
       const key=event.key.toLowerCase(), modified=event.ctrlKey || event.metaKey, node=api.selected();
-      if(key==='escape'){closeMenu(true);closeComment();dropNoteFocus();return;}
+      if(key==='escape'){closeMenu(true);closeComment();dropNoteFocus();setBoxTool(false);return;}
       if((key==='contextmenu' || key==='f10' && event.shiftKey) && (board.contains(event.target)||event.target===board)){
         event.preventDefault();const card=event.target.closest('[data-workflow-node]');
         const rect=(card || board).getBoundingClientRect(), anchor={x:rect.left+20,y:rect.top+40};
         context(event.target,anchor);return;
       }
-      if(key===' ' && event.target===board){spaceHeld=true;event.preventDefault();return;}
+      if(key===' ' && event.target===board){setSpaceHeld(true);event.preventDefault();return;}
       let action;
       if(event.altKey && key==='r')action=api.run;
       else if(modified && key==='v' && clipboard?.owner===api.owner())action=()=>paste(api.center());
@@ -328,34 +328,45 @@ window.WorkflowCanvasUI = (() => {
       }
       if(action){event.preventDefault();action();}
     });
-    window.addEventListener('keyup',event=>{if(event.key===' ')spaceHeld=false;});
-    window.addEventListener('blur',()=>{spaceHeld=false;});
+    window.addEventListener('keyup',event=>{if(event.key===' ')setSpaceHeld(false);});
+    window.addEventListener('blur',()=>setSpaceHeld(false));
     window.addEventListener('pagehide',flush);
-    function setMode(value) {
-      hand=value;rail.querySelector('[data-canvas-tool="pan"]').setAttribute('aria-pressed',String(hand));
-      rail.querySelector('[data-canvas-tool="select"]').setAttribute('aria-pressed',String(!hand));
-      board.classList.toggle('canvas-select-tool',!hand);
+    function setSpaceHeld(value) {
+      spaceHeld=value;
+      board.classList.toggle('canvas-pan-key',value);
+    }
+    function setBoxTool(value) {
+      boxTool=value;
+      decorate(selectionTool,value?'□':'➚','选择与平移',value?'点击退出框选':'拖动空白平移 · 点击框选');
+      selectionTool.setAttribute('aria-pressed',String(value));
+      board.classList.toggle('canvas-box-tool',value);
     }
     const tool=(key,icon,name,action,shortcut)=>{
       const item=decorate(button('',action),icon,name,shortcut);item.dataset.canvasTool=key;return item;
     };
     const add=rail.querySelector('#workflow-library-toggle');
     decorate(add,'⊕','添加节点');add.dataset.canvasTool='nodes';
-    rail.prepend(add,tool('note','▧','添加注释',()=>addNote(api.center())),tool('select','➚','选择',()=>setMode(false)),
-      tool('pan','✋','平移',()=>setMode(true)));
+    const selectionTool=tool('select','➚','选择与平移',()=>setBoxTool(!boxTool));
+    selectionTool.setAttribute('aria-description','单击选择节点。拖动节点调整位置，拖动空白平移。按住 Shift 拖动空白也可框选。');
+    rail.prepend(add,tool('note','▧','添加注释',()=>addNote(api.center())),selectionTool);
     rail.append(tool('fit','⛶','适应视图',api.fit),tool('more','⋯','更多操作',event=>{
       const rect=event.currentTarget.getBoundingClientRect();
       showMenu([['添加评论','',()=>openComment(api.center())],['测试运行','Alt + R',api.run],['导出流程','',api.export]],{x:rect.right+6,y:rect.top});
     }));
-    setMode(false);board.tabIndex=0;
+    setBoxTool(false);board.tabIndex=0;
     const resize=new ResizeObserver(sync);resize.observe(board);resize.observe(api.panel);
     return {render(){
-        for(const item of rail.querySelectorAll('[data-canvas-tool="note"],[data-canvas-tool="more"]'))item.disabled=!api.data();
-        if(drawn!==api.data())draw();else sync();
+        const data=api.data();
+        selectionTool.disabled=!data;
+        if(!data && boxTool)setBoxTool(false);
+        for(const item of rail.querySelectorAll('[data-canvas-tool="note"],[data-canvas-tool="more"]'))item.disabled=!data;
+        if(drawn!==data)draw();else sync();
       },sync,flush,
-      reset(){dropNoteFocus();closeComment();closeMenu();selection=[];},panning:()=>hand||spaceHeld,
+      reset(){dropNoteFocus();closeComment();closeMenu();selection=[];setBoxTool(false);setSpaceHeld(false);},
+      panning:()=>spaceHeld, boxSelecting:()=>boxTool,
       takeClick(){const value=suppressClick;suppressClick=false;return value;},
       deselect(){selection=[];},contains:id=>selection.includes(id),
+      clearSelection(){selection=[];api.boxSelect(selection);},
       marquee(from,to,finish=false){
         const x=Math.min(from.x,to.x),y=Math.min(from.y,to.y),w=Math.abs(from.x-to.x),h=Math.abs(from.y-to.y);
         box.hidden=finish || w+h<5;box.style.left=x+'px';box.style.top=y+'px';box.style.width=w+'px';box.style.height=h+'px';

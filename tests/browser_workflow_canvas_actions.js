@@ -29,13 +29,14 @@
     return {x:(x-b.x-transform.e)/transform.a,y:(y-b.y-transform.f)/transform.a,zoom:transform.a};
   };
   const at=(item,position)=>Math.abs(item.x-position.x)<1&&Math.abs(item.y-position.y)<1;
-  const pointer=(el,type,{x,y})=>el.dispatchEvent(new PointerEvent(type,{clientX:x,clientY:y,pointerId:1,button:0,bubbles:true,cancelable:true}));
+  const pointer=(el,type,{x,y},options)=>el.dispatchEvent(new PointerEvent(type,{clientX:x,clientY:y,pointerId:1,button:0,bubbles:true,cancelable:true,...options}));
   const right=(el,{x,y})=>el.dispatchEvent(new MouseEvent('contextmenu',{clientX:x,clientY:y,button:2,bubbles:true,cancelable:true}));
   const keys=(element,key,options={})=>element.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...options}));
-  function drag(el,from,to,release=el) {
-    const capture=el.setPointerCapture;el.setPointerCapture=()=>{};
-    pointer(el,'pointerdown',from);pointer(release,'pointermove',to);pointer(release,'pointerup',to);
-    el.setPointerCapture=capture;
+  function drag(el,from,to,release=el,options={}) {
+    const capture=release.setPointerCapture;release.setPointerCapture=()=>{};
+    try {
+      pointer(el,'pointerdown',from,options);pointer(release,'pointermove',to,options);pointer(release,'pointerup',to,options);
+    } finally {release.setPointerCapture=capture;}
   }
   const newNode=(kind,id,x,y,config)=>({id,position:{x,y},data:{type:kind,label:WorkflowNodeUI.label(kind),config}});
   const edge=(source,target,output='value')=>({source,target,output});
@@ -122,17 +123,38 @@
     if(!$('desktop-workflow-inspector').hidden)$('desktop-node-close').click();
     if(!$('workflow-node-library').hidden)$('workflow-library-toggle').click();
     DesktopWorkbench.fitCanvas();
-    assert(tool('note').title==='添加注释' && tool('pan').getAttribute('aria-label')==='平移','Tooltips or labels missing');
+    const combined=tool('select');
+    assert(tool('note').title==='添加注释' && !tool('pan') && combined.getAttribute('aria-label')==='选择与平移',
+      'Selection and pan should use one toolbar control');
     await stage('rail');
-    tool('pan').click();
     const from=area(.27,.70), to={x:from.x+53,y:from.y+40}, previous=world(from);
     drag(board(),from,to);
-    assert(at(world(to),previous),'Pan mode did not move the viewport');
-    tool('select').click();document.querySelector('[data-viewport-action="zoom-in"]').click();
-    const cards=[card('entry'),card('brief')].map(item=>item.getBoundingClientRect());
-    drag(board(),{x:cards[0].left-12,y:Math.min(...cards.map(item=>item.top))-12},
-      {x:cards[1].left+15,y:Math.min(...cards.map(item=>item.bottom))-12});
-    assert(board().querySelectorAll('.box-selected').length===2,'Marquee did not select both nodes');
+    assert(at(world(to),previous),'Dragging empty canvas did not pan');
+    const cardPoint=center(card('entry')), position=graph().nodes[0].position;
+    drag(card('entry'),cardPoint,{x:cardPoint.x+24,y:cardPoint.y+22},board());
+    assert(!at(graph().nodes[0].position,position) && at(world(to),previous),'Dragging a node should move the node without panning');
+    $('desktop-workflow-undo').click();
+    focus();keys(board(),' ');
+    const grab=center(card('entry')), target={x:grab.x-20,y:grab.y-12}, before=world(grab);
+    drag(card('entry'),grab,target,board());
+    board().dispatchEvent(new KeyboardEvent('keyup',{key:' ',bubbles:true}));
+    assert(at(world(target),before) && at(graph().nodes[0].position,position),'Holding Space over a node should pan without moving the node');
+
+    const box = options => {
+      const cards=[card('entry'),card('brief')].map(item=>item.getBoundingClientRect());
+      drag(board(),{x:cards[0].left-12,y:Math.min(...cards.map(item=>item.top))-12},
+        {x:cards[1].left+15,y:Math.min(...cards.map(item=>item.bottom))-12},board(),options);
+      assert(board().querySelectorAll('.box-selected').length===2,'Marquee did not select both nodes');
+    };
+    box({shiftKey:true});
+    assert(combined.getAttribute('aria-pressed')==='false','Shift should only enable marquee for one gesture');
+    drag(board(),from,from);
+    assert(!board().querySelector('.box-selected'),'Clicking empty canvas should clear selection');
+    combined.click();
+    assert(combined.getAttribute('aria-pressed')==='true','The combined control should enable marquee without a keyboard');
+    box({pointerType:'touch'});
+    keys(board(),'Escape');
+    assert(combined.getAttribute('aria-pressed')==='false','Escape should restore the combined tool');
     const blank=area(.25,.72);
     right(board(),blank);assert(!menu().hidden&&menu().textContent.includes('Alt + R')&&!menu().textContent.includes('更改节点'),'Wrong blank menu');
     await stage('blank-menu');row('添加节点');

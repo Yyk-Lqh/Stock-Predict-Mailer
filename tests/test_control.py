@@ -253,7 +253,10 @@ class ModelHTTPHandler(BaseHTTPRequestHandler):
         if mode == "needs_evidence_list":
             result.update(conclusion_codes=["INSUFFICIENT"], evidence_ids=data.get("allowed_evidence_ids", [])[:1])
         try:
-            self.wfile.write(json.dumps({"choices": [{"message": {"content": json.dumps(result)}}]}).encode())
+            response = {"choices": [{"message": {"content": json.dumps(result)}}]}
+            if mode == "priority_downgraded":
+                response["service_tier"] = "default"
+            self.wfile.write(json.dumps(response).encode())
         except OSError:
             pass
 
@@ -292,6 +295,31 @@ class ModelHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.f.settings["reasoning_effort"] = "ultra"
         await self.generate()
         self.assertNotIn("reasoning_effort", ModelHTTPHandler.payload)
+
+    async def test_priority_uses_its_own_budget_and_preserves_the_reasoning_level(self):
+        mid = self.model["id"]
+        self.f.store.put("models", {**self.model, "reasoning_effort_map": {"extreme": "high"},
+                                   "priority_pricing": {"input_usd_per_million": 3.0, "output_usd_per_million": 6.0}}, mid)
+        settings = {**self.f.settings, "reasoning_effort": "extreme", "priority_model_id": mid}
+        data = {"prediction": MockPredictionAdapter().fetch(), "facts": []}
+        adapter = ModelAdapter(self.f.store)
+        budget = Budget(settings["limits"])
+        budget.progress = Mock()
+        ModelHTTPHandler.mode = "priority_downgraded"
+        await adapter.generate(mid, "main", data, settings, budget)
+        wire = ModelHTTPHandler.payload
+        self.assertEqual((wire["service_tier"], wire["reasoning_effort"]), ("priority", "high"))
+        size = len(json.dumps(wire, ensure_ascii=False).encode())
+        expected = ((size + 1024) * 3.0 + wire["max_tokens"] * 6.0) / 1_000_000
+        self.assertAlmostEqual(budget.reserved_usd, expected)
+        budget.progress.emit.assert_any_call("model_tier", label="服务商以常规档处理本次请求", role="main")
+        before = ModelHTTPHandler.attempts
+        with self.assertRaises(ServiceError) as exhausted:
+            await adapter.generate(mid, "main", data, settings, Budget({**settings["limits"], "budget_usd": expected / 2}))
+        self.assertEqual(exhausted.exception.code, "BUDGET_EXHAUSTED")
+        self.assertEqual(ModelHTTPHandler.attempts, before)
+        await adapter.generate(mid, "risk", data, settings, Budget(settings["limits"]))
+        self.assertEqual(ModelHTTPHandler.payload["service_tier"], "default")
 
     async def test_invalid_credentials_no_retry(self):
         ModelHTTPHandler.mode = "auth"
@@ -732,6 +760,17 @@ class ConsoleAPITests(unittest.TestCase):
         self.assertEqual(stale.json()["error"]["code"], "CONFIG_CONFLICT")
         self.assertEqual(self.client.post(path + "/test").json()["config_revision"], changed["config_revision"])
 
+    def test_analysis_priority_requires_a_supported_model_and_boolean_opt_in(self):
+        ordinary = self.client.post('/api/models', json={'name': '常规模型', 'provider': 'openai_compatible',
+                                                        'base_url': 'http://127.0.0.1:1/v1'}).json()
+        request = {'prediction': MockPredictionAdapter().fetch(), 'model_id': ordinary['id']}
+        denied = self.client.post('/api/tasks', json={**request, 'priority_processing': True})
+        self.assertEqual(denied.status_code, 400)
+        self.assertEqual(denied.json()['error']['code'], 'PRIORITY_UNAVAILABLE')
+        invalid = self.client.post('/api/tasks', json={**request, 'priority_processing': 'true'})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(invalid.json()['error']['code'], 'INVALID_INPUT')
+
     def test_browser_memory_restores_the_same_space_without_widening_api_access(self):
         self.assertIs(self.client.get("/api/session").json()["browser_memory_access"], True)
         browser_path = "/api/memory/browser-access"
@@ -1056,7 +1095,55 @@ class ConsoleAPITests(unittest.TestCase):
         for invalid in ("day=", "day=2024-2-29", "day=20240229", "day=2025-02-29", "day=2024-02-29&day=2024-02-29"):
             self.assertEqual(self.client.get(endpoint + "?" + invalid, headers=headers).status_code, 400, invalid)
 
+    def test_records_activity_counts_all_visible_pages_and_filters_by_the_same_utc_day(self):
+        owner = self.server.engine.memory.create_owner()
+        other = self.server.engine.memory.create_owner()
+        today = utcnow().date()
+        first, yesterday = today - timedelta(days=364), today - timedelta(days=1)
+        for name, mode, stamp, state, bound, parent, workflow in (
+            ("public", "standard", f"{today}T02:00:00Z", "completed", None, None, None),
+            ("private", "standard", f"{today}T03:00:00Z", "completed", owner, None, None),
+            ("other", "standard", f"{today}T04:00:00Z", "completed", other, None, None),
+            ("previous", "standard", f"{today}T07:30:00+08:00", "completed", owner, None, None),
+            ("oldest", "standard", f"{first}T00:00:00Z", "completed", owner, None, None),
+            ("outside", "standard", f"{first - timedelta(days=1)}T23:59:59Z", "completed", owner, None, None),
+            ("failed", "standard", f"{today}T01:00:00Z", "failed", owner, None, None),
+            ("child", "standard", f"{today}T05:00:00Z", "completed", owner, "private", None),
+            ("debug", "standard", f"{today}T06:00:00Z", "completed", owner, None, {"debug": {}}),
+            ("professional", "professional", f"{today}T07:00:00Z", "completed", owner, None, None),
+            ("legacy", "legacy", f"{today}T08:00:00Z", "completed", None, None, None),
+        ):
+            task = a2a_task(name, state, mode=mode, context_id=parent, workflow=workflow, brief={"name": "活动记录"})
+            task["status"]["timestamp"] = stamp
+            self.f.store.task(name, task)
+            if bound:
+                with self.f.store.db() as con:
+                    con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (name, bound["owner"], "records-activity"))
+        path = "/api/tasks/records"
+        headers = {"X-Memory-Key": owner["key"], "X-Analysis-Mode": "standard"}
+        query = {"mode": "standard", "state": "completed", "q": "活动记录", "limit": 1,
+                 "activity": 1, "updated_day": str(today)}
+        initial = self.client.get(path, headers=headers, params=query).json()
+        self.assertEqual([task["id"] for task in initial["items"]], ["private"])
+        self.assertEqual(initial["counts"]["completed"], 2)
+        self.assertEqual(initial["activity"], {"start": str(first), "end": str(today), "days": [
+            {"date": str(first), "count": 1}, {"date": str(yesterday), "count": 1}, {"date": str(today), "count": 2},
+        ]})
+        page = self.client.get(path, headers=headers, params={**query, "before": initial["next_before"]}).json()
+        self.assertEqual([task["id"] for task in page["items"]], ["public"])
+        self.assertIsNone(page["next_before"])
+        self.assertEqual(page["activity"], initial["activity"])
+        for mode, expected in (("professional", "professional"), ("legacy", "legacy")):
+            scoped = self.client.get(path, headers={**headers, "X-Analysis-Mode": mode}, params={**query, "mode": mode}).json()
+            self.assertEqual([task["id"] for task in scoped["items"]], [expected])
+            self.assertEqual(scoped["activity"]["days"], [{"date": str(today), "count": 1}])
+        self.assertNotIn("activity", self.client.get(path, headers=headers).json())
+        for invalid in ("updated_day=2025-02-29", "day=2026-04-01&activity=1", "activity=0", "activity=1&activity=1"):
+            self.assertEqual(self.client.get(path + "?" + invalid, headers=headers).status_code, 400, invalid)
+
     def test_session_csrf_origin_and_no_secret_response(self):
+        self.assertIs(self.client.get('/api/session').json()['task_records_activity'], True)
+        self.assertIs(self.client.get('/api/session').json()['priority_model_calls'], True)
         bad = self.client.post("/api/models", json={"name": "Bad"}, headers={"X-CSRF-Token": "bad"})
         self.assertEqual(bad.status_code, 403)
         bad = self.client.get("/api/models", headers={"Origin": "https://attacker.example"})

@@ -6,7 +6,9 @@ window.DesktopRecords = (() => {
   const scrolls={tasks:0, forecasts:0};
   const detailHost=$('record-detail'), taskPanel=$('task-records'), archivePanel=$('forecast-records');
   const range=$('record-mode');
-  let rangeMode='standard';
+  let rangeMode='standard', recordDay='', activitySupported=null;
+  const selectedDay=()=>activitySupported ? recordDay : '';
+  const activity=window.RecordsActivity.mount(selectDay);
   const context=()=> {
     const scope=AnalysisMode.capture();
     return rangeMode==='legacy' ? {...scope, mode:'legacy'} : scope;
@@ -25,19 +27,26 @@ window.DesktopRecords = (() => {
     while(cursor){const next=cursor.nextSibling;cursor.remove();cursor=next;}
     if(focused?.isConnected&&document.activeElement!==focused)focused.focus({preventScroll:true});
   }
-  function dateLabel(timestamp){if(!dates.has(timestamp)){const value=new Date(timestamp);dates.set(timestamp,Number.isFinite(value.getTime())?value.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'}):'');}return dates.get(timestamp);}
+  function utcDay(timestamp){const time=Date.parse(timestamp);return Number.isFinite(time)?new Date(time).toISOString().slice(0,10):'';}
+  function dateLabel(timestamp){if(!dates.has(timestamp)){const value=new Date(timestamp);dates.set(timestamp,Number.isFinite(value.getTime())?value.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'}):'');}return selectedDay()?utcDay(timestamp):dates.get(timestamp);}
   const matchesState=task=>recordFilter==='all'||task.status.state===recordFilter||
     recordFilter==='active'&&['submitted','working'].includes(task.status.state);
+  const matchesFilters=task=>matchesState(task)&&(!selectedDay()||utcDay(task.status.timestamp)===selectedDay());
+  function taskRow(task){
+    const row=recordRow(task);
+    if(selectedDay()&&utcDay(task.status.timestamp))row.querySelector('.when').textContent=new Date(task.status.timestamp).toISOString().slice(5,16).replace('T',' ');
+    return row;
+  }
   function render(){
     const shown=[],ids=new Set(),timestamps=new Set();
     for(const task of records){
       const brief=taskBrief(task),meta=task.metadata,flow=meta?.workflow?.flow;
       ids.add(task.id);timestamps.add(task.status.timestamp||'');
-      if(!matchesState(task))continue;
+      if(!matchesFilters(task))continue;
       const signature=JSON.stringify([task.status,brief,meta?.error,taskMode(task),meta?.request?.name,flow?.name,flow?.revision,meta?.workflow?.version]);
       let entry=cache.get(task.id);
-      if(!entry){entry={node:recordRow(task)};cache.set(task.id,entry);}
-      else if(entry.signature!==signature){const fresh=recordRow(task);entry.node.replaceChildren(...fresh.childNodes);Object.assign(entry.node.dataset,fresh.dataset);}
+      if(!entry){entry={node:taskRow(task)};cache.set(task.id,entry);}
+      else if(entry.signature!==signature){const fresh=taskRow(task);entry.node.replaceChildren(...fresh.childNodes);Object.assign(entry.node.dataset,fresh.dataset);}
       entry.signature=signature;entry.node.onclick=()=>openDetail(task,entry.node);
       shown.push(entry.node);
     }
@@ -54,10 +63,10 @@ window.DesktopRecords = (() => {
     for(const row of order){const label=dateLabel(row.dataset.recordedAt);if(label&&label!==prior){const key=index+++'|'+label;usedHeadings.add(key);if(!headings.has(key)){const heading=document.createElement('h3');heading.className='desktop-record-date';heading.textContent=label;headings.set(key,heading);}nodes.push(headings.get(key));}nodes.push(row);prior=label;}
     for(const[key]of headings)if(!usedHeadings.has(key))headings.delete(key);
     if(!shown.length){
-      const filtered=Boolean(recordQuery||recordFilter!=='all'||context().mode==='legacy');
+      const filtered=Boolean(selectedDay()||recordQuery||recordFilter!=='all'||context().mode==='legacy');
       const empty=document.createElement('p');empty.className='empty';
       empty.textContent=stage==='loading'?'正在读取任务记录…':stage==='failed'?'本次记录尚未读取成功，请重试。':
-        filtered?'没有匹配的任务。可调整搜索词或筛选条件。':'暂无任务记录。';
+        selectedDay()?'该日期没有匹配的任务。可清除日期或调整筛选。':filtered?'没有匹配的任务。可调整搜索词或筛选条件。':'暂无任务记录。';
       nodes.push(empty);
       if(!filtered&&!recordCursor&&!['loading','failed'].includes(stage))
         nodes.push(action('开始分析',()=>showView('analysis')));
@@ -85,7 +94,7 @@ window.DesktopRecords = (() => {
       }
       items=merge(items,updates,false);
     }
-    return {items:items.filter(matchesState),cursor:next,warning:failures?`${failures} 条较早的进行中记录未更新；保留原状态，可重新读取。`:''};
+    return {items:items.filter(matchesFilters),cursor:next,warning:failures?`${failures} 条较早的进行中记录未更新；保留原状态，可重新读取。`:''};
   }
   function loading(){
     clearTimeout(filterTimer);
@@ -93,15 +102,31 @@ window.DesktopRecords = (() => {
     if(tab==='tasks')$('record-refresh').disabled=true;
     $('record-more').disabled=true;
   }
-  function filterChanged(delay=0){
+  function filterChanged(delay=0,keepActivity=false){
     ++epoch;stopRecordRequest();clearTimeout(filterTimer);clearTimeout(recordTimer);
     records=[];recordCursor=null;recordLoaded=recordBusy=false;counts=null;
+    if(!keepActivity)resetActivity();
     persist();
     loading();render();
     if(delay)filterTimer=setTimeout(()=>loadRecords(true),delay);else loadRecords(true);
   }
+  function selectDay(day){
+    if(!activitySupported||day===recordDay)return;
+    recordDay=day;activity.select(day);filterChanged(0,true);
+  }
+  function resetActivity(message){
+    activity.reset(activitySupported===false?'当前控制台进程尚未加载贡献图接口。重启控制台后刷新页面即可查看贡献图。':message);
+    activity.select(selectedDay());
+  }
+  function query(reset,before){
+    const params=new URLSearchParams({mode:context().mode,state:recordFilter,q:recordQuery,limit:'30'});
+    if(selectedDay())params.set('updated_day',recordDay);
+    if(reset&&activitySupported)params.set('activity','1');
+    if(before!=null)params.set('before',before);
+    return params;
+  }
   function persist(){
-    AnalysisMode.write('records-view', {query:recordQuery, filter:recordFilter, range:rangeMode, tab,
+    AnalysisMode.write('records-view', {query:recordQuery, filter:recordFilter, range:rangeMode, tab, day:recordDay,
       detail:selected ? {id:selected.task.id, scroll:selected.scroll} : restoreDetail, scrolls});
   }
   function remember(){
@@ -124,7 +149,7 @@ window.DesktopRecords = (() => {
     for(const control of $('records-tabs').querySelectorAll('button'))control.setAttribute('aria-pressed',String(control.dataset.recordTab===tab));
     $('record-refresh').disabled=tab==='tasks'?recordBusy:false;
     if(tab==='forecasts')window.ForecastUI?.enter({restoreDetail:restore});
-    else if(!recordLoaded)loadRecords(true);else{renderRecords();schedule();}
+    else if(!recordLoaded)loadRecords(true);else{renderRecords();activity.redraw();schedule();}
     if(restore)restoreScroll();
     persist();
   }
@@ -271,13 +296,14 @@ window.DesktopRecords = (() => {
     const choices=active==='legacy'?['legacy']:[active,'legacy'];
     range.replaceChildren(...choices.map(id=>new Option(RECORD_MODE[id],id)));
     range.value=rangeMode=shown;
-    $('desktop-record-scope').textContent=shown==='legacy'?'历史记录保留只读入口。':'搜索和筛选覆盖当前模式内有权访问的任务记录。';
+    $('desktop-record-scope').hidden=shown!=='legacy';
   }
   function useRange(mode){
     if(mode!=='legacy'&&mode!==AnalysisMode.active())return false;
     if(mode===context().mode)return true;
     remember();
     setRange(mode);
+    recordDay='';activity.select('');
     selected?.read?.abort();
     selected=restoreDetail=lastRow=null;detailHost.hidden=true;detailHost.replaceChildren();
     taskPanel.hidden=tab!=='tasks';
@@ -294,6 +320,8 @@ window.DesktopRecords = (() => {
     const stored=AnalysisMode.read('records-view') || {};
     records=[]; recordFilter=Object.hasOwn(RECORD_FILTER,stored.filter)?stored.filter:'all'; recordQuery=stored.query || ''; counts=null;
     tab=stored.tab==='forecasts'?'forecasts':'tasks'; setRange(stored.range);
+    recordDay=/^\d{4}-\d{2}-\d{2}$/.test(stored.day)?stored.day:'';
+    resetActivity();
     $('record-query').value=recordQuery;cache.clear();dates.clear();headings.clear();
     selected=lastRow=null; restoreDetail=stored.detail || null;
     scrolls.tasks=stored.scrolls?.tasks || 0;scrolls.forecasts=stored.scrolls?.forecasts || 0;
@@ -304,12 +332,13 @@ window.DesktopRecords = (() => {
     if(viewing())view(true);
   }
   window.addEventListener('pagehide',remember);
-  return {active:()=>true,revision:()=>epoch,context,useRange,identityChanged,render,page,selectTab,view,remember,openDetail,refresh,schedule,filterChanged,
+  return {active:()=>true,revision:()=>epoch,context,query,useRange,identityChanged,render,page,selectTab,view,remember,openDetail,refresh,schedule,filterChanged,
+    setActivitySupport(value){activitySupported=value;resetActivity();},
     returnToTasks(){if(selected)closeDetail();else selectTab('tasks');},
     forecastCount(count){if(tab==='forecasts')put($('record-count'),count);},
     loading,
-    loaded(warning,values){counts=values;receipt(warning?'partial':'ready',warning||'记录已更新。');},
-    failed(error){receipt('failed','记录读取失败：'+error+'。当前记录和筛选已保留。');render();},
+    loaded(warning,values,chart){counts=values;if(chart)activity.load(chart);receipt(warning?'partial':'ready',warning||'记录已更新。');},
+    failed(error){if($('record-activity-scroll').hidden)resetActivity('任务数量读取失败，可重新读取记录。');receipt('failed','记录读取失败：'+error+'。当前记录和筛选已保留。');render();},
     finished(){if(tab==='tasks')$('record-refresh').disabled=false;$('record-more').disabled=false;}
   };
 })();

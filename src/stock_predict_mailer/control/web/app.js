@@ -805,6 +805,7 @@ function editModel(p, saved = false) {
   $('model-workflow-capabilities').value = (p.workflow_capabilities || []).join(',');
   $('model-params').value = JSON.stringify(p.parameters, null, 2);
   $('model-effort-map').value = JSON.stringify(p.reasoning_effort_map || {}, null, 2);
+  window.DesktopSettings?.fillPriorityPricing(p.priority_pricing);
   window.DesktopSettings?.modelFields();
 }
 $('model-new').onclick = () => {
@@ -831,6 +832,7 @@ $('model-form').onsubmit = async event => {
       output_usd_per_million: $('model-price-out').value === '' ? null : num('model-price-out'),
       api_key: $('model-key').value, enabled: old?.enabled ?? true
     };
+    Object.assign(body, window.DesktopSettings?.priorityPricing());
     if (window.DesktopSettings?.mockMode()) {
       for (const field of ['base_url', 'api_key', 'input_usd_per_million', 'output_usd_per_million']) delete body[field];
       if (old) for (const field of ['base_url', 'input_usd_per_million', 'output_usd_per_million']) body[field] = old[field];
@@ -2018,6 +2020,9 @@ $('task-form').onsubmit = async event => {
     if (window.KnowledgeUI) Object.assign(request, window.KnowledgeUI.selection());
     const chosenModel = AnalysisMode.read('model');
     if (chosenModel) request.model_id = chosenModel;
+    const priority = window.ComposerControls.prioritySelection();
+    delete request.priority_processing;
+    if (priority) request.priority_processing = true;
     if (AnalysisMode.read('tools')) request.tools = AnalysisMode.tools();
     const notify = $('task-notify').checked;
     const recipients = notify ? window.MailRecipients?.values() : [];
@@ -2053,6 +2058,7 @@ $('task-form').onsubmit = async event => {
     if (sameSelection()) AnalysisMode.write('pending-run', pendingRun, scope);
     const task = await api('tasks', 'POST', body, undefined, scope);
     if (taskMode(task) !== scope.mode || !AnalysisMode.sameOwner(scope)) return;
+    window.ComposerControls.consumePriority(priority);
     if (body.submission_id && AnalysisMode.read(submissionKey, scope)?.id === body.submission_id) {
       AnalysisMode.write(submissionKey, null, scope);
     }
@@ -2162,8 +2168,7 @@ async function loadRecords(reset = false) {
   const current = () => recordEpoch === ui.revision() && AnalysisMode.current(scope);
   if (!recordLoaded) reset = true;
   const before = reset ? null : recordCursor;
-  const query = new URLSearchParams({mode:context.mode,state:recordFilter,q:recordQuery,limit:'30'});
-  if (before != null) query.set('before',before);
+  const query = ui.query(reset, before);
   ui.loading();
   try {
     const page = await api('tasks/records?' + query, 'GET', undefined, signal, context);
@@ -2173,7 +2178,7 @@ async function loadRecords(reset = false) {
     const updated = await ui.page({existing: records, fresh, cursor: recordCursor, pageCursor: page.next_before, reset, context, signal});
     if (!current()) return;
     records = updated.items.filter(task => !deletedRecords.has(task.id)); recordCursor = updated.cursor;
-    ui.loaded(updated.warning,page.counts);
+    ui.loaded(updated.warning,page.counts,page.activity);
     recordLoaded = true;
     renderRecords();
     ui.schedule();

@@ -1931,6 +1931,8 @@ function ensureBrowserMemory() {
     browserMemoryReady = (async () => {
       const session = await api('session');
       csrf = session.csrf_token;
+      window.DesktopRecords.setActivitySupport(session.task_records_activity === true);
+      window.ComposerControls.setPrioritySupport(session.priority_model_calls === true);
       AnalysisMode.configure(session.workspace_id);
       if (!session.browser_memory_access) {
         // Older servers read static files from disk but need restarting to add new API routes.
@@ -3336,7 +3338,7 @@ window.KnowledgeUI = (() => {
                 <div class="kb-filter-grid">
                   <label class="field"><span>截止日期</span><input id="knowledge-asof" type="date"></label>
                   <label class="field"><span>文档日期不早于</span><input id="knowledge-start" type="date"></label>
-                  <label class="field"><span>股票代码</span><input id="knowledge-stock" maxlength="100" placeholder="600000.SH"></label>
+                  <label class="field"><span>股票代码</span><input id="knowledge-stock" maxlength="100" placeholder="可选，例如 600000.SH"></label>
                   <label class="field"><span>主体名称</span><input id="knowledge-entity" maxlength="200"></label>
                   <label class="field"><span>Top K</span><input id="knowledge-limit" type="number" min="1" max="20" value="8" required></label>
                   <label class="field"><span>本次检索方式</span><select id="knowledge-query-mode" disabled><option value="">使用默认</option><option value="auto">自动选择</option><option value="lexical">关键词与关系</option></select></label>
@@ -4337,7 +4339,26 @@ window.KnowledgeUI = (() => {
       searchStatus('查询条件已更改，请重新运行测试。');
     }
   });
-  function renderRecall(data) {
+  async function explainEmptyRecall(host, current) {
+    let queue;
+    try { queue = await kbApi('knowledge/queue', 'GET', undefined, AbortSignal.timeout(5000)); }
+    catch { return; }
+    if (!current() || !host.isConnected) return;
+    const counts = queue.counts || {}, messages = [];
+    if (queue.waiting) {
+      messages.push(queue.worker?.online
+        ? `有 ${queue.waiting} 份资料正在等待处理，索引完成后可重新运行测试。`
+        : `有 ${queue.waiting} 份资料待处理，知识库处理进程未运行。用控制台的同一配置启动 knowledge-worker 后，再运行测试。`);
+    }
+    if (counts.review) messages.push(`有 ${counts.review} 份资料待审核，发布后才能召回。`);
+    if (counts.failed) messages.push(`有 ${counts.failed} 份资料处理失败，可查看失败原因并重试。`);
+    if (!queue.total) messages.push('当前知识库还没有文档，请先添加资料。');
+    if (messages.length) {
+      for (const message of messages) text(host, 'p', message, 'hint');
+      host.append(action('查看文档状态', () => openDocuments()));
+    }
+  }
+  function renderRecall(data, current) {
     const host = $('knowledge-results');
     const found = data.results || [];
     const mode = data.retrieval_mode === 'hybrid' ? '混合检索' : '关键词与关系';
@@ -4345,7 +4366,13 @@ window.KnowledgeUI = (() => {
     $('knowledge-results-title').textContent = `${found.length} 个召回片段`;
     aliasHint(host, data);
     anchorHint(host, data);
-    if (!found.length) text(host, 'p', '没有匹配的片段。可调整查询条件，或确认文档已发布。', 'hint');
+    if (!found.length) {
+      text(host, 'p', '没有匹配的片段。请核对截止日期、已填写的筛选条件和文档发布状态。', 'hint');
+      const availability = document.createElement('div');
+      availability.setAttribute('role', 'status');
+      host.append(availability);
+      explainEmptyRecall(availability, current);
+    }
     for (const item of found) {
       const card = document.createElement('article'); card.className = 'kb-hit';
       const heading = document.createElement('div'); heading.className = 'kb-hit-header';
@@ -4398,7 +4425,7 @@ window.KnowledgeUI = (() => {
           if (answer) {
             clearResults('已汇总当前查询的证据。');
             renderAnswer($('knowledge-answer-result'), data);
-          } else renderRecall(data);
+          } else renderRecall(data, () => current() && signature === JSON.stringify(searchFilters()));
         } else window.DesktopLibrary?.searchDiscarded();
       }
       if (record && key === identity()) await loadHistory(1);
@@ -7362,8 +7389,9 @@ window.ComposerControls = (() => {
   const left=document.createElement('div'),right=document.createElement('div');left.className='composer-tools-left';right.className='composer-tools-right';
   const plus=$('analysis-data-open');plus.className='composer-tool composer-add';plus.onclick=null;
   const permission=button('composer-permission','操作权限',icon('shield')+'<span></span>');
-  const effort=button('composer-effort','选择模型与推理强度','<span class="composer-model-name"></span><span class="composer-effort-label"></span>');
+  const effort=button('composer-effort','选择模型与推理强度','<span class="composer-priority-badge" hidden>'+icon('bolt')+'</span><span class="composer-model-name"></span><span class="composer-effort-label"></span>');
   const modelName=effort.querySelector('.composer-model-name'), effortLabel=effort.querySelector('.composer-effort-label');
+  const priorityBadge=effort.querySelector('.composer-priority-badge');
   const options=document.createElement('div');options.className='composer-analysis-options';options.append(effort);
   const effortTip=text(options,'span','选择推理强度','composer-effort-tip');
   effortTip.id='composer-effort-tip';effortTip.setAttribute('role','tooltip');
@@ -7376,13 +7404,14 @@ window.ComposerControls = (() => {
   const cancel=$('task-cancel');cancel.innerHTML=icon('stop');cancel.className='composer-tool';cancel.setAttribute('aria-label','停止任务');cancel.title='停止任务';
   $('analysis-session-label').hidden=true;
   left.append(plus,permission);right.append(options,voice,cancel,send);toolbar.prepend(left);toolbar.append(right);
-  let active=null,trigger=null,flushEffort=null;
+  let active=null,trigger=null,flushEffort=null,paintPriority=null;
+  let prioritySupported=false, priorityChoice=null;
   const panel=document.createElement('div');panel.className='composer-popover';panel.hidden=true;panel.id='composer-popover';panel.setAttribute('role','dialog');dock.append(panel);
   const desktop=matchMedia('(min-width: 761px)');
   const useCategories=()=>desktop.matches&&!dock.classList.contains('desktop-canvas-composer');
   const levels=['light','medium','high','extreme','ultra'],labels=['轻度','中','高','极高','Ultra'];
   const effective=()=>$('task-effort').value||settings?.default_reasoning_effort||'high';
-  function close(focus=false){flushEffort?.();flushEffort=null;panel.hidden=true;trigger?.setAttribute('aria-expanded','false');if(focus)trigger?.focus();active=null;}
+  function close(focus=false){flushEffort?.();flushEffort=paintPriority=null;panel.hidden=true;trigger?.setAttribute('aria-expanded','false');if(focus)trigger?.focus();active=null;}
   function row(label,callback,selected=false,host=panel){const b=document.createElement('button');b.type='button';b.className='composer-menu-row';b.textContent=label;b.onclick=callback;if(selected){b.classList.add('selected');b.setAttribute('aria-current','true');}host.append(b);return b;}
   function title(text){const h=document.createElement('h3');h.textContent=text;panel.append(h);panel.setAttribute('aria-label',text);}
   function note(text){const p=document.createElement('p');p.className='hint';p.textContent=text;panel.append(p);}
@@ -7524,9 +7553,45 @@ window.ComposerControls = (() => {
     panel.style.setProperty('--options-bottom',`${composer.bottom-anchor.top+5}px`);
     panel.style.setProperty('--options-room',`${Math.max(0,anchor.top-13)}px`);
   }
+  function priorityOption() {
+    const model=profiles.find(profile=>profile.enabled&&profile.id===AnalysisMode.model());
+    if(!prioritySupported)return {note:'重启控制台并刷新页面后可使用。'};
+    if(AnalysisMode.active()!=='standard')return {note:'优先处理适用于普通分析。'};
+    if(settings?.agents?.main?.endpoint_id)return {note:'当前主 Agent 由远程端点执行。'};
+    if(!model)return {note:'请先选择已启用的模型。'};
+    if(model.provider==='mock')return {model, title:'模拟优先处理', note:'适用于下一次提交，Mock 不会计费。'};
+    if(!model.priority_pricing)return {note:'在模型服务中确认支持并填写优先档价格。'};
+    return {model, note:'下一次提交将请求更快处理，按优先档计算费用预算。'};
+  }
+  function prioritySelection(option=priorityOption()) {
+    if(priorityChoice&&(!AnalysisMode.current(priorityChoice.scope)||priorityChoice.model!==option.model?.id))priorityChoice=null;
+    return priorityChoice;
+  }
+  function priorityButton(host,prefix) {
+    const group=document.createElement('div');group.className='composer-priority';
+    const faster=button(prefix+'-priority','优先处理',icon('bolt'));faster.removeAttribute('title');
+    group.append(faster);
+    const tooltip=text(group,'span','','composer-priority-tip');tooltip.id=prefix+'-priority-tip';tooltip.role='tooltip';
+    faster.setAttribute('aria-describedby',tooltip.id);
+    const title=text(tooltip,'strong','优先处理'), detail=text(tooltip,'small','');
+    paintPriority=()=>{
+      const option=priorityOption(), enabled=Boolean(prioritySelection(option));
+      title.textContent=option.title||'优先处理';detail.textContent=option.note;
+      faster.setAttribute('aria-label',title.textContent);faster.setAttribute('aria-disabled',String(!option.model));
+      faster.setAttribute('aria-pressed',String(enabled));
+      host.dataset.priority=String(enabled);
+    };
+    faster.onclick=()=>{
+      const option=priorityOption();if(!option.model)return;
+      priorityChoice=prioritySelection(option)?null:{model:option.model.id,scope:AnalysisMode.capture()};
+      update();
+    };
+    paintPriority();
+    return group;
+  }
   function effortPicker(host, {model, effective, select, resetEffort, openModels, prefix='composer'}) {
     host.setAttribute('aria-label','选择推理强度');
-    const header=document.createElement('div');header.className='composer-effort-head';header.innerHTML=icon('bolt');
+    const header=document.createElement('div');header.className='composer-effort-head';header.append(priorityButton(host,prefix));
     const value=text(header,'output','','composer-effort-value');
     const reset=button(prefix+'-effort-reset','恢复默认档位',icon('reset'));
     reset.classList.add('composer-effort-reset');
@@ -7535,12 +7600,30 @@ window.ComposerControls = (() => {
     modelChoice.classList.add('composer-effort-model');
     modelChoice.querySelector('span').textContent=model;
     modelChoice.onclick=openModels;
+    const hint=text(host,'p','Ultra 允许更多模型调用与更长执行时间，仍受工作区预算限制。','composer-ultra-hint');
+    hint.id=prefix+'-ultra-hint';
+    const scale=document.createElement('div');scale.className='composer-effort-scale';
+    const rail=text(scale,'div','','composer-effort-rail');rail.setAttribute('aria-hidden','true');
+    text(rail,'div','','composer-effort-fill');
+    const ticks=text(scale,'div','','composer-effort-ticks');ticks.setAttribute('aria-hidden','true');
+    ticks.append(...levels.map(()=>document.createElement('i')));
     const slider=document.createElement('input');
     slider.type='range';slider.min='0';slider.max='4';slider.step='.001';slider.value=String(Math.max(0,levels.indexOf(effective())));
     slider.setAttribute('aria-label','推理强度');
     let frame=0,dirty=false;
     const index=()=>Math.round(Number(slider.value));
-    const paint=()=>{frame=0;value.textContent=labels[index()];slider.setAttribute('aria-valuetext',value.textContent);slider.style.setProperty('--effort-fill',Number(slider.value)*25+'%');};
+    const paint=()=>{
+      frame=0;
+      const level=levels[index()], fill=Number(slider.value)*25+'%';
+      scale.style.setProperty('--effort-fill',fill);
+      if(host.dataset.effort===level && value.textContent)return;
+      host.dataset.effort=level;
+      value.textContent=labels[index()];
+      slider.setAttribute('aria-valuetext',value.textContent);
+      hint.hidden=level!=='ultra';
+      if(hint.hidden)slider.removeAttribute('aria-describedby');
+      else slider.setAttribute('aria-describedby',hint.id);
+    };
     const commit=()=>{
       if(!dirty)return;dirty=false;
       if(frame)cancelAnimationFrame(frame);
@@ -7561,10 +7644,7 @@ window.ComposerControls = (() => {
       resetEffort();
       slider.value=String(Math.max(0,levels.indexOf(effective())));paint();slider.focus();
     };
-    const scale=document.createElement('div');scale.className='composer-effort-scale';
-    const ticks=document.createElement('div');ticks.className='composer-effort-ticks';ticks.setAttribute('aria-hidden','true');
-    ticks.append(...levels.map(()=>document.createElement('i')));
-    scale.append(slider,ticks);host.append(header,modelChoice,scale);
+    scale.append(slider);host.append(header,modelChoice,hint,scale);
     paint();slider.focus();
     return commit;
   }
@@ -7596,6 +7676,9 @@ window.ComposerControls = (() => {
       note('邮件仅向设置中的授权地址投递，未授权地址不会发送。');
     }else if(kind==='models'){
       title('选择模型');
+      const back=button('composer-model-back','返回推理设置',icon('next')+'<span>推理设置</span>');
+      back.onclick=()=>{show('effort',effort);$('composer-effort-model').focus();};
+      panel.prepend(back);
       modelChoices(text(panel,'div','','composer-model-list'),panel);
       positionOptions();
     }else{showEffort();return;}
@@ -7623,9 +7706,10 @@ window.ComposerControls = (() => {
   panel.addEventListener('keydown',event=>{
     if(active!=='models'||!['ArrowUp','ArrowDown'].includes(event.key))return;
     const items=[...panel.querySelectorAll('.composer-menu-row:not(:disabled)')];
-    if(!items.length)return;
+    const current=items.indexOf(document.activeElement);
+    if(current<0)return;
     event.preventDefault();
-    const next=items.indexOf(document.activeElement)+(event.key==='ArrowDown'?1:-1);
+    const next=current+(event.key==='ArrowDown'?1:-1);
     items[(next+items.length)%items.length].focus();
   });
   function speechInput(control, input, capture, report) {
@@ -7655,8 +7739,11 @@ window.ComposerControls = (() => {
     permission.querySelector('span').textContent=$('task-notify').checked?'授权邮件':'仅分析';
     const selected=profiles.find(p=>p.enabled&&p.id===AnalysisMode.model());
     modelName.textContent=selected?.name||'选择模型';
-    effortLabel.textContent=labels[levels.indexOf(effective())]||'默认';
-    effort.setAttribute('aria-label',`选择模型与推理强度，${modelName.textContent}，${effortLabel.textContent}`);
+    effort.dataset.effort=effective();
+    effortLabel.textContent=labels[levels.indexOf(effort.dataset.effort)]||'默认';
+    priorityBadge.hidden=!prioritySelection();
+    paintPriority?.();
+    effort.setAttribute('aria-label',`选择模型与推理强度，${modelName.textContent}，${effortLabel.textContent}${priorityBadge.hidden?'':'，优先处理已开启'}`);
     positionOptions();
     window.DesktopWorkbench?.update();
   }
@@ -7669,7 +7756,9 @@ window.ComposerControls = (() => {
   new MutationObserver(syncMenu).observe(document.body,{attributes:true,attributeFilter:['class']});
   desktop.addEventListener('change',syncMenu);
   new ResizeObserver(positionOptions).observe(dock);
-  syncMenu();update();return {update,close,openModels,icon,button,effortPicker,effortLabel:level=>labels[levels.indexOf(level)]||'默认',modelChoices,speechInput};
+  syncMenu();update();return {update,close,openModels,icon,button,effortPicker,effortLabel:level=>labels[levels.indexOf(level)]||'默认',modelChoices,speechInput,
+    prioritySelection, prioritySupported:()=>prioritySupported,setPrioritySupport:supported=>{prioritySupported=supported;},
+    consumePriority(choice){if(choice&&choice===priorityChoice){priorityChoice=null;update();}}};
 })();
 
 /* Explicit local imports; preview responses never become archive receipts. */
@@ -11514,7 +11603,7 @@ window.WorkflowCanvasUI = (() => {
   const icons={'⊕':'M12 8v8m-4-4h8m5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
     '▧':'M5 4h14v12l-4 4H5Zm10 16v-4h4M8 8h8m-8 4h6',
     '➚':'m6 3 12 11-6 1-3 5Zm6 12 4 5',
-    '✋':'M7 12V8a1.5 1.5 0 0 1 3 0v3-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v5-2a1.5 1.5 0 0 1 3 0v5a6 6 0 0 1-6 6h-1c-3 0-4-2-6-4l-2-3a1.5 1.5 0 0 1 2-2l1 1',
+    '□':'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
     '◫':'M4 5h16v14H4Zm10 0v14',
     '↶':'m9 6-4 4 4 4m-4-4h9a4 4 0 1 1 0 8h-2',
     '↷':'m15 6 4 4-4 4m4-4h-9a4 4 0 1 0 0 8h2',
@@ -11589,8 +11678,8 @@ window.WorkflowCanvasUI = (() => {
     for(const item of [toolbar,menu,comment,box])item.hidden=true;
     menu.setAttribute('role','menu');menu.setAttribute('aria-label','画布操作');
     toolbar.setAttribute('role','toolbar');toolbar.setAttribute('aria-label','注释格式');
-    let drawn, active, editor, clipboard, hand=false, menuAnchor, menuEdge, commentPoint, selection=[];
-    let spaceHeld=false, suppressClick=false;
+    let drawn, active, editor, clipboard, menuAnchor, menuEdge, commentPoint, selection=[];
+    let boxTool=false, spaceHeld=false, suppressClick=false;
     const details=()=>api.data()?.canvas || {notes:[],comments:[]};
     const note=id=>details().notes.find(item=>item.id===id);
     const editing=target=>target.closest?.('input,textarea,select,[contenteditable="true"]');
@@ -11818,13 +11907,13 @@ window.WorkflowCanvasUI = (() => {
     document.addEventListener('keydown',event=>{
       if(event.defaultPrevented || !api.editable() || !spaceTarget(event.target) || editing(event.target) || document.querySelector('dialog[open]'))return;
       const key=event.key.toLowerCase(), modified=event.ctrlKey || event.metaKey, node=api.selected();
-      if(key==='escape'){closeMenu(true);closeComment();dropNoteFocus();return;}
+      if(key==='escape'){closeMenu(true);closeComment();dropNoteFocus();setBoxTool(false);return;}
       if((key==='contextmenu' || key==='f10' && event.shiftKey) && (board.contains(event.target)||event.target===board)){
         event.preventDefault();const card=event.target.closest('[data-workflow-node]');
         const rect=(card || board).getBoundingClientRect(), anchor={x:rect.left+20,y:rect.top+40};
         context(event.target,anchor);return;
       }
-      if(key===' ' && event.target===board){spaceHeld=true;event.preventDefault();return;}
+      if(key===' ' && event.target===board){setSpaceHeld(true);event.preventDefault();return;}
       let action;
       if(event.altKey && key==='r')action=api.run;
       else if(modified && key==='v' && clipboard?.owner===api.owner())action=()=>paste(api.center());
@@ -11838,34 +11927,45 @@ window.WorkflowCanvasUI = (() => {
       }
       if(action){event.preventDefault();action();}
     });
-    window.addEventListener('keyup',event=>{if(event.key===' ')spaceHeld=false;});
-    window.addEventListener('blur',()=>{spaceHeld=false;});
+    window.addEventListener('keyup',event=>{if(event.key===' ')setSpaceHeld(false);});
+    window.addEventListener('blur',()=>setSpaceHeld(false));
     window.addEventListener('pagehide',flush);
-    function setMode(value) {
-      hand=value;rail.querySelector('[data-canvas-tool="pan"]').setAttribute('aria-pressed',String(hand));
-      rail.querySelector('[data-canvas-tool="select"]').setAttribute('aria-pressed',String(!hand));
-      board.classList.toggle('canvas-select-tool',!hand);
+    function setSpaceHeld(value) {
+      spaceHeld=value;
+      board.classList.toggle('canvas-pan-key',value);
+    }
+    function setBoxTool(value) {
+      boxTool=value;
+      decorate(selectionTool,value?'□':'➚','选择与平移',value?'点击退出框选':'拖动空白平移 · 点击框选');
+      selectionTool.setAttribute('aria-pressed',String(value));
+      board.classList.toggle('canvas-box-tool',value);
     }
     const tool=(key,icon,name,action,shortcut)=>{
       const item=decorate(button('',action),icon,name,shortcut);item.dataset.canvasTool=key;return item;
     };
     const add=rail.querySelector('#workflow-library-toggle');
     decorate(add,'⊕','添加节点');add.dataset.canvasTool='nodes';
-    rail.prepend(add,tool('note','▧','添加注释',()=>addNote(api.center())),tool('select','➚','选择',()=>setMode(false)),
-      tool('pan','✋','平移',()=>setMode(true)));
+    const selectionTool=tool('select','➚','选择与平移',()=>setBoxTool(!boxTool));
+    selectionTool.setAttribute('aria-description','单击选择节点。拖动节点调整位置，拖动空白平移。按住 Shift 拖动空白也可框选。');
+    rail.prepend(add,tool('note','▧','添加注释',()=>addNote(api.center())),selectionTool);
     rail.append(tool('fit','⛶','适应视图',api.fit),tool('more','⋯','更多操作',event=>{
       const rect=event.currentTarget.getBoundingClientRect();
       showMenu([['添加评论','',()=>openComment(api.center())],['测试运行','Alt + R',api.run],['导出流程','',api.export]],{x:rect.right+6,y:rect.top});
     }));
-    setMode(false);board.tabIndex=0;
+    setBoxTool(false);board.tabIndex=0;
     const resize=new ResizeObserver(sync);resize.observe(board);resize.observe(api.panel);
     return {render(){
-        for(const item of rail.querySelectorAll('[data-canvas-tool="note"],[data-canvas-tool="more"]'))item.disabled=!api.data();
-        if(drawn!==api.data())draw();else sync();
+        const data=api.data();
+        selectionTool.disabled=!data;
+        if(!data && boxTool)setBoxTool(false);
+        for(const item of rail.querySelectorAll('[data-canvas-tool="note"],[data-canvas-tool="more"]'))item.disabled=!data;
+        if(drawn!==data)draw();else sync();
       },sync,flush,
-      reset(){dropNoteFocus();closeComment();closeMenu();selection=[];},panning:()=>hand||spaceHeld,
+      reset(){dropNoteFocus();closeComment();closeMenu();selection=[];setBoxTool(false);setSpaceHeld(false);},
+      panning:()=>spaceHeld, boxSelecting:()=>boxTool,
       takeClick(){const value=suppressClick;suppressClick=false;return value;},
       deselect(){selection=[];},contains:id=>selection.includes(id),
+      clearSelection(){selection=[];api.boxSelect(selection);},
       marquee(from,to,finish=false){
         const x=Math.min(from.x,to.x),y=Math.min(from.y,to.y),w=Math.abs(from.x-to.x),h=Math.abs(from.y-to.y);
         box.hidden=finish || w+h<5;box.style.left=x+'px';box.style.top=y+'px';box.style.width=w+'px';box.style.height=h+'px';
@@ -15444,18 +15544,21 @@ window.DesktopWorkbench = (() => {
       canvasDrag.frame = requestAnimationFrame(panAtEdge);
     };
     canvas.addEventListener('pointerdown', event => {
-      const hand=canvasUI?.panning();
+      const forcePan=canvasUI?.panning();
       if(event.button!==0 || canvasDrag || edgeDrag || event.target.closest('.canvas-note-tools,.canvas-context-menu,.canvas-comment-panel') ||
-          !hand && event.target.closest('[data-edge-id],[data-edge-hit],[data-edge-insert],button,.canvas-note') ||
-          hand && event.target.closest('textarea,input,select,button'))return;
-      const element = !hand && event.target.closest('.desktop-flow-node');
+          !forcePan && event.target.closest('[data-edge-id],[data-edge-hit],[data-edge-insert],button,.canvas-note') ||
+          forcePan && event.target.closest('textarea,input,select,button'))return;
+      const element = !forcePan && event.target.closest('.desktop-flow-node');
       if (element && showingRun()) {selectNode(element.dataset.workflowNode,true);return;}
       const node = element && nodeById(element.dataset.workflowNode);
       const start = canvasPoint(canvas, event);
-      const world = worldPoint(start);
-      canvasDrag = {pointerId:event.pointerId,id:node?.id,box:!node&&!hand&&!showingRun(),start,pan:canvasPan,preview:null,frame:null,lastFrame:null};
-      if (node) canvasDrag.offset = {x: world.x - node.position.x, y: world.y - node.position.y};
-      else if(!canvasDrag.box)canvas.classList.add('panning');
+      const clearOnClick=!node&&!forcePan&&!showingRun();
+      const box=clearOnClick&&(event.shiftKey||canvasUI?.boxSelecting());
+      canvasDrag = {pointerId:event.pointerId,id:node?.id,box,clearOnClick,start,pan:canvasPan,preview:null,frame:null,lastFrame:null};
+      if (node) {
+        const world = worldPoint(start);
+        canvasDrag.offset = {x: world.x - node.position.x, y: world.y - node.position.y};
+      } else canvas.classList.add(box?'selecting-box':'panning');
       canvas.focus({preventScroll:true});
       canvas.setPointerCapture(event.pointerId);
       event.preventDefault();
@@ -15466,6 +15569,8 @@ window.DesktopWorkbench = (() => {
       const dx = position.x - start.x, dy = position.y - start.y;
       if(canvasDrag.box){canvasUI?.marquee(start,position);return;}
       if (!id) {
+        if(!canvasDrag.moved && Math.hypot(dx,dy)<3)return;
+        canvasDrag.moved=true;
         canvasPan = {x: pan.x + dx, y: pan.y + dy};
         applyCanvasViewport();
         return;
@@ -15478,12 +15583,13 @@ window.DesktopWorkbench = (() => {
     });
     const finish = event => {
       if (event.pointerId !== canvasDrag?.pointerId) return;
-      const {id, box, start, pan, preview, frame} = canvasDrag;
+      const {id, box, clearOnClick, start, moved, preview, frame} = canvasDrag;
       canvasDrag = null;
       if (frame !== null) cancelAnimationFrame(frame);
-      canvas.classList.remove('panning');
+      canvas.classList.remove('panning','selecting-box');
       if(box)canvasUI?.marquee(start,event.type==='pointerup'?canvasPoint(canvas,event):start,true);
-      else if(!id && (pan.x!==canvasPan.x || pan.y!==canvasPan.y))canvasUI?.ignoreClick();
+      else if(moved)canvasUI?.ignoreClick();
+      else if(clearOnClick && event.type==='pointerup')canvasUI?.clearSelection();
       if (id && event.type === 'pointerup') {
         if (preview) moveNode(id, preview);
         else selectNode(id, true);
@@ -16143,12 +16249,13 @@ window.DesktopSettings = (() => {
   const advancedGrid=make('div',null,'grid-2 desktop-model-advanced-fields'); advanced.append(advancedGrid);
   const prior=[...form.children];
   for(const id of ['model-name','model-provider','model-model']) basic.append(label(id));
-  for(const id of ['model-url','model-key','model-price-in']) remote.append(label(id));
+  for(const id of ['model-url','model-key','model-price-in','model-priority-in']) remote.append(label(id));
   for(const id of ['model-timeout','model-retries','model-temperature','model-temp-min','model-temp-max','model-supported','model-effort-map','model-params']) advancedGrid.append(label(id));
   const submit=form.querySelector('.submit-bar'); submit.before(basic,remote,advanced);
   for(const node of prior) if(node.tagName==='DIV' && !node.classList.contains('section-head') && !node.classList.contains('submit-bar') && !node.querySelector('input,select,textarea,button')) node.hidden=true;
   const modelInfo=feedback('desktop-model-feedback',form);
   const remoteHint=make('p','测试真实服务会发起推理请求并可能计费。密钥留空保留已保存值；保存不会自动测试。','hint'); remote.append(remoteHint);
+  const priorityInputs=[$('model-priority-in'),$('model-priority-out')];
 
   function reveal(field,message) {
     window.SettingsNavigation.reveal(field);
@@ -16162,7 +16269,16 @@ window.DesktopSettings = (() => {
     catch(_) { throw {field,message:'请填写有效的 JSON 对象，当前输入已保留。'}; }
   }
   form.addEventListener('submit',event=>{
-    try { validateObject($('model-params')); validateObject($('model-effort-map')); if($('model-temperature').checked&&Number($('model-temp-min').value)>Number($('model-temp-max').value))throw {field:$('model-temp-min'),message:'温度最小值不能大于最大值。'}; }
+    try {
+      validateObject($('model-params'));validateObject($('model-effort-map'));
+      if($('model-temperature').checked&&Number($('model-temp-min').value)>Number($('model-temp-max').value))throw {field:$('model-temp-min'),message:'温度最小值不能大于最大值。'};
+      if(priorityInputs.some(field=>!field.disabled&&field.value!=='')){
+        for(const [index,field] of priorityInputs.entries()){
+          if(field.value===''||Number(field.value)<Number($(index?'model-price-out':'model-price-in').value))
+            throw {field,message:'请填写两项优先档价格，且分别不低于常规价格。'};
+        }
+      }
+    }
     catch(error) { event.preventDefault();event.stopImmediatePropagation();reveal(error.field,error.message); }
   },true);
   form.addEventListener('invalid',event=>reveal(event.target,'请修正标记字段后保存。'),true);
@@ -16172,6 +16288,9 @@ window.DesktopSettings = (() => {
     const mock=$('model-provider').value==='mock'; remote.hidden=mock;
     for(const id of ['model-url','model-key','model-price-in','model-price-out'])$(id).disabled=mock;
     $('model-price-in').required=$('model-price-out').required=!mock;
+    const priorityUnavailable=mock||!window.ComposerControls.prioritySupported();
+    label('model-priority-in').hidden=priorityUnavailable;
+    for(const field of priorityInputs)field.disabled=priorityUnavailable;
     const saved=profiles.find(profile=>profile.id===$('model-id').value);
     $('model-key').placeholder=saved?.has_secret?'已配置，留空保留，输入可替换':'尚未配置';
     status('desktop-model-feedback',mock?'Mock 离线模拟，无需远程地址、密钥或报价。保存后仍需单独设为默认。':'填写远程连接与手动报价；保存后可按需测试，再设为默认。');
@@ -16249,6 +16368,15 @@ window.DesktopSettings = (() => {
   }
   modelFields();refresh();
   return {refresh,modelFields,modelSaved,mockMode:()=>$('model-provider').value==='mock',modelError:message=>status('desktop-model-feedback','保存失败：'+message+'。当前输入已保留。',true),
+    fillPriorityPricing(value){
+      priorityInputs[0].value=value?.input_usd_per_million??'';
+      priorityInputs[1].value=value?.output_usd_per_million??'';
+    },
+    priorityPricing(){
+      if(!window.ComposerControls.prioritySupported())return {};
+      const [input,output]=priorityInputs;
+      return {priority_pricing:input.disabled||input.value===''?null:{input_usd_per_million:Number(input.value),output_usd_per_million:Number(output.value)}};
+    },
     modelTest(profile,value,error) {
       if(value?.config_revision!=null&&value.config_revision!==profile.config_revision)return;
       tests.set(profile.id,{signature:signature(profile),error:Boolean(error),message:error||value?.message||'测试完成',at:fmt(new Date())});paintTests();
@@ -16265,6 +16393,293 @@ window.DesktopSettings = (() => {
   };
 })();
 
+/* One projected calendar for both the heat map and the task skyline. */
+window.RecordsActivity = (() => {
+  const dayMs = 86400000;
+  const dateKey = time => new Date(time).toISOString().slice(0, 10);
+  const formatCount = new Intl.NumberFormat('zh-CN');
+  const elapsed = (timestamp, start) => Math.max(0, timestamp - start);
+
+  function makeDays(activity) {
+    const start = Date.parse(activity.start), end = Date.parse(activity.end);
+    const offset = (new Date(start).getUTCDay() + 6) % 7;
+    const counts = new Map(activity.days.map(day => [day.date, day.count]));
+    return Array.from({length: (end - start) / dayMs + 1}, (_, index) => {
+      const date = dateKey(start + index * dayMs), slot = offset + index;
+      return {date, count: counts.get(date) ?? 0, x: Math.floor(slot / 7), y: slot % 7, index};
+    });
+  }
+
+  function polygonContains(points, x, y) {
+    let sign = 0;
+    for (let i = 0; i < points.length; i++) {
+      const [ax, ay] = points[i], [bx, by] = points[(i + 1) % points.length];
+      const side = Math.sign((bx - ax) * (y - ay) - (by - ay) * (x - ax));
+      if (!side) continue;
+      if (sign && sign !== side) return false;
+      sign = side;
+    }
+    return true;
+  }
+
+  function mount(onSelect) {
+    const root = $('record-activity'), scroller = $('record-activity-scroll'), canvas = $('record-activity-canvas');
+    const picker = $('record-day'), clear = $('record-day-clear'), caption = $('record-activity-cursor');
+    const ctx = canvas.getContext('2d'), reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const buttons = [...root.querySelectorAll('[data-activity-view]')];
+    const swatches = [...root.querySelectorAll('.record-activity-legend i')];
+    const monthFormat = new Intl.DateTimeFormat('zh-CN', {month: 'short', timeZone: 'UTC'});
+    let days = [], cells = [], drawn = [], peak = 1, scaleCount = 1, selected = '', cursor = -1, hovered = -1;
+    let view = 'flat', value = 0, transition = null, frame = 0, drag = null;
+    let yawOffset = 0, pitchOffset = 0, colors = [], labelColor, markColor;
+
+    const focused = () => document.activeElement === canvas;
+    const shownDay = () => days[hovered] || (focused() && days[cursor]) || days.find(day => day.date === selected);
+
+    function updateCaption() {
+      const day = shownDay();
+      const next = day ? `${day.date} · ${formatCount.format(day.count)} 次任务` :
+        '点选日期查看下方任务；立体视图可拖动。';
+      if (caption.textContent !== next) caption.textContent = next;
+    }
+
+    function palette() {
+      colors = swatches.map(node => getComputedStyle(node).backgroundColor);
+      labelColor = getComputedStyle(caption).color;
+      markColor = getComputedStyle(root).getPropertyValue('--accent-on').trim();
+      schedule();
+    }
+
+    function schedule() {
+      if (ctx && days.length && !frame) frame = requestAnimationFrame(draw);
+    }
+
+    function shape(points, color, shade = 0) {
+      ctx.beginPath();
+      for (const [x, y] of points) ctx.lineTo(x, y);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      if (shade) {
+        ctx.fillStyle = `rgba(0, 0, 0, ${shade})`;
+        ctx.fill();
+      }
+    }
+
+    function draw(now) {
+      frame = 0;
+      const width = canvas.clientWidth;
+      if (width < 48 || !days.length) return;
+      if (transition) {
+        const t = Math.min(1, elapsed(now, transition.start) / 500);
+        value = transition.from + (transition.to - transition.from) * (1 - (1 - t) ** 3);
+        if (t === 1) transition = null;
+      }
+      const weeks = days.at(-1).x + 1, inset = 40;
+      const bands = Math.ceil(weeks / Math.max(1, Math.floor((width - inset) / 10.5)));
+      const columns = Math.ceil(weeks / bands);
+      const flatUnit = Math.min(23, (width - inset) / columns);
+      const flatHeight = Math.ceil(27 + 7 * flatUnit);
+      const bandHeight = view === 'flat' ? flatHeight : Math.max(132, Math.round(flatHeight * (bands > 1 ? 1.45 : 1.6)));
+      const height = bandHeight * bands, cssHeight = height + 'px';
+      if (canvas.style.height !== cssHeight) canvas.style.height = cssHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (canvas.width !== Math.round(width * dpr)) canvas.width = Math.round(width * dpr);
+      if (canvas.height !== Math.round(height * dpr)) canvas.height = Math.round(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const yaw = (.45 + yawOffset) * value, elev = Math.PI / 2 + (.63 + pitchOffset - Math.PI / 2) * value;
+      const cs = Math.cos(yaw), sn = Math.sin(yaw), se = Math.sin(elev), ce = Math.cos(elev);
+      const unitX = Math.min(23, (width - inset) / (columns * cs + 7 * sn));
+      const unitY = Math.min(unitX, (bandHeight - 27) / ((columns * sn + 7 * cs) * se + 8 * ce));
+      const keyboardDay = focused() && !drag ? cursor : -1;
+      drawn = [];
+      for (let start = 0; start < weeks; start += columns) {
+        const span = Math.min(columns, weeks - start);
+        const originX = (width - (span * cs + 7 * sn) * unitX) / 2 + 7 * sn * unitX;
+        const originY = (start / columns) * bandHeight + 19 + 8 * ce * unitY;
+        const project = (x, y, z = 0) => [originX + ((x - start) * cs - y * sn) * unitX,
+          originY + (((x - start) * sn + y * cs) * se - z * ce) * unitY];
+        const face = (x, y, z) => [project(x, y, z), project(x + .8, y, z), project(x + .8, y + .8, z), project(x, y + .8, z)];
+        const strip = cells.slice(start * 7, (start + span) * 7);
+        const order = [...strip].sort((a, b) => (a.x - b.x) * sn + (a.y - b.y) * cs);
+        for (const day of order) {
+          const delay = .28 * day.x / Math.max(1, weeks - 1);
+          const rise = Math.max(0, Math.min(1, (value - delay) / (1 - delay)));
+          const ratio = day.count / peak, z = day.count ? (.3 + 7.2 * ratio ** .83) * rise : 0;
+          const level = day.count ? 1 + Math.min(3, Math.floor(day.count * 4 / scaleCount)) : 0;
+          const top = face(day.x, day.y, z);
+          const marked = day.date && (day.date === selected || day.index === keyboardDay);
+          const fill = colors[marked ? 4 : day.index === hovered ? Math.max(2, level) : level];
+          const faces = [];
+          if (z > .02) {
+            const base = face(day.x, day.y, 0);
+            faces.push([top[1], top[2], base[2], base[1]], [top[2], top[3], base[3], base[2]]);
+            shape(faces[0], fill, .24);
+            shape(faces[1], fill, .12);
+          }
+          shape(top, fill);
+          if (day.date) {
+            const centerY = (top[0][1] + top[2][1]) / 2;
+            if (marked) {
+              ctx.beginPath();
+              ctx.arc((top[0][0] + top[2][0]) / 2, centerY, Math.min(2.5, unitY * .18), 0, 2 * Math.PI);
+              ctx.fillStyle = markColor;
+              ctx.fill();
+            }
+            faces.push(top);
+            drawn.push({index: day.index, faces, centerY});
+          }
+        }
+        ctx.fillStyle = labelColor;
+        ctx.font = '11px sans-serif';
+        let lastMonth = '', nextLabel = 0;
+        for (const day of strip) {
+          if (!day.date || day.date.slice(0, 7) === lastMonth) continue;
+          lastMonth = day.date.slice(0, 7);
+          const [x, y] = project(day.x, 0);
+          if (x < nextLabel) continue;
+          const label = monthFormat.format(Date.parse(day.date));
+          ctx.fillText(label, x, y - 6);
+          nextLabel = x + ctx.measureText(label).width + 6;
+        }
+        if (value < .1) {
+          for (const [weekday, label] of [[0, '一'], [2, '三'], [4, '五'], [6, '日']]) {
+            ctx.fillText(label, originX - 16, originY + (weekday + .7) * unitY);
+          }
+        }
+      }
+      if (transition) schedule();
+    }
+
+    function find(event) {
+      const {left, top} = canvas.getBoundingClientRect();
+      const x = event.clientX - left, y = event.clientY - top;
+      return drawn.findLast(box => box.faces.some(points => polygonContains(points, x, y)))?.index ?? -1;
+    }
+
+    function useView(next) {
+      if (view === next) return;
+      view = next;
+      root.classList.toggle('is-skyline', next === 'skyline');
+      for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.activityView === view));
+      const target = view === 'skyline' ? 1 : 0;
+      if (reducedMotion.matches) { value = target; transition = null; }
+      else transition = {start: performance.now(), from: value, to: target};
+      schedule();
+    }
+
+    for (const button of buttons) button.onclick = () => useView(button.dataset.activityView);
+    clear.onclick = () => { onSelect(''); picker.focus(); };
+    picker.onchange = () => {
+      if (picker.reportValidity()) onSelect(picker.value);
+      else picker.value = selected;
+    };
+    canvas.onpointerdown = event => {
+      if (event.button !== 0) return;
+      drag = {id: event.pointerId, x: event.clientX, y: event.clientY, yaw: yawOffset, pitch: pitchOffset,
+        orbit: view === 'skyline' && event.pointerType === 'mouse', moved: false};
+      if (drag.orbit) canvas.setPointerCapture(event.pointerId);
+    };
+    canvas.onpointermove = event => {
+      if (drag?.orbit && drag.id === event.pointerId) {
+        const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+        if (Math.hypot(dx, dy) > 5) drag.moved = true;
+        if (drag.moved) {
+          yawOffset = Math.max(-.3, Math.min(.35, drag.yaw + dx * .003));
+          pitchOffset = Math.max(-.26, Math.min(.33, drag.pitch - dy * .004));
+          hovered = -1;
+          schedule();
+          return;
+        }
+      }
+      if (event.pointerType === 'touch') return;
+      const index = find(event);
+      if (hovered !== index) { hovered = index; updateCaption(); schedule(); }
+    };
+    canvas.onpointerup = event => {
+      if (drag?.id !== event.pointerId) return;
+      if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= 5) {
+        const index = find(event);
+        if (index >= 0) { cursor = index; onSelect(days[index].date); }
+      }
+      drag = null;
+    };
+    canvas.onpointercancel = () => { drag = null; };
+    canvas.onpointerleave = () => { hovered = -1; updateCaption(); schedule(); };
+    canvas.ondblclick = () => { if (view === 'skyline') { yawOffset = pitchOffset = 0; schedule(); } };
+    canvas.onfocus = () => { updateCaption(); schedule(); };
+    canvas.onblur = () => { updateCaption(); schedule(); };
+    canvas.onkeydown = event => {
+      const key = event.key, shift = {ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1}[key];
+      if (!days.length || shift === undefined && !['Home', 'End', 'Escape', 'Enter', ' '].includes(key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      hovered = -1;
+      if (key === 'Escape') onSelect('');
+      else if (key === 'Enter' || key === ' ') onSelect(days[cursor].date);
+      else {
+        cursor = key === 'Home' ? 0 : key === 'End' ? days.length - 1 : Math.max(0, Math.min(days.length - 1, cursor + shift));
+        const cell = drawn.find(item => item.index === cursor);
+        if (cell) {
+          const y = canvas.getBoundingClientRect().top + cell.centerY;
+          if (y < 54 || y > innerHeight - 14) window.scrollBy(0, y - innerHeight / 2);
+        }
+      }
+      updateCaption();
+      $('record-activity-key-status').textContent = caption.textContent;
+      schedule();
+    };
+    new ResizeObserver(schedule).observe(canvas);
+    new MutationObserver(palette).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme', 'data-theme-mode']});
+    palette();
+
+    return {
+      select(day) {
+        selected = day;
+        picker.value = day;
+        clear.hidden = !day;
+        $('record-day-status').textContent = day ? `下方显示 ${day}（UTC）的任务` : '';
+        const index = days.findIndex(value => value.date === day);
+        if (index >= 0) cursor = index;
+        if (days.length) updateCaption();
+        schedule();
+      },
+      load(activity) {
+        const prior = days[cursor]?.date;
+        days = makeDays(activity);
+        cells = Array.from({length: (days.at(-1).x + 1) * 7}, (_, slot) =>
+          days[slot - days[0].y] ?? {x: Math.floor(slot / 7), y: slot % 7, count: 0});
+        const ranked = days.map(day => day.count).filter(Boolean).sort((a, b) => a - b);
+        peak = ranked.at(-1) || 1;
+        scaleCount = ranked[Math.floor(.95 * (ranked.length - 1))] || 1;
+        cursor = days.findIndex(day => day.date === (selected || prior));
+        if (cursor < 0) cursor = days.length - 1;
+        hovered = -1;
+        picker.min = activity.start;
+        picker.max = activity.end;
+        picker.disabled = false;
+        $('record-activity-period').textContent = `近 365 天 · ${formatCount.format(ranked.reduce((total, count) => total + count, 0))} 次任务 · 按更新时间（UTC）`;
+        scroller.hidden = !ctx;
+        updateCaption();
+        schedule();
+      },
+      reset(message = '正在读取任务数量…') {
+        days = cells = drawn = [];
+        cursor = hovered = -1;
+        picker.disabled = true;
+        scroller.hidden = true;
+        $('record-activity-period').textContent = '最近 365 天 · 按任务更新时间（UTC）';
+        caption.textContent = message;
+      },
+      redraw: schedule
+    };
+  }
+
+  return {mount};
+})();
+
 /* Task records with stable pagination, an owner-scoped detail and a separate archive view. */
 window.DesktopRecords = (() => {
   const host=$('record-list'),cache=new Map(),dates=new Map(),headings=new Map();
@@ -16273,7 +16688,9 @@ window.DesktopRecords = (() => {
   const scrolls={tasks:0, forecasts:0};
   const detailHost=$('record-detail'), taskPanel=$('task-records'), archivePanel=$('forecast-records');
   const range=$('record-mode');
-  let rangeMode='standard';
+  let rangeMode='standard', recordDay='', activitySupported=null;
+  const selectedDay=()=>activitySupported ? recordDay : '';
+  const activity=window.RecordsActivity.mount(selectDay);
   const context=()=> {
     const scope=AnalysisMode.capture();
     return rangeMode==='legacy' ? {...scope, mode:'legacy'} : scope;
@@ -16292,19 +16709,26 @@ window.DesktopRecords = (() => {
     while(cursor){const next=cursor.nextSibling;cursor.remove();cursor=next;}
     if(focused?.isConnected&&document.activeElement!==focused)focused.focus({preventScroll:true});
   }
-  function dateLabel(timestamp){if(!dates.has(timestamp)){const value=new Date(timestamp);dates.set(timestamp,Number.isFinite(value.getTime())?value.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'}):'');}return dates.get(timestamp);}
+  function utcDay(timestamp){const time=Date.parse(timestamp);return Number.isFinite(time)?new Date(time).toISOString().slice(0,10):'';}
+  function dateLabel(timestamp){if(!dates.has(timestamp)){const value=new Date(timestamp);dates.set(timestamp,Number.isFinite(value.getTime())?value.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'}):'');}return selectedDay()?utcDay(timestamp):dates.get(timestamp);}
   const matchesState=task=>recordFilter==='all'||task.status.state===recordFilter||
     recordFilter==='active'&&['submitted','working'].includes(task.status.state);
+  const matchesFilters=task=>matchesState(task)&&(!selectedDay()||utcDay(task.status.timestamp)===selectedDay());
+  function taskRow(task){
+    const row=recordRow(task);
+    if(selectedDay()&&utcDay(task.status.timestamp))row.querySelector('.when').textContent=new Date(task.status.timestamp).toISOString().slice(5,16).replace('T',' ');
+    return row;
+  }
   function render(){
     const shown=[],ids=new Set(),timestamps=new Set();
     for(const task of records){
       const brief=taskBrief(task),meta=task.metadata,flow=meta?.workflow?.flow;
       ids.add(task.id);timestamps.add(task.status.timestamp||'');
-      if(!matchesState(task))continue;
+      if(!matchesFilters(task))continue;
       const signature=JSON.stringify([task.status,brief,meta?.error,taskMode(task),meta?.request?.name,flow?.name,flow?.revision,meta?.workflow?.version]);
       let entry=cache.get(task.id);
-      if(!entry){entry={node:recordRow(task)};cache.set(task.id,entry);}
-      else if(entry.signature!==signature){const fresh=recordRow(task);entry.node.replaceChildren(...fresh.childNodes);Object.assign(entry.node.dataset,fresh.dataset);}
+      if(!entry){entry={node:taskRow(task)};cache.set(task.id,entry);}
+      else if(entry.signature!==signature){const fresh=taskRow(task);entry.node.replaceChildren(...fresh.childNodes);Object.assign(entry.node.dataset,fresh.dataset);}
       entry.signature=signature;entry.node.onclick=()=>openDetail(task,entry.node);
       shown.push(entry.node);
     }
@@ -16321,10 +16745,10 @@ window.DesktopRecords = (() => {
     for(const row of order){const label=dateLabel(row.dataset.recordedAt);if(label&&label!==prior){const key=index+++'|'+label;usedHeadings.add(key);if(!headings.has(key)){const heading=document.createElement('h3');heading.className='desktop-record-date';heading.textContent=label;headings.set(key,heading);}nodes.push(headings.get(key));}nodes.push(row);prior=label;}
     for(const[key]of headings)if(!usedHeadings.has(key))headings.delete(key);
     if(!shown.length){
-      const filtered=Boolean(recordQuery||recordFilter!=='all'||context().mode==='legacy');
+      const filtered=Boolean(selectedDay()||recordQuery||recordFilter!=='all'||context().mode==='legacy');
       const empty=document.createElement('p');empty.className='empty';
       empty.textContent=stage==='loading'?'正在读取任务记录…':stage==='failed'?'本次记录尚未读取成功，请重试。':
-        filtered?'没有匹配的任务。可调整搜索词或筛选条件。':'暂无任务记录。';
+        selectedDay()?'该日期没有匹配的任务。可清除日期或调整筛选。':filtered?'没有匹配的任务。可调整搜索词或筛选条件。':'暂无任务记录。';
       nodes.push(empty);
       if(!filtered&&!recordCursor&&!['loading','failed'].includes(stage))
         nodes.push(action('开始分析',()=>showView('analysis')));
@@ -16352,7 +16776,7 @@ window.DesktopRecords = (() => {
       }
       items=merge(items,updates,false);
     }
-    return {items:items.filter(matchesState),cursor:next,warning:failures?`${failures} 条较早的进行中记录未更新；保留原状态，可重新读取。`:''};
+    return {items:items.filter(matchesFilters),cursor:next,warning:failures?`${failures} 条较早的进行中记录未更新；保留原状态，可重新读取。`:''};
   }
   function loading(){
     clearTimeout(filterTimer);
@@ -16360,15 +16784,31 @@ window.DesktopRecords = (() => {
     if(tab==='tasks')$('record-refresh').disabled=true;
     $('record-more').disabled=true;
   }
-  function filterChanged(delay=0){
+  function filterChanged(delay=0,keepActivity=false){
     ++epoch;stopRecordRequest();clearTimeout(filterTimer);clearTimeout(recordTimer);
     records=[];recordCursor=null;recordLoaded=recordBusy=false;counts=null;
+    if(!keepActivity)resetActivity();
     persist();
     loading();render();
     if(delay)filterTimer=setTimeout(()=>loadRecords(true),delay);else loadRecords(true);
   }
+  function selectDay(day){
+    if(!activitySupported||day===recordDay)return;
+    recordDay=day;activity.select(day);filterChanged(0,true);
+  }
+  function resetActivity(message){
+    activity.reset(activitySupported===false?'当前控制台进程尚未加载贡献图接口。重启控制台后刷新页面即可查看贡献图。':message);
+    activity.select(selectedDay());
+  }
+  function query(reset,before){
+    const params=new URLSearchParams({mode:context().mode,state:recordFilter,q:recordQuery,limit:'30'});
+    if(selectedDay())params.set('updated_day',recordDay);
+    if(reset&&activitySupported)params.set('activity','1');
+    if(before!=null)params.set('before',before);
+    return params;
+  }
   function persist(){
-    AnalysisMode.write('records-view', {query:recordQuery, filter:recordFilter, range:rangeMode, tab,
+    AnalysisMode.write('records-view', {query:recordQuery, filter:recordFilter, range:rangeMode, tab, day:recordDay,
       detail:selected ? {id:selected.task.id, scroll:selected.scroll} : restoreDetail, scrolls});
   }
   function remember(){
@@ -16391,7 +16831,7 @@ window.DesktopRecords = (() => {
     for(const control of $('records-tabs').querySelectorAll('button'))control.setAttribute('aria-pressed',String(control.dataset.recordTab===tab));
     $('record-refresh').disabled=tab==='tasks'?recordBusy:false;
     if(tab==='forecasts')window.ForecastUI?.enter({restoreDetail:restore});
-    else if(!recordLoaded)loadRecords(true);else{renderRecords();schedule();}
+    else if(!recordLoaded)loadRecords(true);else{renderRecords();activity.redraw();schedule();}
     if(restore)restoreScroll();
     persist();
   }
@@ -16538,13 +16978,14 @@ window.DesktopRecords = (() => {
     const choices=active==='legacy'?['legacy']:[active,'legacy'];
     range.replaceChildren(...choices.map(id=>new Option(RECORD_MODE[id],id)));
     range.value=rangeMode=shown;
-    $('desktop-record-scope').textContent=shown==='legacy'?'历史记录保留只读入口。':'搜索和筛选覆盖当前模式内有权访问的任务记录。';
+    $('desktop-record-scope').hidden=shown!=='legacy';
   }
   function useRange(mode){
     if(mode!=='legacy'&&mode!==AnalysisMode.active())return false;
     if(mode===context().mode)return true;
     remember();
     setRange(mode);
+    recordDay='';activity.select('');
     selected?.read?.abort();
     selected=restoreDetail=lastRow=null;detailHost.hidden=true;detailHost.replaceChildren();
     taskPanel.hidden=tab!=='tasks';
@@ -16561,6 +17002,8 @@ window.DesktopRecords = (() => {
     const stored=AnalysisMode.read('records-view') || {};
     records=[]; recordFilter=Object.hasOwn(RECORD_FILTER,stored.filter)?stored.filter:'all'; recordQuery=stored.query || ''; counts=null;
     tab=stored.tab==='forecasts'?'forecasts':'tasks'; setRange(stored.range);
+    recordDay=/^\d{4}-\d{2}-\d{2}$/.test(stored.day)?stored.day:'';
+    resetActivity();
     $('record-query').value=recordQuery;cache.clear();dates.clear();headings.clear();
     selected=lastRow=null; restoreDetail=stored.detail || null;
     scrolls.tasks=stored.scrolls?.tasks || 0;scrolls.forecasts=stored.scrolls?.forecasts || 0;
@@ -16571,12 +17014,13 @@ window.DesktopRecords = (() => {
     if(viewing())view(true);
   }
   window.addEventListener('pagehide',remember);
-  return {active:()=>true,revision:()=>epoch,context,useRange,identityChanged,render,page,selectTab,view,remember,openDetail,refresh,schedule,filterChanged,
+  return {active:()=>true,revision:()=>epoch,context,query,useRange,identityChanged,render,page,selectTab,view,remember,openDetail,refresh,schedule,filterChanged,
+    setActivitySupport(value){activitySupported=value;resetActivity();},
     returnToTasks(){if(selected)closeDetail();else selectTab('tasks');},
     forecastCount(count){if(tab==='forecasts')put($('record-count'),count);},
     loading,
-    loaded(warning,values){counts=values;receipt(warning?'partial':'ready',warning||'记录已更新。');},
-    failed(error){receipt('failed','记录读取失败：'+error+'。当前记录和筛选已保留。');render();},
+    loaded(warning,values,chart){counts=values;if(chart)activity.load(chart);receipt(warning?'partial':'ready',warning||'记录已更新。');},
+    failed(error){if($('record-activity-scroll').hidden)resetActivity('任务数量读取失败，可重新读取记录。');receipt('failed','记录读取失败：'+error+'。当前记录和筛选已保留。');render();},
     finished(){if(tab==='tasks')$('record-refresh').disabled=false;$('record-more').disabled=false;}
   };
 })();
@@ -16706,7 +17150,7 @@ window.DesktopInteractions=(()=>{
   menu.addEventListener('toggle',()=>{if(menu.open&&document.activeElement===summary&&memoryKey)$('desktop-session-query').focus();});
   document.addEventListener('keydown',event=>{
     if(['Home','End'].includes(event.key)&&event.target.closest('.analysis-tabs [role="tab"]')){event.preventDefault();event.stopImmediatePropagation();const pane=event.key==='Home'?'input':'report';AnalysisInput.open(pane);$('analysis-tab-'+pane).focus();return;}
-    if(event.key!=='Escape' || event.target.closest('#desktop-focus,.wfcat-context-menu,#settings-search,#magic-calendar'))return;
+    if(event.key!=='Escape' || event.target.closest('#desktop-focus,.wfcat-context-menu,#settings-search,#magic-calendar,#record-activity-canvas'))return;
     event.stopImmediatePropagation();
     if(document.querySelector('dialog[open]'))return; // Keep native cancel and its saving guard.
     const popup=$('composer-popover');

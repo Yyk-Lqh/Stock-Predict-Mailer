@@ -2059,7 +2059,8 @@ body.workflow-chat-view .workspace-bar { display: none !important; }
   font-size: 24px; color: var(--accent); background: var(--accent-soft);
 }
 .wfchat-form {
-  position: relative; min-width: 0; margin: 0 var(--workspace-gutter) 20px;
+  position: relative; min-width: 0; width: min(860px, calc(100% - 2 * var(--workspace-gutter)));
+  margin: 0 auto 20px;
   padding: 10px 12px 8px; border: 1px solid var(--rule-strong); border-radius: 18px;
   background: var(--surface-2); box-shadow: 0 8px 24px var(--shadow-color) !important;
 }

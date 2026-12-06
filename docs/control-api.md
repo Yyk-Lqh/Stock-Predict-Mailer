@@ -10,6 +10,8 @@
 
 任务记录使用 `GET /api/tasks/records` 查询可访问的主任务。支持 `mode`（`all`、`standard`、`professional`、`legacy`）、`state`（`all`、`active` 或任务状态）、`q`（最多 128 字）、`day`（`YYYY-MM-DD`）、`limit`（1–100）与 `before`。关键词按字面匹配标的、任务或流程名称、任务 ID 和错误码。传入 `day` 时按任务状态更新的 UTC 日期筛选，仅返回当前身份明确拥有的任务，与个人资料活动图的统计口径一致。结果按状态更新时间倒序分页，保持筛选条件并为下一页传入 `next_before`。`counts` 统计当前模式、关键词和日期下各状态的完整匹配数。原 `/api/tasks` 继续按提交顺序提供游标。
 
+`GET /api/session` 的 `task_records_activity: true` 表示当前进程支持任务贡献图。贡献图请求 `activity=1`，返回 `activity.start`、`activity.end` 和有任务的 `activity.days`（`date`、`count`）。统计最近 365 个 UTC 日，沿用任务记录的身份、模式、状态和搜索条件，覆盖全部分页。点选日期用 `updated_day=YYYY-MM-DD` 筛选同一记录范围，图表仍展示整个期间。`updated_day` 和 `activity` 均不可与个人资料使用的 `day` 同传。旧后端缺少该能力标记时，控制台使用原任务列表参数。
+
 专业任务提交包含 `workflow`。带有效 `X-Memory-Key` 提交的新任务由该所有者访问，包括独立普通分析、独立画布和单节点调试。旧无主任务及省略密钥的兼容预测入口沿用既有规则。两种模式均可传入 `model_id` 和 `tools`，后者只接受主 Agent 已授权的 MCP 工具。工具配置、模型配置和知识库仍使用原有权限。使用知识检索的任务在 `metadata.request.knowledge_scope` 写入实际检索范围。任务已保存但执行器无法启动时，任务收据为 `failed` 并带有可重试的 `TASK_START_FAILED`。重放原提交标识可读取原收据，重新执行使用新标识。`DELETE /api/tasks/{id}` 删除指定模式的终态任务及其进度，保留会话消息。取消、删除、人工继续及邮件回执更正均校验模式及原有权限。`GET /api/forecasts` 也接受模式请求头，在扫描和分页前过滤关联任务。
 
 ### 专业模式的流程对话

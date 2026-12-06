@@ -1056,7 +1056,54 @@ class ConsoleAPITests(unittest.TestCase):
         for invalid in ("day=", "day=2024-2-29", "day=20240229", "day=2025-02-29", "day=2024-02-29&day=2024-02-29"):
             self.assertEqual(self.client.get(endpoint + "?" + invalid, headers=headers).status_code, 400, invalid)
 
+    def test_records_activity_counts_all_visible_pages_and_filters_by_the_same_utc_day(self):
+        owner = self.server.engine.memory.create_owner()
+        other = self.server.engine.memory.create_owner()
+        today = utcnow().date()
+        first, yesterday = today - timedelta(days=364), today - timedelta(days=1)
+        for name, mode, stamp, state, bound, parent, workflow in (
+            ("public", "standard", f"{today}T02:00:00Z", "completed", None, None, None),
+            ("private", "standard", f"{today}T03:00:00Z", "completed", owner, None, None),
+            ("other", "standard", f"{today}T04:00:00Z", "completed", other, None, None),
+            ("previous", "standard", f"{today}T07:30:00+08:00", "completed", owner, None, None),
+            ("oldest", "standard", f"{first}T00:00:00Z", "completed", owner, None, None),
+            ("outside", "standard", f"{first - timedelta(days=1)}T23:59:59Z", "completed", owner, None, None),
+            ("failed", "standard", f"{today}T01:00:00Z", "failed", owner, None, None),
+            ("child", "standard", f"{today}T05:00:00Z", "completed", owner, "private", None),
+            ("debug", "standard", f"{today}T06:00:00Z", "completed", owner, None, {"debug": {}}),
+            ("professional", "professional", f"{today}T07:00:00Z", "completed", owner, None, None),
+            ("legacy", "legacy", f"{today}T08:00:00Z", "completed", None, None, None),
+        ):
+            task = a2a_task(name, state, mode=mode, context_id=parent, workflow=workflow, brief={"name": "活动记录"})
+            task["status"]["timestamp"] = stamp
+            self.f.store.task(name, task)
+            if bound:
+                with self.f.store.db() as con:
+                    con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (name, bound["owner"], "records-activity"))
+        path = "/api/tasks/records"
+        headers = {"X-Memory-Key": owner["key"], "X-Analysis-Mode": "standard"}
+        query = {"mode": "standard", "state": "completed", "q": "活动记录", "limit": 1,
+                 "activity": 1, "updated_day": str(today)}
+        initial = self.client.get(path, headers=headers, params=query).json()
+        self.assertEqual([task["id"] for task in initial["items"]], ["private"])
+        self.assertEqual(initial["counts"]["completed"], 2)
+        self.assertEqual(initial["activity"], {"start": str(first), "end": str(today), "days": [
+            {"date": str(first), "count": 1}, {"date": str(yesterday), "count": 1}, {"date": str(today), "count": 2},
+        ]})
+        page = self.client.get(path, headers=headers, params={**query, "before": initial["next_before"]}).json()
+        self.assertEqual([task["id"] for task in page["items"]], ["public"])
+        self.assertIsNone(page["next_before"])
+        self.assertEqual(page["activity"], initial["activity"])
+        for mode, expected in (("professional", "professional"), ("legacy", "legacy")):
+            scoped = self.client.get(path, headers={**headers, "X-Analysis-Mode": mode}, params={**query, "mode": mode}).json()
+            self.assertEqual([task["id"] for task in scoped["items"]], [expected])
+            self.assertEqual(scoped["activity"]["days"], [{"date": str(today), "count": 1}])
+        self.assertNotIn("activity", self.client.get(path, headers=headers).json())
+        for invalid in ("updated_day=2025-02-29", "day=2026-04-01&activity=1", "activity=0", "activity=1&activity=1"):
+            self.assertEqual(self.client.get(path + "?" + invalid, headers=headers).status_code, 400, invalid)
+
     def test_session_csrf_origin_and_no_secret_response(self):
+        self.assertIs(self.client.get('/api/session').json()['task_records_activity'], True)
         bad = self.client.post("/api/models", json={"name": "Bad"}, headers={"X-CSRF-Token": "bad"})
         self.assertEqual(bad.status_code, 403)
         bad = self.client.get("/api/models", headers={"Origin": "https://attacker.example"})

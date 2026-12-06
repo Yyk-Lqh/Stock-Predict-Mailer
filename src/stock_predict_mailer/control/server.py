@@ -268,7 +268,8 @@ def make_server(root, port=8767, master_key=None, market=None):
                     return
                 self.guard(method != "GET", a2a=path.startswith("/a2a/") or path == "/.well-known/agent-card.json")
                 if method == "GET" and path == "/api/session":
-                    self.output({"csrf_token": csrf, "browser_memory_access": True, "workspace_id": workspace_id,
+                    self.output({"csrf_token": csrf, "browser_memory_access": True, "task_records_activity": True,
+                                 "workspace_id": workspace_id,
                                  "owner": self.validated_memory_owner(self.headers.get("X-Memory-Key", "")),
                                  "temperature_note": "温度控制随机性，不是预测准确率或置信度；默认 0.2。"})
                     return

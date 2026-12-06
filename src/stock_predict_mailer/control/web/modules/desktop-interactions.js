@@ -18,7 +18,7 @@ window.DesktopInteractions=(()=>{
   menu.addEventListener('toggle',()=>{if(menu.open&&document.activeElement===summary&&memoryKey)$('desktop-session-query').focus();});
   document.addEventListener('keydown',event=>{
     if(['Home','End'].includes(event.key)&&event.target.closest('.analysis-tabs [role="tab"]')){event.preventDefault();event.stopImmediatePropagation();const pane=event.key==='Home'?'input':'report';AnalysisInput.open(pane);$('analysis-tab-'+pane).focus();return;}
-    if(event.key!=='Escape' || event.target.closest('#desktop-focus,.wfcat-context-menu,#settings-search,#magic-calendar'))return;
+    if(event.key!=='Escape' || event.target.closest('#desktop-focus,.wfcat-context-menu,#settings-search,#magic-calendar,#record-activity-canvas'))return;
     event.stopImmediatePropagation();
     if(document.querySelector('dialog[open]'))return; // Keep native cancel and its saving guard.
     const popup=$('composer-popover');

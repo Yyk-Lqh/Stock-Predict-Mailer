@@ -629,7 +629,30 @@
       <input id="record-query" type="search" aria-label="搜索任务" autocomplete="off" maxlength="128" placeholder="标的、任务、流程或错误码">
     </div>
 
-    <p id="desktop-record-scope" class="hint">搜索和筛选覆盖当前模式内有权访问的任务记录。</p>
+    <p id="desktop-record-scope" class="hint" hidden>历史记录保留只读入口。</p>
+    <section class="record-activity" id="record-activity" aria-labelledby="record-activity-title">
+      <header class="record-activity-head">
+        <div><h2 id="record-activity-title">任务贡献图</h2><p class="hint" id="record-activity-period">最近 365 天 · 按任务更新时间（UTC）</p></div>
+        <div class="record-activity-views" role="group" aria-label="贡献图视图">
+          <button type="button" data-activity-view="flat" aria-pressed="true">平面</button>
+          <button type="button" data-activity-view="skyline" aria-pressed="false">立体</button>
+        </div>
+      </header>
+      <div id="record-activity-scroll" class="record-activity-scroll" hidden>
+        <canvas id="record-activity-canvas" tabindex="0" aria-label="每日任务数量" aria-describedby="record-activity-hint record-activity-cursor"></canvas>
+      </div>
+      <div class="record-activity-caption">
+        <p id="record-activity-cursor" class="hint">正在读取任务数量…</p>
+        <div class="record-activity-legend" aria-label="色阶从任务少到任务多">少<i></i><i></i><i></i><i></i><i></i>多</div>
+      </div>
+      <p id="record-activity-hint" class="record-activity-sr">使用方向键浏览日期，按 Enter 或空格筛选，按 Escape 清除日期。</p>
+      <p id="record-activity-key-status" class="record-activity-sr" aria-live="polite"></p>
+      <div class="record-activity-controls">
+        <label for="record-day">按日期筛选</label><input id="record-day" type="date" disabled>
+        <button type="button" id="record-day-clear" class="btn tiny" hidden>清除日期</button>
+        <span class="hint" id="record-day-status" role="status"></span>
+      </div>
+    </section>
     <div id="record-list" class="task-list"></div>
     <div class="actions mt-16" id="record-more-wrap" hidden>
       <button type="button" id="record-more" class="btn tiny">载入更早的记录</button>

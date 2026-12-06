@@ -5,10 +5,13 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1] / "src" / "stock_predict_mailer" / "control" / "web"
 MODULES = ("navigation", "magic-calendar-dates", "magic-calendar-effects", "magic-calendar", "account-pages", "memory", "tools-center", "workspace", "knowledge", "knowledge-import", "pony-door", "pony-model", "pony-screen-games", "pony-screen-market", "pony-screen", "pony-reference", "pony-rig", "pony-children", "pony-progress", "hall-data", "hall-wall", "market-feed", "plugin-board", "pony-office", "analysis-input", "mail-recipients", "composer-controls", "observation-preview", "forecasts", "workflow-node-ui", "workflow-node-upgrade", "workflow-canvas-ui", "desktop-workbench", "desktop-report", "desktop-library", "desktop-settings", "desktop-records", "desktop-poll", "desktop-sessions", "desktop-interactions", "workflow-chat", "console-guide", "relative-picker")
-MODULES += ("personalization-globe",)
+records = MODULES.index("desktop-records")
+MODULES = (*MODULES[:records], "records-activity", *MODULES[records:], "personalization-globe")
 # Includes the personal calendar, embedded theme artwork and the offline globe.
 # Account memory, tool availability and chapter navigation for the usage guide.
-BUDGETS = {"memory.js": 3_222_500, "app.js": 109_000, "style.css": 324_500}
+# The task record contribution chart shares a canvas for both views.
+# The composer includes priority processing, model pricing and effort feedback.
+BUDGETS = {"memory.js": 3_246_000, "app.js": 109_500, "style.css": 330_000}
 
 
 def webp_data(name):

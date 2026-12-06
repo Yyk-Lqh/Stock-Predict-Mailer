@@ -2162,8 +2162,7 @@ async function loadRecords(reset = false) {
   const current = () => recordEpoch === ui.revision() && AnalysisMode.current(scope);
   if (!recordLoaded) reset = true;
   const before = reset ? null : recordCursor;
-  const query = new URLSearchParams({mode:context.mode,state:recordFilter,q:recordQuery,limit:'30'});
-  if (before != null) query.set('before',before);
+  const query = ui.query(reset, before);
   ui.loading();
   try {
     const page = await api('tasks/records?' + query, 'GET', undefined, signal, context);
@@ -2173,7 +2172,7 @@ async function loadRecords(reset = false) {
     const updated = await ui.page({existing: records, fresh, cursor: recordCursor, pageCursor: page.next_before, reset, context, signal});
     if (!current()) return;
     records = updated.items.filter(task => !deletedRecords.has(task.id)); recordCursor = updated.cursor;
-    ui.loaded(updated.warning,page.counts);
+    ui.loaded(updated.warning,page.counts,page.activity);
     recordLoaded = true;
     renderRecords();
     ui.schedule();

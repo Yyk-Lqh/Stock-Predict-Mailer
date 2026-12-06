@@ -7329,8 +7329,11 @@ window.AnalysisInput = (() => {
     panes[id] = pane; tabs.append(button); content.append(pane);
   }
   inspector.querySelector('.inspector-head').after(tabs);
-  const status = document.createElement('p'); status.id = 'analysis-data-status'; status.className = 'analysis-data-status'; status.setAttribute('role', 'status'); panes.input.append(status);
-  panes.input.append(action('使用示例跑通', () => $('try-sample').click()));
+  const toolbar = document.createElement('div'); toolbar.className = 'analysis-data-toolbar';
+  const status = document.createElement('p'); status.id = 'analysis-data-status'; status.className = 'analysis-data-status'; status.setAttribute('role', 'status');
+  const sampleAction = action('准备离线示例', () => $('try-sample').onclick());
+  sampleAction.title = '填入示例资料并准备 Mock 模型';
+  toolbar.append(status, sampleAction); panes.input.append(toolbar);
   const composer = document.querySelector('.composer'), bar = document.querySelector('#task-form .submit-bar');
   const message = $('conversation-message');
   // Move existing controls rather than clone them: IDs, event handlers and values survive.
@@ -7403,7 +7406,8 @@ window.AnalysisInput = (() => {
     try { prediction = JSON.parse($('task-data').value).prediction || lastPrediction; } catch (_) { /* show invalid state */ }
     const ready = Boolean(prediction?.subject && prediction.model_version && (prediction.direction || Number.isFinite(prediction.value)) && Date.parse(prediction.valid_until) > Date.now());
     const label = ready ? '资料已准备' : prediction?.subject ? '有信息需要修正' : '填写分析资料';
-    data.textContent = label; status.textContent = ready ? '已填写 · 可随时修改，发送时会再次校验。' : prediction?.subject ? '待修正 · 请核对预测与有效期。' : '未配置 · 首次分析需要填写预测信息。';
+    data.textContent = label; status.dataset.state = ready ? 'ready' : prediction?.subject ? 'review' : 'empty';
+    status.textContent = ready ? '资料已填写，发送时会再次校验。' : prediction?.subject ? '待修正，请核对预测与有效期。' : '请填写本轮预测资料。';
     session.textContent = $('conversation-id').value ? '当前分析会话' : '新分析会话';
     window.ComposerControls?.update();
     autoSize();
@@ -18970,14 +18974,14 @@ window.ConsoleGuide = (() => {
 
 /* Pick a weekly relative-strength subject without leaving the request form. */
 window.RelativePicker = (() => {
-  const anchor = $('p-subject')?.closest('.grid-3');
+  const anchor = $('prediction-template-label')?.closest('details');
   if (!anchor) return null;
   const box = document.createElement('details'), summary = document.createElement('summary');
-  box.id = 'relative-picker'; box.className = 'advanced mt-14'; summary.textContent = '从相对强弱名单选择标的';
+  box.id = 'relative-picker'; box.className = 'advanced'; summary.textContent = '从相对强弱名单选择标的';
   const status = document.createElement('p'); status.className = 'hint'; status.setAttribute('role', 'status');
   const lists = document.createElement('div'); lists.className = 'grid-2 mt-10';
   const buy = document.createElement('div'), avoid = document.createElement('div');
-  lists.append(buy, avoid); box.append(summary, status, lists); anchor.after(box);
+  lists.append(buy, avoid); box.append(summary, status, lists); anchor.before(box);
   const percent = value => (value * 100).toFixed(1) + '%';
   function fire(id) {
     const field = $(id); field.dispatchEvent(new Event('input', {bubbles: true})); field.dispatchEvent(new Event('change', {bubbles: true}));

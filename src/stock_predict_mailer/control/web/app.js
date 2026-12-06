@@ -1100,30 +1100,33 @@ function factRow(fact, index) {
   row.dataset.index = index;
   const id = text(row, 'span', fact.id, 'fid');
   id.title = '事实编号，报告里用它引用';
-  const make = (key, type, placeholder) => {
+  const make = (key, label, type = 'text', placeholder = '') => {
+    const field = text(row, 'label', '', 'field');
+    text(field, 'span', label);
     const input = document.createElement('input');
     input.value = fact[key] ?? '';
     input.type = type;
     input.placeholder = placeholder;
     input.oninput = () => { fact[key] = input.value; syncJSON(); };
+    field.append(input);
     return input;
   };
-  row.append(make('name', 'text', '名称，如收盘价'));
-  row.append(make('value', 'text', '数值'));
-  row.append(make('unit', 'text', '单位'));
-  row.append(make('source', 'text', '来源，如行情快照'));
-  const time = make('observed_at', 'datetime-local', '');
+  make('name', '名称', 'text', '例如收盘价');
+  make('value', '数值');
+  make('unit', '单位');
+  make('source', '来源', 'text', '例如行情快照');
+  const time = make('observed_at', '观测时间', 'datetime-local');
   time.value = localInput(new Date(fact.observed_at || Date.now()));
   time.onchange = () => {
     fact.observed_at = isoFromLocal(time.value);
     fact.available_at = fact.observed_at;
     syncJSON();
   };
-  row.append(time);
   const drop = document.createElement('button');
   drop.type = 'button';
   drop.className = 'drop';
   drop.title = '删除这条事实';
+  drop.setAttribute('aria-label', '删除事实 ' + fact.id);
   drop.textContent = '×';
   drop.onclick = () => {
     facts = facts.filter(f => f !== fact);
@@ -1139,10 +1142,6 @@ function renderFacts() {
   if (!facts.length) {
     text(host, 'p', '还没有客观事实。分析会明确写出「缺少客观事实」。', 'facts-empty');
   } else {
-    const head = document.createElement('div');
-    head.className = 'fact-row fact-head';
-    for (const label of ['编号', '名称', '数值', '单位', '来源', '观测时间', '']) head.append(text(document.createElement('span'), 'span', label));
-    host.append(head);
     for (const [i, fact] of facts.entries()) host.append(factRow(fact, i));
   }
   $('fact-count').textContent = `${facts.length} 条`;

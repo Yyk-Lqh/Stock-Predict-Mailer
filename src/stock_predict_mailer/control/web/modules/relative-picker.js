@@ -1,13 +1,13 @@
 /* Pick a weekly relative-strength subject without leaving the request form. */
 window.RelativePicker = (() => {
-  const anchor = $('p-subject')?.closest('.grid-3');
+  const anchor = $('prediction-template-label')?.closest('details');
   if (!anchor) return null;
   const box = document.createElement('details'), summary = document.createElement('summary');
-  box.id = 'relative-picker'; box.className = 'advanced mt-14'; summary.textContent = '从相对强弱名单选择标的';
+  box.id = 'relative-picker'; box.className = 'advanced'; summary.textContent = '从相对强弱名单选择标的';
   const status = document.createElement('p'); status.className = 'hint'; status.setAttribute('role', 'status');
   const lists = document.createElement('div'); lists.className = 'grid-2 mt-10';
   const buy = document.createElement('div'), avoid = document.createElement('div');
-  lists.append(buy, avoid); box.append(summary, status, lists); anchor.after(box);
+  lists.append(buy, avoid); box.append(summary, status, lists); anchor.before(box);
   const percent = value => (value * 100).toFixed(1) + '%';
   function fire(id) {
     const field = $(id); field.dispatchEvent(new Event('input', {bubbles: true})); field.dispatchEvent(new Event('change', {bubbles: true}));

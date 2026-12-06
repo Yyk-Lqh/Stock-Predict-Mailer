@@ -149,7 +149,7 @@ window.knowledgeImportQA = (() => {
       (await wait(() => el('#knowledge-open-card')?.getClientRects().length && el('#knowledge-open-card'), '默认知识库')).click();
       await wait(() => el('#knowledge-documents-add').getClientRects().length, '默认库文档');
       el('#knowledge-documents-add').click();
-      await expectText('目标知识库 · 预测资料库');
+      await expectText('目标知识库 · 通用资料库');
       const custom = el('.knowledge-import-custom input');
       custom.click();
       files(el('#knowledge-create-file'), 'change', ['默认库专用.txt', 'DefaultOnlyRiskAlpha 回归专用资料。']);

@@ -31,6 +31,7 @@ from .forecast_preview import evaluate as forecast_evaluate
 from .forecast_preview import preview as forecast_preview
 from .forecast_views import detail as forecast_detail
 from .forecast_views import listing as forecast_listing
+from .knowledge_rag import generate_answer
 from .market_feed import MarketFeed
 from .memory import MEMORY_KINDS
 from .modes import LEGACY, MODES, PROFESSIONAL, STANDARD, TASK_MODE_SQL, require_mode, task_mode, with_task_mode
@@ -539,14 +540,21 @@ def make_server(root, port=8767, master_key=None, market=None):
                         self.output(kb.indexes(owner))
                     elif route == ["rebuild"] and method == "POST":
                         self.output(kb.rebuild(owner))
-                    elif route in (["search"], ["answer"]) and method == "POST":
+                    elif route in (["search"], ["answer"], ["rag"]) and method == "POST":
                         data = self.body()
                         record = data.pop("record", False) if route == ["search"] else False
+                        if route == ["rag"]:
+                            consent, model_id = data.pop("send_to_model", False), data.pop("model_id", None)
+                            if consent is not True or not isinstance(model_id, str) or not 1 <= len(model_id) <= 100:
+                                raise ServiceError("INVALID_INPUT", "请明确授权本轮发送资料并选择模型")
                         allowed = {"query", "as_of", "start_date", "stock_code", "entity", "limit", "retrieval"}
                         if set(data) - allowed or "query" not in data or type(record) is not bool:
                             raise ServiceError("INVALID_INPUT", "检索参数无效")
                         operation = kb.answer if route == ["answer"] else kb.recall if record else kb.search
-                        self.output(operation(owner, **data))
+                        found = operation(owner, **data)
+                        if route == ["rag"]:
+                            found["rag"] = asyncio.run(generate_answer(engine, found, data["query"], model_id))
+                        self.output(found)
                     elif len(route) == 2 and route[0] == "citations" and method == "GET":
                         self.output(kb.citation(owner, route[1]))
                     elif len(route) >= 2 and route[0] == "documents":

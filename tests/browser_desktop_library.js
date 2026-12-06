@@ -1,6 +1,6 @@
-/* Disposable fixture with FakeCleaner only; never use on a real workspace. */
+/* Disposable console fixture; never use on a real workspace. */
 (async () => {
-  const $ = id => document.getElementById(id), checks = [], realFetch = window.fetch, realConfirm = window.confirm;
+  const $ = id => document.getElementById(id), checks = [], realFetch = window.fetch;
   const assert = (ok, message) => { if (!ok) throw Error(message); };
   const wait = async (fn, label) => { for (let i=0;i<160;i++) { if(fn())return; await new Promise(resolve=>setTimeout(resolve,100)); } throw Error('Timeout: '+label); };
   const set = (id,value) => { $(id).value=value; $(id).dispatchEvent(new Event('input',{bubbles:true})); };
@@ -9,43 +9,22 @@
   try {
     assert(innerWidth>760,'Use desktop viewport');
     $('new-analysis').click(); await wait(()=>!$('new-analysis').disabled && $('conversation-id').value,'conversation'); previousKey=memoryKey;
-    await api('knowledge/cleaner/config','PUT',{provider:'ollama',base_url:'http://127.0.0.1:11434',model:'fixture-cleaner',version:'test-v1'});
     document.querySelector('[data-view="knowledge"]').click(); await wait(()=>!$('knowledge-body').hidden,'knowledge access');
     await upload(relation,'phase2b-v1.txt');
-    const first=await waitDocument('review');
-    await window.KnowledgeUI.filter('review');
-    assert($('knowledge-list').querySelector(`[data-document-id="${first.id}"]`),'Server review filter omitted document');
-    assert(document.querySelector('[data-knowledge-status="review"]').getAttribute('aria-pressed')==='true','Status choice not reflected');
+    const first=await waitDocument('ready');
+    await window.KnowledgeUI.filter('ready');
+    assert($('knowledge-list').querySelector(`[data-document-id="${first.id}"]`),'Server readiness filter omitted document');
+    assert(document.querySelector('[data-knowledge-status="ready"]').getAttribute('aria-pressed')==='true','Status choice not reflected');
     set('desktop-knowledge-query','not-a-matching-name');
     assert($('knowledge-list').querySelector('.document-row').hidden && !$('desktop-knowledge-no-match').hidden,'Loaded-name filter not applied');
     set('desktop-knowledge-query','');
-    checks.push('real upload queues for review; server state filter and loaded-name scope are explicit');
-
-    // Inject one invalid candidate into the UI response only; approval still uses original digest.
-    window.fetch=async(url,options)=>{
-      const response=await realFetch(url,options);
-      if(String(url).endsWith(`/documents/${first.id}/review`) && (!options?.method || options.method==='GET')) {
-        const data=await response.json(); data.extraction.candidates.push({...data.extraction.candidates[0],id:'invalid-ui-boundary',validated:false,validation_errors:['合成校验失败样本']});
-        return new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}});
-      }
-      return response;
-    };
-    await window.KnowledgeUI.open(first.id); window.fetch=realFetch;
-    const group=$('knowledge-detail').querySelector('.review-group');
-    assert(group.querySelector('input[value="invalid-ui-boundary"]').disabled,'Invalid candidate became approvable');
-    const valid=group.querySelector('input:not(:disabled)'); document.querySelector('.desktop-review-jump').click();
-    assert(document.activeElement===valid && !valid.checked,'Review shortcut must focus without approving/selecting'); valid.click();
-    assert($('desktop-review-selection').textContent.includes('已选 1 条'),'Selection summary not updated');
-    document.querySelector('.desktop-compare-toggle').click();
-    assert($('knowledge-detail').classList.contains('desktop-source-compare') && group.querySelector('details').open,'Source comparison not available');
-    window.confirm=()=>true;
-    [...group.querySelectorAll('button')].find(node=>node.textContent==='批准所选并继续处理').click();
-    await waitDocument('ready');
-    window.confirm=realConfirm;
-    checks.push('invalid candidates remain disabled; selection/source comparison and real approval publish correctly');
+    await window.KnowledgeUI.open(first.id);
+    assert(document.querySelector('.desktop-knowledge-stages [aria-current="step"]').textContent==='发布','Published stage missing');
+    assert($('knowledge-detail').textContent.includes('当前向量索引已收录 0 / 1 段'),'Lexical coverage missing');
+    checks.push('real upload publishes without review; status and loaded-name filters are explicit');
 
     await upload(relation+'\n第二版合成备注。','phase2b-v2.txt');
-    const second=await waitDocument('review');
+    const second=await waitDocument('ready', first.id);
     assert(second.id!==first.id,'Version not created');
     await window.KnowledgeUI.open(second.id);
     assert($('knowledge-detail').querySelectorAll('[data-version-id]').length>=2,'Version navigation missing');
@@ -82,10 +61,10 @@
     await useMemoryKey(previousKey); previousKey=null;
     checks.push('identity switch clears new private metadata and restores independently');
     document.body.dataset.desktopLibraryCheck=JSON.stringify({checks});
-  } finally { window.fetch=realFetch; window.confirm=realConfirm; }
-  async function waitDocument(status) {
+  } finally { window.fetch=realFetch; }
+  async function waitDocument(status, previousId) {
     let found;
-    for(let i=0;i<100;i++) { const data=await api('knowledge/documents?limit=50'); found=data.items.find(item=>item.logical===logical && item.status===status); if(found)return found; await new Promise(resolve=>setTimeout(resolve,100)); }
+    for(let i=0;i<100;i++) { const data=await api('knowledge/documents?limit=50'); found=data.items.find(item=>item.logical===logical && item.status===status && item.id!==previousId); if(found)return found; await new Promise(resolve=>setTimeout(resolve,100)); }
     throw Error('Document did not reach '+status);
   }
   async function upload(content,name) {

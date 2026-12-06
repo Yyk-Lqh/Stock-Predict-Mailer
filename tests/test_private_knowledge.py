@@ -407,6 +407,24 @@ class EmbeddingTests(unittest.TestCase):
         self.assertEqual(kb.config(owner)['active_index'], first)
         self.assertEqual(kb.search(owner, 'Old')['results'], [])
 
+    def test_active_external_compatible_index_extends_on_rag_retry(self):
+        kb, owner = self.f.kb, self.f.owner
+        current = self.f.ready('a.txt', b'Lexical source above')
+        kb.config(owner, self.cfg('openai_compatible'))
+        kb.rebuild(owner)
+        queued = kb.upload(owner, 'a.txt', b'New indexed source', META)['id']
+        EmbedServer.invalid = True
+        self.assertEqual(kb.process_one()['step'], 'indexing')
+        self.assertEqual(kb.document(owner, queued, detail=True)['vector_index']['total'], 0)
+        self.assertTrue(kb.document(owner, current)['active'])
+        EmbedServer.invalid = False
+        kb.retry(owner, queued)
+        self.assertEqual(kb.process_one()['status'], 'ready')
+        self.assertEqual(EmbedServer.requests[-1][0], '/v1/embeddings')
+        self.assertEqual(kb.document(owner, queued, detail=True)['vector_index'],
+                         {'indexed': 1, 'total': 1, 'dimension': 3})
+        self.assertEqual(kb.search(owner, 'New')['results'][0]['document_id'], queued)
+
     def test_revoking_remote_consent_stops_old_index_queries(self):
         kb, owner = self.f.kb, self.f.owner
         self.f.ready('a.txt', b'Company risk')
@@ -479,7 +497,7 @@ class HTTPTests(unittest.TestCase):
                     client.post("/api/knowledge/search", json={"query": "ordinary search"})
                     rows = client.get(history_path).json()
                     self.assertEqual(rows["total"], 1)
-                    self.assertEqual(rows["items"][0]["filters"], {**query, "limit": 1, "retrieval": "lexical"})
+                    self.assertEqual(rows["items"][0]["filters"], {**query, "limit": 1, "retrieval": "lexical", "preset": "general"})
                     self.assertEqual(rows["items"][0]["hits"], 0)
                     self.assertEqual(client.get(history_path + "?page=2").json()["items"], [])
                     self.assertEqual(client.get(history_path + "?page=0").status_code, 400)

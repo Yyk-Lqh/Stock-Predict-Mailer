@@ -19,11 +19,15 @@ from stock_predict_mailer.private_knowledge.cleaner import (
     extract,
     validate_candidate,
 )
+from stock_predict_mailer.private_knowledge.parsing import clean, parse
+from stock_predict_mailer.private_knowledge.service import packed
 from test_private_knowledge import META, Fixture
 
 RELATION = '自2026年1月1日起，乙公司是甲公司的供应商。'
 EVENT = '2026年10月3日，乙公司发生停产事件。'
 METRIC = '甲公司2026年第三季度营业收入为12.30亿元。'
+OLD_CONFIG = {'provider': 'ollama', 'base_url': 'http://127.0.0.1:11434',
+              'model': 'fixture-cleaner', 'version': 'test-v1'}
 
 
 def candidate(text, *, kind='relation', subject='甲公司', predicate='供应商', object='乙公司', **overrides):
@@ -42,41 +46,35 @@ class FakeCleaner:
         return copy.deepcopy(self.proposals)
 
 
+def legacy_checkpoint(kb, owner, filename, content, adapter, *, logical=None):
+    did = kb.upload(owner, filename, content.encode(), META, logical)['id']
+    parsed = parse(filename, content.encode())
+    draft = clean(parsed, 1600)
+    state = extract(adapter, cleaner_config(OLD_CONFIG), draft, META, lambda _: None, lambda: None)
+    with kb.db() as con:
+        con.execute("""UPDATE documents SET status='review',step='extracted',parsed=?,draft=?,extraction=?
+                       WHERE owner=? AND id=?""", (packed(parsed), packed(draft), packed(state), owner, did))
+    return did
+
+
 class CleaningTests(unittest.TestCase):
     def setUp(self):
         self.f = Fixture()
         self.addCleanup(self.f.close)
         self.kb, self.owner = self.f.kb, self.f.owner
         self.fake = FakeCleaner([candidate(RELATION, valid_from='2026-01-01')])
-        self.kb.cleaner = self.fake
-        self.cfg = {'provider': 'ollama', 'base_url': 'http://127.0.0.1:11434', 'model': 'fixture-cleaner', 'version': 'test-v1'}
-        self.kb.cleaning_config(self.owner, self.cfg)
+        self.cfg = OLD_CONFIG
 
     def pending_review(self, text=RELATION, filename='announcement.txt'):
-        did = self.kb.upload(self.owner, filename, text.encode(), META)['id']
-        result = self.kb.process_one()
-        self.assertEqual(result['status'], 'review', result)
-        return did
+        return legacy_checkpoint(self.kb, self.owner, filename, text, self.fake)
 
     def approve(self, did, ids=None):
         review = self.kb.review(self.owner, did)
         approved = ids if ids is not None else [c['id'] for c in review['extraction']['candidates'] if c['validated']]
         return self.kb.review(self.owner, did, 'approve', review['digest'], approved)
 
-    def test_disabled_by_default_and_independent_config(self):
-        self.assertEqual(self.kb.cleaning_config(self.f.other)['provider'], 'none')
-        self.assertEqual(self.kb.config(self.owner)['provider'], 'none')
-        self.assertEqual(self.f.store.settings()['limits']['max_subagents'], 3)
-        self.kb.cleaning_config(self.owner, {**self.cfg, 'api_key': 'cleaner-fixture-key'})
-        self.assertNotIn('cleaner-fixture-key', json.dumps(self.kb.cleaning_config(self.owner)))
-        self.assertNotIn(b'cleaner-fixture-key', (self.kb.root / 'knowledge.sqlite3').read_bytes())
-        self.kb.cleaning_config(self.owner, {**self.cfg, 'base_url': 'http://127.0.0.1:12345'})
-        self.assertFalse(self.kb.cleaning_config(self.owner)['has_secret'])
-
     def test_review_is_required_before_old_version_switch(self):
-        self.kb.cleaning_config(self.owner, {})
         old = self.f.ready('announcement.txt', '旧的甲公司资料'.encode())
-        self.kb.cleaning_config(self.owner, self.cfg)
         did = self.pending_review()
         self.assertTrue(self.kb.document(self.owner, old)['active'])
         self.assertFalse(self.kb.document(self.owner, did)['active'])
@@ -135,53 +133,57 @@ class CleaningTests(unittest.TestCase):
             self.kb.review(self.owner, did, 'approve', 'stale', [])
         self.kb.review(self.owner, did, 'reject', review['digest'], [])
         self.assertEqual(self.kb.document(self.owner, did)['status'], 'rejected')
-        self.kb.reextract(self.owner, did)
-        self.assertEqual(self.kb.process_one()['status'], 'review')
+        with self.assertRaises(ServiceError) as err:
+            self.kb.requeue_for_rag(self.f.other, did)
+        self.assertEqual(err.exception.code, 'NOT_FOUND')
+        self.assertIsNone(self.kb.process_one())
+        self.assertEqual(self.kb.requeue_for_rag(self.owner, did)['status'], 'pending')
+        self.assertEqual(self.kb.process_one()['status'], 'ready')
+        history = self.kb.review(self.owner, did)
+        self.assertEqual(history['review']['decision'], 'reject')
+        self.assertEqual(history['extraction'], review['extraction'])
+        self.assertFalse(self.kb.search(self.owner, '甲公司')['relations'])
+        self.assertEqual(self.fake.calls, 1)
         self.kb.delete(self.owner, did)
         with self.assertRaises(ServiceError):
             self.kb.review(self.owner, did)
         with self.kb.db() as con:
             self.assertEqual(con.execute('SELECT count(*) FROM review_audit WHERE doc=?', (did,)).fetchone()[0], 0)
 
-    def test_failed_model_and_retry_do_not_publish(self):
-        did = self.kb.upload(self.owner, 'retry.txt', RELATION.encode(), META)['id']
-        with patch.object(self.fake, 'generate', side_effect=ServiceError('CLEANER_UNAVAILABLE', 'private marker')):
-            self.assertEqual(self.kb.process_one()['status'], 'failed')
+    def test_failed_legacy_extraction_retries_from_chunks(self):
+        did = self.pending_review(filename='retry.txt')
+        with self.kb.db() as con:
+            con.execute("UPDATE documents SET status='failed',step='extracting',error='CLEANER_UNAVAILABLE' WHERE id=?", (did,))
         self.assertEqual(self.kb.document(self.owner, did)['step'], 'extracting')
         self.assertEqual(self.kb.search(self.owner, '甲公司')['results'], [])
         self.kb.retry(self.owner, did)
         with patch('stock_predict_mailer.private_knowledge.service.parse', side_effect=AssertionError('must resume')):
-            self.assertEqual(self.kb.process_one()['status'], 'review')
-        self.assertEqual(self.kb.review(self.owner, did)['extraction']['calls'], 2)
-
-    def test_changed_config_requires_explicit_reset(self):
-        did = self.kb.upload(self.owner, 'retry.txt', RELATION.encode(), META)['id']
-        with patch.object(self.fake, 'generate', side_effect=TimeoutError()):
-            self.kb.process_one()
-        self.kb.cleaning_config(self.owner, {**self.cfg, 'model': 'new-version'})
-        self.kb.retry(self.owner, did)
-        self.assertEqual(self.kb.process_one()['error'], 'CLEANER_CONFIG_CHANGED')
-        self.kb.reextract(self.owner, did)
-        self.assertEqual(self.kb.process_one()['status'], 'review')
+            self.assertEqual(self.kb.process_one()['status'], 'ready')
+        self.assertEqual(self.kb.review(self.owner, did)['extraction']['calls'], 1)
 
     def test_completed_batches_survive_failure_and_call_budget(self):
-        self.kb.cleaning_config(self.owner, {**self.cfg, 'max_input_chars': 2000, 'max_calls': 3})
+        cfg = cleaner_config({**self.cfg, 'max_input_chars': 2000, 'max_calls': 3})
         text = '\n'.join('甲' * 1450 + str(i) for i in range(3))
-        did = self.kb.upload(self.owner, 'long.txt', text.encode(), META)['id']
+        draft = clean(parse('long.txt', text.encode()), 1600)
+        checkpoints = []
         values = [[], ServiceError('CLEANER_UNAVAILABLE', 'failure'), [], []]
         with patch.object(self.fake, 'generate', side_effect=values) as call:
-            self.assertEqual(self.kb.process_one()['status'], 'failed')
-            self.kb.retry(self.owner, did)
-            self.assertEqual(self.kb.process_one()['error'], 'CLEANER_LIMIT')
+            for code in ('CLEANER_UNAVAILABLE', 'CLEANER_LIMIT'):
+                with self.assertRaises(ServiceError) as err:
+                    extract(self.fake, cfg, draft, META, checkpoints.append, lambda: None,
+                            checkpoints[-1] if checkpoints else None)
+                self.assertEqual(err.exception.code, code)
             self.assertEqual(call.call_count, 3)
-        state = self.kb.review(self.owner, did)['extraction']
+        state = checkpoints[-1]
         self.assertEqual(state['completed'], 2)
         self.assertEqual(state['calls'], 3)
 
     def test_budget_and_external_consent_prevent_requests(self):
-        self.kb.cleaning_config(self.owner, {**self.cfg, 'budget_usd': 0.0, 'input_usd_per_million': 1.0})
-        self.kb.upload(self.owner, 'budget.txt', RELATION.encode(), META)
-        self.assertEqual(self.kb.process_one()['error'], 'CLEANER_BUDGET')
+        cfg = cleaner_config({**self.cfg, 'budget_usd': 0.0, 'input_usd_per_million': 1.0})
+        with self.assertRaises(ServiceError) as err:
+            extract(self.fake, cfg, clean(parse('budget.txt', RELATION.encode()), 1600), META,
+                    lambda _: None, lambda: None)
+        self.assertEqual(err.exception.code, 'CLEANER_BUDGET')
         self.assertEqual(self.fake.calls, 0)
         remote = {**self.cfg, 'base_url': 'https://external.example', 'allow_external': False}
         # The actual adapter must block remote content before opening the connection.
@@ -302,7 +304,6 @@ class ReviewHTTPTests(unittest.TestCase):
     def test_review_and_config_api_private_key_and_csrf(self):
         f = Fixture()
         server = make_server(f.root, 0, f.key)
-        server.engine.knowledge.cleaner = FakeCleaner([candidate(RELATION, valid_from='2026-01-01')])
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -310,16 +311,27 @@ class ReviewHTTPTests(unittest.TestCase):
                 client.get('/')
                 client.headers['X-CSRF-Token'] = client.get('/api/session').json()['csrf_token']
                 client.headers['X-Memory-Key'] = f.access['key']
-                config = {'provider': 'ollama', 'base_url': 'http://127.0.0.1:11434', 'model': 'fixture'}
-                self.assertEqual(client.put('/api/knowledge/cleaner/config', json=config).status_code, 200)
-                doc = server.engine.knowledge.upload(f.owner, 'a.txt', RELATION.encode(), META)
-                server.engine.knowledge.process_one()
-                route = '/api/knowledge/documents/' + doc['id'] + '/review'
+                self.assertEqual(client.get('/api/knowledge/cleaner/config').json(), {'provider': 'none', 'retired': True})
+                self.assertEqual(client.put('/api/knowledge/cleaner/config', json=OLD_CONFIG).json()['error']['code'],
+                                 'CLEANER_RETIRED')
+                self.assertEqual(client.post('/api/knowledge/cleaner/test', json={}).json()['error']['code'],
+                                 'CLEANER_RETIRED')
+                fake = FakeCleaner([candidate(RELATION, valid_from='2026-01-01')])
+                did = legacy_checkpoint(server.engine.knowledge, f.owner, 'a.txt', RELATION, fake)
+                route = f'/api/knowledge/documents/{did}/review'
+                retired = f'/api/knowledge/documents/{did}/reextract'
+                requeue = f'/api/knowledge/documents/{did}/rag-requeue'
+                self.assertEqual(client.post(retired, json={}).json()['error']['code'], 'CLEANER_RETIRED')
                 review = client.get(route).json()
+                self.assertEqual(review['status'], 'review')
                 ids = [c['id'] for c in review['extraction']['candidates']]
                 client.headers['X-Memory-Key'] = f.memory.create_owner()['key']
                 self.assertEqual(client.get(route).status_code, 404)
+                self.assertEqual(client.post(requeue, json={}).status_code, 404)
                 client.headers['X-Memory-Key'] = f.access['key']
+                csrf = client.headers.pop('X-CSRF-Token')
+                self.assertEqual(client.post(requeue, json={}).status_code, 403)
+                client.headers['X-CSRF-Token'] = csrf
                 request = {'decision': 'approve', 'digest': review['digest'], 'approved_ids': ids}
                 self.assertEqual(client.post(route, json=request).status_code, 200)
                 self.assertEqual(server.engine.knowledge.process_one()['status'], 'ready')
@@ -328,3 +340,21 @@ class ReviewHTTPTests(unittest.TestCase):
             server.server_close()
             thread.join()
             f.close()
+
+
+class RagIngestionTests(unittest.TestCase):
+    def test_new_import_ignores_old_cleaner_and_reports_vector_coverage(self):
+        f = Fixture()
+        self.addCleanup(f.close)
+        kb, owner = f.kb, f.owner
+        did = kb.upload(owner, 'new-rag.txt', RELATION.encode(), META)['id']
+        with kb.db() as con:
+            old_config = cleaner_config({'provider': 'ollama', 'base_url': 'http://127.0.0.1:11434',
+                                         'model': 'retired-cleaner'})
+            con.execute('UPDATE owners SET cleaner_config=? WHERE owner=?', (kb.seal(old_config), owner))
+        with patch.object(CleanerAdapter, 'generate', side_effect=AssertionError('cleaner must be retired')) as generate:
+            self.assertEqual(kb.process_one()['status'], 'ready')
+        generate.assert_not_called()
+        detail = kb.document(owner, did, detail=True)
+        self.assertEqual(detail['vector_index'], {'indexed': 0, 'total': 1, 'dimension': None})
+        self.assertEqual(kb.search(owner, '供应商')['results'][0]['document_id'], did)

@@ -1,4 +1,4 @@
-"""Opt-in semantic extraction: model proposals never publish facts directly."""
+"""Legacy cleaner protocol and validation, retained for historical compatibility tests."""
 from __future__ import annotations
 
 import hashlib

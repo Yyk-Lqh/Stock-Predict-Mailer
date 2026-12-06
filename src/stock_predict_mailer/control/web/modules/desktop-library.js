@@ -38,7 +38,7 @@ window.DesktopLibrary = (() => {
       node.setAttribute('aria-pressed', String(status === window.KnowledgeUI.filterStatus()));
     }
     const worker = queueView?.worker;
-    $('desktop-knowledge-worker').textContent = queueStale ? '队列暂未更新，以下计数为上次读取结果。' : !worker ? '正在读取当前私有空间的队列状态…' : worker.online ? `清洗进程在线${worker.state === 'busy' ? ' · 正在处理' : ' · 空闲'}` : '清洗进程未在线；上传和批准后仍需等待处理。';
+    $('desktop-knowledge-worker').textContent = queueStale ? '队列暂未更新，以下计数为上次读取结果。' : !worker ? '正在读取当前私有空间的队列状态…' : worker.online ? `入库进程在线${worker.state === 'busy' ? ' · 正在处理' : ' · 空闲'}` : '入库进程未在线，排队资料将在进程启动后处理。';
     applyName();
   }
   function reviewCount() {
@@ -67,11 +67,19 @@ window.DesktopLibrary = (() => {
       review.scrollIntoView({block:'start',behavior:'smooth'});
     }, 'btn primary desktop-review-jump'));
     top.append(actions, make('p', `${states[item.status] || item.status} · ${item.active ? '当前活动版本，检索仍受截止日期控制' : '非活动版本，不代表当前检索版本'}`, 'hint'));
-    const stages = [['received','接收'],['parsed','解析'],['chunked','切分'],['extracted','提取'],['reviewed','审阅'],['published','发布']];
+    const stages = [['received','接收'],['parsed','解析'],['chunked','切分'],['indexing','建立索引'],['indexed','发布']];
+    const legacy = ['review', 'rejected'].includes(item.status);
+    const step = legacy || ['extracting','extracted','reviewed'].includes(item.step) ? 'chunked' : item.step;
     const list = make('ol', null, 'desktop-knowledge-stages');
-    const step = item.status === 'review' ? 'reviewed' : item.step;
-    for (const [key, label] of stages) { const node = make('li', label); if (key === step) node.setAttribute('aria-current', 'step'); list.append(node); }
-    top.append(list, make('p', item.status === 'failed' ? `处理失败；最后记录在「${stages.find(([key]) => key === item.step)?.[1] || item.step}」阶段。` : '资料处理与发布分开进行；待审阅版本需要先核对候选。', 'hint'));
+    if (item.step !== 'attachment') {
+      for (const [key, label] of stages) { const node = make('li', label); if (key === step) node.setAttribute('aria-current', 'step'); list.append(node); }
+      top.append(list);
+    }
+    if (legacy) top.append(make('p', '这份资料停在旧流程。可按 RAG 重新入队，处理成功后自动发布。', 'hint'));
+    if (item.status === 'failed') {
+      const label = stages.find(([key]) => key === step)?.[1] || step;
+      top.append(make('p', `处理失败 · 最近阶段「${label}」。查看下方原因后可重试处理。`, 'hint'));
+    }
     if (versions.length > 1) {
       const nav = make('details', null, 'desktop-version-navigation'); nav.open = true; nav.append(make('summary', `切换资料版本 · ${versions.length} 个`));
       for (const version of versions) {

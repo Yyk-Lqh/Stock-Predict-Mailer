@@ -84,7 +84,7 @@ window.KnowledgeImport = (() => {
     draft.reading=Promise.allSettled([call(draft,'import/options','GET',undefined,library),call(draft,'sources')])
       .then(([rules,connections])=>{
         if(rules.status==='fulfilled'&&(draft.target||'default')===library){
-          draft.rules={...rules.value,cleaner:draft.target?rules.value.cleaner:'none'};
+          draft.rules=rules.value;
           draft.settingsError='';
         }
         else if(rules.status==='rejected')draft.settingsError=rules.reason.message;
@@ -141,8 +141,7 @@ window.KnowledgeImport = (() => {
       text(main,'p','暂未读取目标库设置 · '+draft.settingsError,'error-text');
       main.append(button('重试读取设置',()=>settings(draft)));
     }
-    const cleaner={none:'规则清洗与去重'}[draft.rules?.cleaner]||'规则清洗、配置的模型抽取与审阅';
-    text(main,'p',`通用分段 · 默认 ${draft.rules?.chunk_size||1600} 字符 · ${cleaner}`,'hint');
+    text(main,'p',`RAG 入库 · 默认每段最多 ${draft.rules?.chunk_size||1600} 字符`,'hint');
     const size=mk('input');size.type='number';size.min='400';size.max='4000';size.step='1';size.value=entry.size;
     label(main,'本次最大分段长度（字符）',size);
     size.oninput=()=>{entry.size=Number(size.value);persist(draft);};

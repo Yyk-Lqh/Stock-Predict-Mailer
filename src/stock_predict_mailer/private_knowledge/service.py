@@ -14,7 +14,6 @@ from pathlib import Path
 from ..agent_service.contracts import ServiceError, utcnow
 from ..core import atomic_write
 from .aliases import expand
-from .cleaner import CleanerAdapter, cleaner_config, extract, fingerprint
 from .embedding import EmbeddingAdapter, configuration, endpoint_base
 from .parsing import FORMATS, clean, parse
 
@@ -111,7 +110,7 @@ def entity_anchors(query, entity, stock_code, registry, stocks):
 
 
 STATES = ("pending", "processing", "ready", "review", "failed", "rejected", "deleting")
-PROFILE = {"name": "预测资料库", "description": "", "icon": "library", "top_k": 8, "retrieval": "auto"}
+PROFILE = {"name": "通用资料库", "description": "", "icon": "library", "top_k": 8, "retrieval": "auto"}
 RETRIEVAL_MODES = ("auto", "lexical")
 RECALL_HISTORY_LIMIT = 100
 # A worker beats at least every ten seconds while idle; ninety seconds of silence
@@ -133,11 +132,10 @@ ERRORS = {"PARSE_OR_IMPORT_FAILED": "文件解析或导入失败，请检查格�
 
 
 class Knowledge:
-    def __init__(self, store, adapter=None, cleaner_adapter=None):
+    def __init__(self, store, adapter=None):
         self.store, self.root = store, store.root / "private-knowledge"
         self.root.mkdir(parents=True, exist_ok=True)
         self.adapter = adapter or EmbeddingAdapter()
-        self.cleaner = cleaner_adapter or CleanerAdapter()
         with self.db() as con:
             con.executescript("""
                 CREATE TABLE IF NOT EXISTS owners (owner TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0, config BLOB);
@@ -340,42 +338,6 @@ class Knowledge:
         vectors = self.adapter.embed(cfg, ["股票风险与营业收入", "供应链事件"])
         return {"status": "ok", "dimension": len(vectors[0]), "model": cfg["model"], "version": cfg["version"]}
 
-    def cleaning_config(self, owner, raw=None, *, private=False):
-        self.ensure(owner)
-        with self.db() as con:
-            row = con.execute("SELECT cleaner_config FROM owners WHERE owner=?", (owner,)).fetchone()
-            cfg = self.opened(row[0]) if row[0] else cleaner_config({})
-            if raw is not None:
-                if not isinstance(raw, dict):
-                    raise ServiceError("INVALID_CONFIG", "清洗配置须为对象")
-                clear = raw.get("clear_secret", False)
-                if type(clear) is not bool:
-                    raise ServiceError("INVALID_CONFIG", "clear_secret 须为布尔值")
-                body = {k: v for k, v in raw.items() if k != "clear_secret"}
-                same = body.get("provider") == cfg["provider"] and body.get("base_url") == cfg["base_url"]
-                body["api_key"] = "" if clear else body.get("api_key") or (cfg["api_key"] if same else "")
-                cfg = cleaner_config(body)
-                con.execute("UPDATE owners SET cleaner_config=? WHERE owner=?", (self.seal(cfg), owner))
-        if private:
-            return cfg
-        return {**{k: v for k, v in cfg.items() if k != "api_key"}, "has_secret": bool(cfg["api_key"]),
-                "fingerprint": fingerprint(cfg), "review_policy": "all_model_candidates"}
-
-    def authorize_cleaner(self, owner, cfg):
-        current = self.cleaning_config(owner, private=True)
-        if fingerprint(current) != fingerprint(cfg):
-            raise ServiceError("CLEANER_CONFIG_CHANGED", "清洗配置或外发授权已改变，请重置提取步骤")
-        configuration({k: cfg[k] for k in ("provider", "base_url", "model", "version", "api_key", "allow_external", "timeout_seconds")})
-
-    def test_cleaner(self, owner):
-        cfg = self.cleaning_config(owner, private=True)
-        if cfg["provider"] == "none":
-            return {"status": "disabled"}
-        draft = {"chunks": [{"text": "测试公司没有可核实资料。", "fields": {}, "location": {"line": 1}}]}
-        state = extract(self.cleaner, cfg, draft, {}, lambda _: None, lambda: self.authorize_cleaner(owner, cfg))
-        return {"status": "ok", "model": cfg["model"], "version": cfg["version"],
-                "candidates": len(state["candidates"]), "message": "连接与结构化输出通过，不代表提取准确率"}
-
     def review_digest(self, row):
         return hashlib.sha256(packed([row["hash"], row["metadata"], row["draft"], row["extraction"]]).encode()).hexdigest()
 
@@ -403,14 +365,14 @@ class Knowledge:
             return {"id": did, "digest": current_digest, "extraction": state, "review": audit if decision is not None else json.loads(row["review"]) if row["review"] else None,
                     "status": row["status"] if decision is None else "pending" if decision == "approve" else "rejected"}
 
-    def reextract(self, owner, did):
-        self.ensure(owner)
+    def requeue_for_rag(self, owner, did):
         with self.db() as con:
             con.execute("BEGIN IMMEDIATE")
             row = self._row(con, owner, did)
             if row["active"] or row["status"] not in ("failed", "review", "rejected"):
-                raise ServiceError("INVALID_STATE", "仅未发布的失败或复核版本可重置提取")
-            con.execute("UPDATE documents SET status='pending',step='chunked',extraction=NULL,review=NULL,error=NULL WHERE id=? AND owner=?", (did, owner))
+                raise ServiceError("INVALID_STATE", "仅未发布的失败、待审阅或已拒绝版本可重新入队")
+            step = "chunked" if row["draft"] else "parsed" if row["parsed"] else "received"
+            con.execute("UPDATE documents SET status='pending',step=?,error=NULL WHERE id=? AND owner=?", (step, did, owner))
         return self.document(owner, did)
 
     def metadata(self, value):
@@ -456,7 +418,7 @@ class Knowledge:
         image = suffix in (".png", ".jpg", ".jpeg", ".webp")
         if (not isinstance(filename, str) or Path(filename).name != filename or "/" in filename or "\\" in filename
                 or len(filename) > 200 or not (suffix in FORMATS or image)):
-            raise ServiceError("FORMAT_UNSUPPORTED", "支持 PDF/DOCX/TXT/MD/CSV/XLSX/JSON/PNG/JPEG/WebP，不接受路径")
+            raise ServiceError("FORMAT_UNSUPPORTED", "请选择受支持的知识库文档或图像附件，仅传文件名")
         if not isinstance(raw, bytes) or not 1 <= len(raw) <= 10 * 1024 * 1024:
             raise ServiceError("FILE_LIMIT", "原文件须为 1 字节至 10 MiB")
         if image:
@@ -481,8 +443,10 @@ class Knowledge:
                 latest = con.execute(
                     "SELECT id,hash,metadata FROM documents WHERE owner=? AND logical=? ORDER BY uploaded DESC,id DESC LIMIT 1",
                     (owner, logical)).fetchone()
-                if latest and latest["hash"] == fingerprint and json.loads(latest["metadata"]).get("chunk_size", 1600) == chunk_size:
-                    row = latest
+                if latest and latest["hash"] == fingerprint:
+                    previous = json.loads(latest["metadata"])
+                    if previous.get("chunk_size", 1600) == chunk_size and set(previous.get("topics", [])) == set(meta["topics"]):
+                        row = latest
             if row is None:
                 row = con.execute("SELECT id FROM documents WHERE owner=? AND logical=? AND hash=? AND metadata=?",
                                   (owner, logical, fingerprint, packed(meta))).fetchone()
@@ -519,10 +483,19 @@ class Knowledge:
     def document(self, owner, did, detail=False):
         self.ensure(owner)
         with self.db() as con:
+            if detail:
+                con.execute("BEGIN")
             row = dict(self._row(con, owner, did))
             result = self._summary(row, detail)
             if detail:
                 chunks = [json.loads(r[0]) for r in con.execute("SELECT body FROM chunks WHERE doc=? AND owner=? ORDER BY ordinal", (did, owner))]
+                generation = con.execute("SELECT id,dimension FROM generations WHERE owner=? AND status='active'",
+                                         (owner,)).fetchone()
+                indexed = con.execute("""SELECT COUNT(*) FROM chunks c JOIN vectors v
+                    ON v.generation=? AND v.chunk=c.id WHERE c.doc=? AND c.owner=?""",
+                                      (generation["id"], did, owner)).fetchone()[0] if generation else 0
+                result["vector_index"] = {"indexed": indexed, "total": len(chunks),
+                                          "dimension": generation["dimension"] if indexed else None}
                 if not chunks and row["draft"]:
                     chunks = json.loads(row["draft"]).get("chunks", [])
                 result["chunks"] = chunks
@@ -630,29 +603,21 @@ class Knowledge:
             if not draft["chunks"]:
                 raise ServiceError("REVIEW_REQUIRED", "清洗后没有有效内容")
             self._checkpoint(owner, did, "chunked", "draft", draft)
-            cfg = self.cleaning_config(owner, private=True)
-            state = json.loads(item["extraction"]) if item["extraction"] else None
             reviewed = json.loads(item["review"]) if item["review"] else None
-            if not reviewed and (cfg["provider"] != "none" or state):
-                state = extract(self.cleaner, cfg, draft, json.loads(item["metadata"]),
-                                lambda value: self._checkpoint(owner, did, "extracting", "extraction", value),
-                                lambda: self.authorize_cleaner(owner, cfg), state)
-                self.authorize_cleaner(owner, cfg)
-                with self.db() as con:
-                    self._row(con, owner, did)
-                    con.execute("UPDATE documents SET status='review',step='extracted' WHERE id=? AND owner=?", (did, owner))
-                return self.document(owner, did)
-            if reviewed:
+            # Finish approvals written by older consoles without asking a model to extract anything.
+            if reviewed and reviewed["decision"] == "approve":
                 with self.db() as con:
                     row = self._row(con, owner, did)
-                    if reviewed["decision"] != "approve" or self.review_digest(row) != reviewed["digest"]:
+                    if not row["extraction"] or self.review_digest(row) != reviewed["digest"]:
                         raise ServiceError("REVIEW_CHANGED", "审批证据不一致，不能发布")
+                    state = json.loads(row["extraction"])
                 approved = {c["id"] for c in state["candidates"] if c["validated"]} & set(reviewed["approved_ids"])
                 for ordinal, chunk in enumerate(draft["chunks"]):
                     chunk["semantic_reviewed"] = True
                     chunk["extractions"] = [c for c in state["candidates"] if c["id"] in approved and c["chunk"] == ordinal]
             with self.db() as con:
                 active = con.execute("SELECT * FROM generations WHERE owner=? AND status='active'", (owner,)).fetchone()
+                con.execute("UPDATE documents SET step='indexing' WHERE id=? AND owner=?", (did, owner))
             def authorize_import():
                 with self.db() as con:
                     self._row(con, owner, did)
@@ -675,7 +640,8 @@ class Knowledge:
                     chunk["entities"] = {k: chunk["fields"][k] for k in ("company", "industry", "subject", "object", "event", "person") if k in chunk["fields"]}
                     cid = con.execute("INSERT INTO chunks(doc,owner,ordinal,body) VALUES (?,?,?,?)",
                                       (did, owner, ordinal, packed(chunk))).lastrowid
-                    con.execute("INSERT INTO chunk_fts(rowid,terms) VALUES (?,?)", (cid, " ".join(terms(chunk["text"] + " " + row["metadata"]))))
+                    index_text = " ".join((chunk.get("heading", ""), chunk["text"], row["metadata"]))
+                    con.execute("INSERT INTO chunk_fts(rowid,terms) VALUES (?,?)", (cid, " ".join(terms(index_text))))
                     if vectors:
                         con.execute("INSERT INTO vectors VALUES (?,?,?)", (active["id"], cid, packed(vectors[ordinal])))
                     self._relations(con, owner, did, cid, chunk, json.loads(row["metadata"]))
@@ -719,7 +685,9 @@ class Knowledge:
         for start in range(0, len(chunks), 16):
             if authorize:
                 authorize()
-            vectors.extend(self.adapter.embed(cfg, [packed(c["fields"]) + "\n" + c["text"] for c in chunks[start:start + 16]]))
+            batch = chunks[start:start + 16]
+            vectors.extend(self.adapter.embed(cfg, ["\n".join(filter(None, (packed(c["fields"]), c.get("heading"), c["text"])))
+                                                     for c in batch]))
         if vectors and len({len(v) for v in vectors}) != 1:
             raise ServiceError("EMBEDDING_DIMENSION", "批次间向量维度不一致")
         return vectors
@@ -885,20 +853,32 @@ class Knowledge:
         # Deletion does not reactivate older versions.
         return {"status": "deleted", "id": did}
 
-    def search(self, owner, query, *, as_of=None, start_date=None, stock_code=None, entity=None, limit=8, domains=None, retrieval="auto"):
+    def search(self, owner, query, *, as_of=None, start_date=None, stock_code=None, entity=None, limit=8, domains=None,
+               retrieval="auto", preset="stock", document_format=None, topic=None):
         self.ensure(owner)
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 4000 or type(limit) is not int or not 1 <= limit <= 20:
             raise ServiceError("INVALID_INPUT", "查询须非空且 limit 为 1–20")
         if retrieval not in RETRIEVAL_MODES:
             raise ServiceError("INVALID_INPUT", "检索方式无效")
+        if preset not in ("general", "stock"):
+            raise ServiceError("INVALID_INPUT", "检索场景须为 general 或 stock")
+        stock = preset == "stock"
+        if document_format is not None and (not isinstance(document_format, str) or "." + document_format not in FORMATS):
+            raise ServiceError("INVALID_INPUT", "文件格式筛选无效")
+        if document_format == "htm":
+            document_format = "html"
+        if topic is not None and (not isinstance(topic, str) or not 1 <= len(topic.strip()) <= 100):
+            raise ServiceError("INVALID_INPUT", "主题标签须为 1–100 字符")
+        topic_key = topic.strip().casefold() if topic else None
         as_of = day(as_of or utcnow().date().isoformat())
         start_date = day(start_date) if start_date else None
         # 空列表代表「什么都不许读」，与 None（不限制）必须区分开。
         allowed_domains = domain_scope(domains)
-        if stock_code is not None and (not isinstance(stock_code, str) or not stock_codes(stock_code, explicit=True)):
-            raise ServiceError("INVALID_INPUT", "股票代码无效")
+        if stock_code is not None and (not stock or not isinstance(stock_code, str) or not stock_codes(stock_code, explicit=True)):
+            raise ServiceError("INVALID_INPUT", "股票代码只适用于股票研究，且须填写有效代码")
         if entity is not None and (not isinstance(entity, str) or len(entity) > 200):
             raise ServiceError("INVALID_INPUT", "实体参数无效")
+        entity_key = flat(entity) if entity and not stock else None
         with self.db() as con:
             con.execute("BEGIN")
             versions = con.execute("SELECT id,logical,metadata,uploaded FROM documents WHERE owner=? AND status='ready' AND logical IN (SELECT logical FROM documents WHERE owner=? AND active=1)", (owner, owner)).fetchall()
@@ -911,43 +891,56 @@ class Knowledge:
                 if meta["available_date"] > as_of or (meta["document_date"] and meta["document_date"] > as_of):
                     continue
                 # 主体注册表只由当前可读的版本构成：锚点指向读不到的资料，等于把人引向 403。
-                for name in meta["companies"]:
-                    registry.setdefault(name, set()).add(version["logical"])
-                for code in meta["stock_codes"]:
-                    stocks.setdefault(code, set()).add(version["logical"])
+                if stock:
+                    for name in meta["companies"]:
+                        registry.setdefault(name, set()).add(version["logical"])
+                    for code in meta["stock_codes"]:
+                        stocks.setdefault(code, set()).add(version["logical"])
                 key = (meta["available_date"], version["uploaded"], version["id"])
                 if version["logical"] not in selected or key > selected[version["logical"]][0]:
                     selected[version["logical"]] = (key, version["id"])
             selected_ids = {v[1] for v in selected.values()}
             rows = con.execute("SELECT c.id,c.doc,c.ordinal,c.body,d.filename,d.metadata,d.hash,d.logical FROM chunks c JOIN documents d ON d.id=c.doc WHERE c.owner=? AND d.owner=?", (owner, owner)).fetchall()
             rows = [r for r in rows if r["doc"] in selected_ids]
-            anchors = entity_anchors(query, entity, stock_code, registry, stocks)
+            anchors = entity_anchors(query, entity, stock_code, registry, stocks) if stock else []
             anchor_names = {item["value"] for item in anchors}
             # 锚点落在槽位上，再映射回本次真正可读的那个版本：否则锚点会指向旧版本。
             anchor_docs = {selected[slot][1] for item in anchors for slot in item["slots"] if slot in selected}
-            relations = [dict(r) for r in con.execute("SELECT r.* FROM relations r JOIN documents d ON r.doc=d.id WHERE r.owner=? AND d.owner=?", (owner, owner)) if r["doc"] in selected_ids]
+            relations = [dict(r) for r in con.execute("SELECT r.* FROM relations r JOIN documents d ON r.doc=d.id WHERE r.owner=? AND d.owner=?", (owner, owner)) if r["doc"] in selected_ids] if stock else []
             active = (con.execute("SELECT * FROM generations WHERE owner=? AND status='active'", (owner,)).fetchone()
                       if retrieval == "auto" else None)
-            vecs = {r[0]: json.loads(r[1]) for r in con.execute("SELECT chunk,vector FROM vectors WHERE generation=?", (active["id"],))} if active else {}
             eligible = []
             for row in rows:
+                file_format = Path(row["filename"]).suffix.lower().removeprefix(".")
+                if file_format == "htm":
+                    file_format = "html"
+                if document_format and file_format != document_format:
+                    continue
                 meta = json.loads(row["metadata"])
+                if topic_key and not any(tag.casefold() == topic_key for tag in meta.get("topics", [])):
+                    continue
                 if meta["available_date"] > as_of or (meta["document_date"] and meta["document_date"] > as_of):
                     continue
                 if start_date and (not meta["document_date"] or meta["document_date"] < start_date):
                     continue
                 chunk = json.loads(row["body"])
+                if entity_key and not any(entity_key in flat(value) for value in (chunk["text"], *meta["companies"])):
+                    continue
                 if chunk.get("data_date") and (chunk["data_date"] > as_of or (start_date and chunk["data_date"] < start_date)):
                     continue
                 if stock_code and not set(stock_codes(stock_code, explicit=True)) & set(meta["stock_codes"] + chunk.get("stock_codes", [])):
                     continue
-                eligible.append({**dict(row), **chunk, "metadata": meta, "anchored": row["doc"] in anchor_docs})
+                eligible.append({**dict(row), **chunk, "metadata": meta, "document_format": file_format,
+                                 "anchored": row["doc"] in anchor_docs})
+            ids = {row["id"] for row in eligible}
+            vecs = {r[0]: json.loads(r[1]) for r in con.execute("SELECT chunk,vector FROM vectors WHERE generation=?", (active["id"],))
+                    if r[0] in ids} if active and ids else {}
             # 传了主体却一条都没连上：多半是填了简称，直接说清楚，别让它退化成空结果。
-            unmatched = bool(entity) and not any(
+            unmatched = stock and bool(entity) and not any(
                 item["source"] == "param" and item["slots"] for item in anchors) and not any(entity in row["text"] for row in eligible)
             # 别名只扩展查询词，索引仍保存原文写法：加一条说法不需要重建索引，
             # 扩展也不可能把资料里没有的内容「造」出来。
-            expanded, aliases = expand(query)
+            expanded, aliases = expand(query) if stock else (query, [])
             query_terms = terms(query)[:80]
             if aliases:
                 query_terms = sorted(set(query_terms) | set(terms(expanded)))
@@ -955,11 +948,18 @@ class Knowledge:
             if query_terms:
                 expression = " OR ".join('"' + t.replace('"', '""') + '"' for t in query_terms)
                 # FTS finds matches; owner-local token coverage ranks them without global IDF leakage.
-                matches = {r[0] for r in con.execute("SELECT rowid FROM chunk_fts WHERE chunk_fts MATCH ?", (expression,))}
-                local = [(r["id"], len(set(query_terms).intersection(terms(r["text"] + " " + packed(r["metadata"])))))
-                         for r in eligible if r["id"] in matches]
-                ranks = {cid: i + 1 for i, (cid, _) in enumerate(sorted(local, key=lambda p: (-p[1], p[0])))}
-        ids = {r["id"] for r in eligible}
+                matches = {r[0] for r in con.execute("""SELECT c.id FROM chunk_fts JOIN chunks c ON c.id=chunk_fts.rowid
+                    WHERE chunk_fts MATCH ? AND c.owner=?""", (expression, owner))}
+                query_words, literal = set(query_terms), flat(query)
+                local = []
+                for row in eligible:
+                    if row["id"] not in matches:
+                        continue
+                    content = row["text"] if stock else row.get("heading", "") + " " + row["text"]
+                    coverage = len(query_words.intersection(terms(content + " " + packed(row["metadata"]))))
+                    exact = not stock and literal in flat(content)
+                    local.append((row["id"], exact, coverage))
+                ranks = {cid: i + 1 for i, (cid, _, _) in enumerate(sorted(local, key=lambda row: (-row[1], -row[2], row[0])))}
         relations = [r for r in relations if r["chunk"] in ids and (not r["valid_from"] or r["valid_from"] <= as_of)
                      and (not r["valid_to"] or r["valid_to"] >= as_of)]
         seeds = anchor_names | {v for r in relations for v in (r["subject"], r["object"]) if flat(v) in flat(query)}
@@ -972,7 +972,7 @@ class Knowledge:
                         edges.append(relation)
                     linked.update((relation["subject"], relation["object"]))
         vector_ranks, warnings, effective_mode = {}, [], "lexical"
-        if active and active["dimension"]:
+        if active and active["dimension"] and vecs:
             try:
                 vector = self.adapter.embed(self.authorized_config(owner, active["config"]), [query])[0]
                 if len(vector) != active["dimension"]:
@@ -982,12 +982,12 @@ class Knowledge:
                 vector_ranks = {cid: i + 1 for i, (cid, score) in enumerate(sorted(similarities, key=lambda p: (-p[1], p[0]))) if score > 0}
                 effective_mode = "hybrid"
             except ServiceError as exc:
-                warnings.append(exc.code + "：已降级为关键词与关系检索")
-        elif retrieval == "auto":
-            warnings.append("未启用语义向量索引，当前为关键词与关系检索")
+                warnings.append(exc.code + ("：已降级为关键词与关系检索" if stock else "：已降级为关键词检索"))
+        elif retrieval == "auto" and not (active and active["dimension"]):
+            warnings.append("未启用语义向量索引，当前为关键词与关系检索" if stock else "未启用语义向量索引，当前为关键词检索")
         if unmatched:
             warnings.append("主体名称没有匹配到任何可读资料；若填的是简称，请改用公司全称或股票代码")
-        if ANAPHORA.search(query) and not anchors:
+        if stock and ANAPHORA.search(query) and not anchors:
             warnings.append("查询含「该公司」一类指代但没有锚定到具体主体；结果只按关键词排序，"
                             "可显式传 entity 或股票代码收窄")
         results = []
@@ -995,7 +995,7 @@ class Knowledge:
         for row in eligible:
             cid = row["id"]
             graph = row["anchored"] or cid in edge_ids or any(v in row["text"] or v in row["metadata"]["companies"] or v in row["metadata"]["industries"] for v in linked)
-            if entity and not graph:
+            if stock and entity and not graph:
                 continue
             score = (1 / (60 + ranks[cid]) if cid in ranks else 0) + (1 / (60 + vector_ranks[cid]) if cid in vector_ranks else 0) + (1 / 61 if graph else 0)
             if score:
@@ -1020,6 +1020,7 @@ class Knowledge:
                                 "anchored": row["anchored"],
                                 "logical": row["logical"], "expired": bool(meta["valid_to"] and meta["valid_to"] < as_of),
                                 "filename": row["filename"], "text": row["text"], "location": row["location"],
+                                "heading": row.get("heading", ""), "document_format": row["document_format"],
                                 "fields": row["fields"], "extractions": row.get("extractions", []),
                                 "semantic_reviewed": row.get("semantic_reviewed", False), "metadata": {**meta, "data_date": row.get("data_date"),
                                     "entities": row.get("entities", {}), "stock_codes": sorted(set(meta["stock_codes"] + row.get("stock_codes", [])))}, "score": score, "warnings": item_warnings,
@@ -1061,18 +1062,20 @@ class Knowledge:
         chosen_ids = {r["chunk_id"] for r in chosen}
         return {"query": query, "aliases": aliases, "anchors": anchors, "as_of": as_of, "start_date": start_date, "results": chosen,
                 "groups": [g for g in groups if g["shown"]], "logical_total": len(groups), "limit": limit,
-                "retrieval_mode": effective_mode,
+                "retrieval_mode": effective_mode, "preset": preset,
                 "domains": sorted(allowed_domains) if allowed_domains is not None else None,
                 "relations": [r for r in edges if r["chunk"] in chosen_ids], "warnings": warnings}
 
     def answer(self, owner, query, **filters):
         found = self.search(owner, query, **filters)
         citations = found["results"]
-        lines = [f"资料截止日期：{found['as_of']}。以下是来源摘录与关系证据，不将原文声明当作已独立验证事实。"]
+        lines = [f"资料截止日期：{found['as_of']}。以下是可核对的来源摘录。"]
         if not citations:
             lines.append("证据不足：未找到当前权限与时间范围内的资料。")
         for item in citations:
             lines.append(f"[{item['citation_id']}] {item['metadata']['document_date'] or '日期未知'} {item['filename']}：{item['text']}")
+        if found["preset"] == "general":
+            return {**found, "answer": "\n\n".join(lines), "conflicts": [], "inferences": [], "mode": "evidence_extract"}
         for edge in found["relations"]:
             cite = next((c["citation_id"] for c in citations if c["chunk_id"] == edge["chunk"]), None)
             if cite:

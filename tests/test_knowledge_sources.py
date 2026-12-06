@@ -137,6 +137,11 @@ class KnowledgeSourceAPITests(unittest.TestCase):
         versions = self.call("GET", f"documents/{changed['id']}/versions", library=self.library)
         self.assertEqual(len(versions), 2)
         self.assertEqual(changed["metadata"]["origin"]["url"], self.sources.notion_url)
+        tagged = self.call("POST", "import/submit", {"id": preview()["id"], "chunk_size": 400, "topics": ["项目"]}, self.library)
+        self.assertNotEqual(changed["id"], tagged["id"])
+        self.process()
+        found = self.call("POST", "search", {"query": "NotionRiskAlpha", "topic": "项目"}, self.library)
+        self.assertEqual({item["document_id"] for item in found["results"]}, {tagged["id"]})
         self.sources.expired = True
         self.assertEqual(self.call("POST", "sources/notion/pages", {"q": ""}, status=400)["error"]["code"], "SOURCE_AUTH")
         self.assertEqual(self.call("GET", "sources")["items"][0]["state"], "failed")

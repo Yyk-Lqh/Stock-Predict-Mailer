@@ -16144,12 +16144,13 @@ window.DesktopSettings = (() => {
   const advancedGrid=make('div',null,'grid-2 desktop-model-advanced-fields'); advanced.append(advancedGrid);
   const prior=[...form.children];
   for(const id of ['model-name','model-provider','model-model']) basic.append(label(id));
-  for(const id of ['model-url','model-key','model-price-in']) remote.append(label(id));
+  for(const id of ['model-url','model-key','model-price-in','model-priority-in']) remote.append(label(id));
   for(const id of ['model-timeout','model-retries','model-temperature','model-temp-min','model-temp-max','model-supported','model-effort-map','model-params']) advancedGrid.append(label(id));
   const submit=form.querySelector('.submit-bar'); submit.before(basic,remote,advanced);
   for(const node of prior) if(node.tagName==='DIV' && !node.classList.contains('section-head') && !node.classList.contains('submit-bar') && !node.querySelector('input,select,textarea,button')) node.hidden=true;
   const modelInfo=feedback('desktop-model-feedback',form);
   const remoteHint=make('p','测试真实服务会发起推理请求并可能计费。密钥留空保留已保存值；保存不会自动测试。','hint'); remote.append(remoteHint);
+  const priorityInputs=[$('model-priority-in'),$('model-priority-out')];
 
   function reveal(field,message) {
     window.SettingsNavigation.reveal(field);
@@ -16163,7 +16164,16 @@ window.DesktopSettings = (() => {
     catch(_) { throw {field,message:'请填写有效的 JSON 对象，当前输入已保留。'}; }
   }
   form.addEventListener('submit',event=>{
-    try { validateObject($('model-params')); validateObject($('model-effort-map')); if($('model-temperature').checked&&Number($('model-temp-min').value)>Number($('model-temp-max').value))throw {field:$('model-temp-min'),message:'温度最小值不能大于最大值。'}; }
+    try {
+      validateObject($('model-params'));validateObject($('model-effort-map'));
+      if($('model-temperature').checked&&Number($('model-temp-min').value)>Number($('model-temp-max').value))throw {field:$('model-temp-min'),message:'温度最小值不能大于最大值。'};
+      if(priorityInputs.some(field=>!field.disabled&&field.value!=='')){
+        for(const [index,field] of priorityInputs.entries()){
+          if(field.value===''||Number(field.value)<Number($(index?'model-price-out':'model-price-in').value))
+            throw {field,message:'请填写两项优先档价格，且分别不低于常规价格。'};
+        }
+      }
+    }
     catch(error) { event.preventDefault();event.stopImmediatePropagation();reveal(error.field,error.message); }
   },true);
   form.addEventListener('invalid',event=>reveal(event.target,'请修正标记字段后保存。'),true);
@@ -16173,6 +16183,9 @@ window.DesktopSettings = (() => {
     const mock=$('model-provider').value==='mock'; remote.hidden=mock;
     for(const id of ['model-url','model-key','model-price-in','model-price-out'])$(id).disabled=mock;
     $('model-price-in').required=$('model-price-out').required=!mock;
+    const priorityUnavailable=mock||!window.ComposerControls.prioritySupported();
+    label('model-priority-in').hidden=priorityUnavailable;
+    for(const field of priorityInputs)field.disabled=priorityUnavailable;
     const saved=profiles.find(profile=>profile.id===$('model-id').value);
     $('model-key').placeholder=saved?.has_secret?'已配置，留空保留，输入可替换':'尚未配置';
     status('desktop-model-feedback',mock?'Mock 离线模拟，无需远程地址、密钥或报价。保存后仍需单独设为默认。':'填写远程连接与手动报价；保存后可按需测试，再设为默认。');
@@ -16250,6 +16263,15 @@ window.DesktopSettings = (() => {
   }
   modelFields();refresh();
   return {refresh,modelFields,modelSaved,mockMode:()=>$('model-provider').value==='mock',modelError:message=>status('desktop-model-feedback','保存失败：'+message+'。当前输入已保留。',true),
+    fillPriorityPricing(value){
+      priorityInputs[0].value=value?.input_usd_per_million??'';
+      priorityInputs[1].value=value?.output_usd_per_million??'';
+    },
+    priorityPricing(){
+      if(!window.ComposerControls.prioritySupported())return {};
+      const [input,output]=priorityInputs;
+      return {priority_pricing:input.disabled||input.value===''?null:{input_usd_per_million:Number(input.value),output_usd_per_million:Number(output.value)}};
+    },
     modelTest(profile,value,error) {
       if(value?.config_revision!=null&&value.config_revision!==profile.config_revision)return;
       tests.set(profile.id,{signature:signature(profile),error:Boolean(error),message:error||value?.message||'测试完成',at:fmt(new Date())});paintTests();

@@ -805,6 +805,7 @@ function editModel(p, saved = false) {
   $('model-workflow-capabilities').value = (p.workflow_capabilities || []).join(',');
   $('model-params').value = JSON.stringify(p.parameters, null, 2);
   $('model-effort-map').value = JSON.stringify(p.reasoning_effort_map || {}, null, 2);
+  window.DesktopSettings?.fillPriorityPricing(p.priority_pricing);
   window.DesktopSettings?.modelFields();
 }
 $('model-new').onclick = () => {
@@ -831,6 +832,7 @@ $('model-form').onsubmit = async event => {
       output_usd_per_million: $('model-price-out').value === '' ? null : num('model-price-out'),
       api_key: $('model-key').value, enabled: old?.enabled ?? true
     };
+    Object.assign(body, window.DesktopSettings?.priorityPricing());
     if (window.DesktopSettings?.mockMode()) {
       for (const field of ['base_url', 'api_key', 'input_usd_per_million', 'output_usd_per_million']) delete body[field];
       if (old) for (const field of ['base_url', 'input_usd_per_million', 'output_usd_per_million']) body[field] = old[field];

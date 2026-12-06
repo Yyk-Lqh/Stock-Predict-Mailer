@@ -886,6 +886,12 @@
               <input id="model-price-out" type="number" min="0" step="0.01" placeholder="输出" aria-label="输出单价">
             </span>
             <span class="hint hint-block">真实服务必填，Mock 可留空。</span></label>
+          <label class="field"><span>优先处理单价（USD / 百万 token）</span>
+            <span class="grid-2">
+              <input id="model-priority-in" type="number" min="0" max="100000" step="any" placeholder="输入" aria-label="优先处理输入单价">
+              <input id="model-priority-out" type="number" min="0" max="100000" step="any" placeholder="输出" aria-label="优先处理输出单价">
+            </span>
+            <span class="hint hint-block">服务商支持 service_tier=priority 时填写两项，留空则关闭此模型的优先处理。</span></label>
         </div>
         <div class="grid-2 mt-14">
           <label class="field"><span>原生推理强度映射（JSON）</span><textarea id="model-effort-map" class="mono" rows="2">{}</textarea></label>

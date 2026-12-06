@@ -124,6 +124,8 @@ ANAPHORA = re.compile(r"该公司|该企业|该集团|该股(?![东票])|该行(
 # 公司名后缀不参与匹配：语料写「上海浦东发展银行股份有限公司」，提问常写到「银行」为止。
 COMPANY_SUFFIX = re.compile(r"(股份有限公司|有限责任公司|有限公司|股份公司|集团公司|集团|控股)$")
 ERRORS = {"PARSE_OR_IMPORT_FAILED": "文件解析或导入失败，请检查格式和当前步骤",
+          "PARSE_INVALID": "文件内容或结构无效，请检查格式后重新导入",
+          "OCR_REQUIRED": "PDF 没有可提取文本，请先做 OCR，再导入带文本层的版本",
           "REVIEW_REQUIRED": "扫描件、缺失字段或复杂结构需要人工复核",
           "PARSER_MISSING": "缺少解析依赖，请安装 knowledge extra",
           "UNSUPPORTED_ENCODING": "文本不是 UTF-8，请转换编码后更新资料",

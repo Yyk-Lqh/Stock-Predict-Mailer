@@ -241,7 +241,7 @@ class KnowledgeTests(unittest.TestCase):
         raw = io.BytesIO()
         blank.write(raw)
         self.kb.upload(self.owner, 'scan.pdf', raw.getvalue(), META)
-        self.assertEqual(self.kb.process_one()['error'], 'REVIEW_REQUIRED')
+        self.assertEqual(self.kb.process_one()['error'], 'OCR_REQUIRED')
 
     def test_long_entity_is_flagged_instead_of_truncated(self):
         raw = json.dumps([{'subject': '甲' * 201, 'predicate': '供应商', 'object': '乙公司'}], ensure_ascii=False).encode()

@@ -3338,7 +3338,7 @@ window.KnowledgeUI = (() => {
                 <div class="kb-filter-grid">
                   <label class="field"><span>截止日期</span><input id="knowledge-asof" type="date"></label>
                   <label class="field"><span>文档日期不早于</span><input id="knowledge-start" type="date"></label>
-                  <label class="field"><span>股票代码</span><input id="knowledge-stock" maxlength="100" placeholder="600000.SH"></label>
+                  <label class="field"><span>股票代码</span><input id="knowledge-stock" maxlength="100" placeholder="可选，例如 600000.SH"></label>
                   <label class="field"><span>主体名称</span><input id="knowledge-entity" maxlength="200"></label>
                   <label class="field"><span>Top K</span><input id="knowledge-limit" type="number" min="1" max="20" value="8" required></label>
                   <label class="field"><span>本次检索方式</span><select id="knowledge-query-mode" disabled><option value="">使用默认</option><option value="auto">自动选择</option><option value="lexical">关键词与关系</option></select></label>
@@ -4339,7 +4339,26 @@ window.KnowledgeUI = (() => {
       searchStatus('查询条件已更改，请重新运行测试。');
     }
   });
-  function renderRecall(data) {
+  async function explainEmptyRecall(host, current) {
+    let queue;
+    try { queue = await kbApi('knowledge/queue', 'GET', undefined, AbortSignal.timeout(5000)); }
+    catch { return; }
+    if (!current() || !host.isConnected) return;
+    const counts = queue.counts || {}, messages = [];
+    if (queue.waiting) {
+      messages.push(queue.worker?.online
+        ? `有 ${queue.waiting} 份资料正在等待处理，索引完成后可重新运行测试。`
+        : `有 ${queue.waiting} 份资料待处理，知识库处理进程未运行。用控制台的同一配置启动 knowledge-worker 后，再运行测试。`);
+    }
+    if (counts.review) messages.push(`有 ${counts.review} 份资料待审核，发布后才能召回。`);
+    if (counts.failed) messages.push(`有 ${counts.failed} 份资料处理失败，可查看失败原因并重试。`);
+    if (!queue.total) messages.push('当前知识库还没有文档，请先添加资料。');
+    if (messages.length) {
+      for (const message of messages) text(host, 'p', message, 'hint');
+      host.append(action('查看文档状态', () => openDocuments()));
+    }
+  }
+  function renderRecall(data, current) {
     const host = $('knowledge-results');
     const found = data.results || [];
     const mode = data.retrieval_mode === 'hybrid' ? '混合检索' : '关键词与关系';
@@ -4347,7 +4366,13 @@ window.KnowledgeUI = (() => {
     $('knowledge-results-title').textContent = `${found.length} 个召回片段`;
     aliasHint(host, data);
     anchorHint(host, data);
-    if (!found.length) text(host, 'p', '没有匹配的片段。可调整查询条件，或确认文档已发布。', 'hint');
+    if (!found.length) {
+      text(host, 'p', '没有匹配的片段。请核对截止日期、已填写的筛选条件和文档发布状态。', 'hint');
+      const availability = document.createElement('div');
+      availability.setAttribute('role', 'status');
+      host.append(availability);
+      explainEmptyRecall(availability, current);
+    }
     for (const item of found) {
       const card = document.createElement('article'); card.className = 'kb-hit';
       const heading = document.createElement('div'); heading.className = 'kb-hit-header';
@@ -4400,7 +4425,7 @@ window.KnowledgeUI = (() => {
           if (answer) {
             clearResults('已汇总当前查询的证据。');
             renderAnswer($('knowledge-answer-result'), data);
-          } else renderRecall(data);
+          } else renderRecall(data, () => current() && signature === JSON.stringify(searchFilters()));
         } else window.DesktopLibrary?.searchDiscarded();
       }
       if (record && key === identity()) await loadHistory(1);

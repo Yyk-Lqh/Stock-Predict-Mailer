@@ -253,7 +253,10 @@ class ModelHTTPHandler(BaseHTTPRequestHandler):
         if mode == "needs_evidence_list":
             result.update(conclusion_codes=["INSUFFICIENT"], evidence_ids=data.get("allowed_evidence_ids", [])[:1])
         try:
-            self.wfile.write(json.dumps({"choices": [{"message": {"content": json.dumps(result)}}]}).encode())
+            response = {"choices": [{"message": {"content": json.dumps(result)}}]}
+            if mode == "priority_downgraded":
+                response["service_tier"] = "default"
+            self.wfile.write(json.dumps(response).encode())
         except OSError:
             pass
 
@@ -292,6 +295,31 @@ class ModelHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.f.settings["reasoning_effort"] = "ultra"
         await self.generate()
         self.assertNotIn("reasoning_effort", ModelHTTPHandler.payload)
+
+    async def test_priority_uses_its_own_budget_and_preserves_the_reasoning_level(self):
+        mid = self.model["id"]
+        self.f.store.put("models", {**self.model, "reasoning_effort_map": {"extreme": "high"},
+                                   "priority_pricing": {"input_usd_per_million": 3.0, "output_usd_per_million": 6.0}}, mid)
+        settings = {**self.f.settings, "reasoning_effort": "extreme", "priority_model_id": mid}
+        data = {"prediction": MockPredictionAdapter().fetch(), "facts": []}
+        adapter = ModelAdapter(self.f.store)
+        budget = Budget(settings["limits"])
+        budget.progress = Mock()
+        ModelHTTPHandler.mode = "priority_downgraded"
+        await adapter.generate(mid, "main", data, settings, budget)
+        wire = ModelHTTPHandler.payload
+        self.assertEqual((wire["service_tier"], wire["reasoning_effort"]), ("priority", "high"))
+        size = len(json.dumps(wire, ensure_ascii=False).encode())
+        expected = ((size + 1024) * 3.0 + wire["max_tokens"] * 6.0) / 1_000_000
+        self.assertAlmostEqual(budget.reserved_usd, expected)
+        budget.progress.emit.assert_any_call("model_tier", label="服务商以常规档处理本次请求", role="main")
+        before = ModelHTTPHandler.attempts
+        with self.assertRaises(ServiceError) as exhausted:
+            await adapter.generate(mid, "main", data, settings, Budget({**settings["limits"], "budget_usd": expected / 2}))
+        self.assertEqual(exhausted.exception.code, "BUDGET_EXHAUSTED")
+        self.assertEqual(ModelHTTPHandler.attempts, before)
+        await adapter.generate(mid, "risk", data, settings, Budget(settings["limits"]))
+        self.assertEqual(ModelHTTPHandler.payload["service_tier"], "default")
 
     async def test_invalid_credentials_no_retry(self):
         ModelHTTPHandler.mode = "auth"

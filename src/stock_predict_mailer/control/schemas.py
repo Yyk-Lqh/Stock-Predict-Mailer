@@ -31,6 +31,11 @@ class Closed(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False, str_strip_whitespace=True)
 
 
+class PriorityPricing(Closed):
+    input_usd_per_million: float = Field(ge=0, le=100000)
+    output_usd_per_million: float = Field(ge=0, le=100000)
+
+
 class ModelProfile(Closed):
     reasoning_effort_map: dict[Effort, str] = Field(default_factory=dict)
     name: str = Field(min_length=1, max_length=100)
@@ -46,11 +51,17 @@ class ModelProfile(Closed):
     parameters: dict = Field(default_factory=lambda: {"max_tokens": 512})
     input_usd_per_million: float | None = Field(default=None, ge=0, le=100000)
     output_usd_per_million: float | None = Field(default=None, ge=0, le=100000)
+    priority_pricing: PriorityPricing | None = None
     enabled: bool = True
 
     @model_validator(mode="after")
     def compatible(self):
         self.base_url = endpoint(self.base_url)
+        if self.priority_pricing and (
+                self.provider != "openai_compatible" or self.input_usd_per_million is None or self.output_usd_per_million is None
+                or self.priority_pricing.input_usd_per_million < self.input_usd_per_million
+                or self.priority_pricing.output_usd_per_million < self.output_usd_per_million):
+            raise ValueError("优先处理须有常规报价，优先档输入及输出单价分别不得低于常规单价")
         if set(self.reasoning_effort_map) - PRESETS.keys() or any(
             v not in ("none", "minimal", "low", "medium", "high", "xhigh", "max") for v in self.reasoning_effort_map.values()
         ):

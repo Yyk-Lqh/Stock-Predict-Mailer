@@ -287,7 +287,9 @@ class ModelAdapter:
         if profile["provider"] == "mock":
             budget.reserve()
             if budget.progress:
-                budget.progress.emit("model", label=f"{role} 使用 Mock 模型", role=role, temperature=temp)
+                simulated = role == "main" and settings.get("priority_model_id") == profile["id"]
+                budget.progress.emit("model", label=f"{role} 使用 Mock 模型" + (" · 模拟优先处理" if simulated else ""),
+                                     role=role, temperature=temp)
             return mock_analysis_result(data, role)
         messages = [{"role": "system", "content": SYSTEM},
                     {"role": "user", "content": json.dumps({"role": role, "data": data}, ensure_ascii=False)}]
@@ -389,6 +391,12 @@ class ModelAdapter:
         elif "response_format" in profile["supported_parameters"]:
             params.setdefault("response_format", {"type": "json_object"})
         payload = {"model": profile["model"], "messages": messages, **params}
+        priority = role == "main" and settings.get("priority_model_id") == profile["id"]
+        priority_pricing = profile.get("priority_pricing")
+        if priority and not priority_pricing:
+            raise ServiceError("PRIORITY_UNAVAILABLE", "该模型的优先档报价已移除，请重新确认本轮模型")
+        if priority_pricing:
+            payload["service_tier"] = "priority" if priority else "default"
         if tool_definitions:
             payload["tools"] = tool_definitions
             if tool_choice is not None:
@@ -398,7 +406,8 @@ class ModelAdapter:
             payload["stream"] = True
             if "stream_usage" in caps:
                 payload["stream_options"] = {"include_usage": True}
-        price_in, price_out = profile["input_usd_per_million"], profile["output_usd_per_million"]
+        pricing = priority_pricing if priority else profile
+        price_in, price_out = pricing["input_usd_per_million"], pricing["output_usd_per_million"]
         limit_key = "max_tokens" if "max_tokens" in payload else "max_completion_tokens"
         retries = profile["retries"] if retry is None else retry["count"]
         number = transient_retries = 0
@@ -418,7 +427,7 @@ class ModelAdapter:
             if budget.progress:
                 if details is not None and native_effort is not None:
                     details["parameters"]["reasoning_effort"] = native_effort
-                budget.progress.emit("model", label=f"{role} 调用模型（第 {number} 次）",
+                budget.progress.emit("model", label=f"{role} 调用模型（第 {number} 次）" + (" · 已请求优先处理" if priority else ""),
                                      **({"step": step} if step else {}),
                                      role=role, temperature=temp, native_reasoning_effort=native_effort, attempt=number,
                                      reserved_usd=reserve, **(details or {}))
@@ -489,6 +498,12 @@ class ModelAdapter:
                     code = "WORKFLOW_MODEL_JSON" if step and output_format == "json" else "INVALID_RESPONSE"
                     raise ServiceError(code, message) from None
                 budget.check()
+                if priority and budget.progress:
+                    tier = response.get("service_tier")
+                    message = {"priority": "服务商确认已使用优先处理", "fast": "服务商确认已使用优先处理",
+                               "default": "服务商以常规档处理本次请求"}.get(tier if isinstance(tier, str) else None,
+                                                                     "服务商未返回实际处理档位")
+                    budget.progress.emit("model_tier", label=message, role=role)
                 if reply_preview is not None:
                     reply_preview.flush()
                 if rich:

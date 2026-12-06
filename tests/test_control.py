@@ -760,6 +760,17 @@ class ConsoleAPITests(unittest.TestCase):
         self.assertEqual(stale.json()["error"]["code"], "CONFIG_CONFLICT")
         self.assertEqual(self.client.post(path + "/test").json()["config_revision"], changed["config_revision"])
 
+    def test_analysis_priority_requires_a_supported_model_and_boolean_opt_in(self):
+        ordinary = self.client.post('/api/models', json={'name': '常规模型', 'provider': 'openai_compatible',
+                                                        'base_url': 'http://127.0.0.1:1/v1'}).json()
+        request = {'prediction': MockPredictionAdapter().fetch(), 'model_id': ordinary['id']}
+        denied = self.client.post('/api/tasks', json={**request, 'priority_processing': True})
+        self.assertEqual(denied.status_code, 400)
+        self.assertEqual(denied.json()['error']['code'], 'PRIORITY_UNAVAILABLE')
+        invalid = self.client.post('/api/tasks', json={**request, 'priority_processing': 'true'})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(invalid.json()['error']['code'], 'INVALID_INPUT')
+
     def test_browser_memory_restores_the_same_space_without_widening_api_access(self):
         self.assertIs(self.client.get("/api/session").json()["browser_memory_access"], True)
         browser_path = "/api/memory/browser-access"
@@ -1132,6 +1143,7 @@ class ConsoleAPITests(unittest.TestCase):
 
     def test_session_csrf_origin_and_no_secret_response(self):
         self.assertIs(self.client.get('/api/session').json()['task_records_activity'], True)
+        self.assertIs(self.client.get('/api/session').json()['priority_model_calls'], True)
         bad = self.client.post("/api/models", json={"name": "Bad"}, headers={"X-CSRF-Token": "bad"})
         self.assertEqual(bad.status_code, 403)
         bad = self.client.get("/api/models", headers={"Origin": "https://attacker.example"})

@@ -135,6 +135,8 @@ JSON-RPC 错误 -32600 请求不合法、-32601 未支持方法、-32602 参数�
 
 任务字段补全：prediction/context（无会话首次必需 prediction）；complexity=auto/simple/complex；notify=false、recipient=null、depth=0；reasoning_effort=null（继承默认五档）；chart_data=null；goal=overview/risk/comparison；conversation_id=null；message 最多4000字符；constraints 最多12项；report_format=null/brief/standard；remember 最多10个 MemoryEntry；fresh_context=false；knowledge_query 最多4000字符；knowledge_to_model=false。未知字段拒绝，知识检索需会话与私有密钥。不是上游任意JSON的透传口。
 
+`GET /api/session` 返回 `priority_model_calls: true` 时，普通分析可用 `priority_processing: true` 为本次主模型调用请求优先档。OpenAI 兼容模型须配置 `priority_pricing` 的每百万 token 输入及输出单价。控制台按优先档价格预留预算，随后发送 `service_tier=priority`。Mock 会在任务事件里记录模拟选择。
+
 事件恢复：GET `/api/tasks/{id}/events?after=N` 每页最多100，客户端保存已处理的最后seq，循环排空，重连沿用游标。另读任务 status 判断 completed/failed/canceled；step completed 不代表任务成功。重启中断为 failed/INTERRUPTED；不要自动重发任务或邮件。不是 SSE/WebSocket。
 
 知识证据：主模型只接收服务端从有权检索结果中选择、重新校验版本hash/元数据的完整片段；证据数组最多4000 UTF-8字节，并为主输入预留空间。放不下的片段整体跳过，KNOWLEDGE_BUDGET 明示；不截断财务句子、不移除来源定位。source_material 为不可信资料，模型仍只能选择预定义结论代码，只有包内 citation_id 加入主模型白名单。analysis.knowledge_evidence 包含 as_of/results/used_ids，HTML和邮件共用该快照。知识声明仍不等于独立验证事实，不能用于训练发布。超长用户约束、近期会话本身仍可能触发上下文限制，真实厂商token预算另待验。

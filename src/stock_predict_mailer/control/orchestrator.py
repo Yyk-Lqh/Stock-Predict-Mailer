@@ -47,6 +47,7 @@ class TaskRequest(Closed):
     recipients: list[str] = Field(default_factory=list, max_length=50)
     depth: int = Field(default=0, ge=0, le=3)
     reasoning_effort: Effort | None = None
+    priority_processing: bool = False
     model_id: str | None = None
     tools: list[str] | None = None
     chart_data: dict | None = None
@@ -223,7 +224,7 @@ class Orchestrator:
             paused = self.pauses.ids()
             return [tid for tid in self.active if tid not in paused]
 
-    def execution_settings(self, settings, model=None, tools=None):
+    def execution_settings(self, settings, model=None, tools=None, *, priority_processing=False):
         main = dict(settings["agents"]["main"])
         if model is not None:
             if not isinstance(model, str) or not self.store.get("models", model)["enabled"]:
@@ -238,6 +239,12 @@ class Orchestrator:
         if tools is not None and any(tool not in available for tool in tools):
             raise ServiceError("PERMISSION_DENIED", "本轮有工具已停用或失去只读授权，请刷新工具选择")
         main["tools"] = list(dict.fromkeys(tool for tool in selected if tool in available))
+        if priority_processing:
+            mid = main["model_id"] or settings["default_model_id"]
+            profile = self.store.get("models", mid) if mid and not main["endpoint_id"] else {}
+            if not profile.get("enabled") or (profile["provider"] != "mock" and not profile.get("priority_pricing")):
+                raise ServiceError("PRIORITY_UNAVAILABLE", "主分析模型未启用优先处理，请检查模型与优先档报价")
+            settings = {**settings, "priority_model_id": mid}
         return {**settings, "agents": {**settings["agents"], "main": main}}
 
     def submit(self, raw, owner=None, *, knowledge_owner=None, mode=None, workflow_ref=None):
@@ -247,6 +254,9 @@ class Orchestrator:
         mode = mode or (PROFESSIONAL if graph is not None else STANDARD)
         if mode not in MODES or (graph is not None) != (mode == PROFESSIONAL):
             raise ServiceError("INVALID_INPUT", "任务模式与工作流输入不匹配")
+        priority = raw.get("priority_processing", False)
+        if type(priority) is not bool or (priority and mode != STANDARD):
+            raise ServiceError("INVALID_INPUT", "优先处理开关仅用于普通分析，参数须为布尔值")
         submission = None
         if "submission_id" in raw:
             key = raw.pop("submission_id")
@@ -297,7 +307,7 @@ class Orchestrator:
             self.expire_workflow_inputs()
             if len(self.active.keys() | self.pauses.ids()) >= 4:
                 raise ServiceError("BUSY", "最多同时运行 4 个主任务，请稍后再试", True)
-            settings = self.execution_settings(self.store.settings(), raw.get("model_id"), raw.get("tools"))
+            settings = self.execution_settings(self.store.settings(), raw.get("model_id"), raw.get("tools"), priority_processing=priority)
             if graph is not None:
                 workflow = freeze(graph, self, settings)
                 if workflow["mode"] == "system":
@@ -496,7 +506,8 @@ class Orchestrator:
         return {"status": "accepted"}
 
     async def execute(self, tid, request, event=None, *, workflow=None, frozen_settings=None, resume=None):
-        settings = frozen_settings or self.execution_settings(self.store.settings(), request.get("model_id"), request.get("tools"))
+        settings = frozen_settings or self.execution_settings(self.store.settings(), request.get("model_id"), request.get("tools"),
+                                                              priority_processing=request.get("priority_processing", False))
         mode = request.get("_mode", STANDARD)
         brief = task_brief(request)
         level = request.get("reasoning_effort") or settings.get("default_reasoning_effort", DEFAULT_EFFORT)
@@ -931,14 +942,12 @@ class Orchestrator:
                 "execution": execution, "mail": mail, "report_path": str(folder / "report.html"), "knowledge": knowledge_result}
 
     async def notify_many(self, analysis, recipients, budget, progress, *, step="mail"):
-        # Keep the default notification hook callable with its original four arguments.
-        step_option = {"step": step} if step != "mail" else {}
         if len(recipients) == 1:
-            return await self.notify(analysis, recipients[0], budget, progress, **step_option)
+            return await self.notify(analysis, recipients[0], budget, progress, step=step)
         deliveries = []
         for recipient in recipients:
             try:
-                result = await self.notify(analysis, recipient, budget, progress, **step_option)
+                result = await self.notify(analysis, recipient, budget, progress, step=step)
             except ServiceError as exc:
                 result = {"status": "uncertain" if exc.code == "MAIL_UNCERTAIN" else "failed", "error": exc.code}
             deliveries.append({**result, "recipient": recipient})

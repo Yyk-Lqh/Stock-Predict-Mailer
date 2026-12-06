@@ -4,7 +4,7 @@ window.KnowledgeImport = (() => {
   const tools=[['jina','Jina Reader'],['firecrawl','Firecrawl'],['watercrawl','WaterCrawl']];
   const names={notion:'Notion',...Object.fromEntries(tools)};
   const availability={connected:'已配置',unconfigured:'未配置',failed:'连接失败',unavailable:'暂未接入'};
-  const statuses={pending:'等待处理',processing:'处理中',review:'待审阅',ready:'可检索',failed:'处理失败',rejected:'已拒绝',deleting:'等待删除'};
+  const statuses={pending:'等待处理',processing:'处理中',review:'待审阅',ready:'可检索',failed:'处理失败',rejected:'已拒绝',deleting:'等待删除',unavailable:'文档不可用'};
   const defaults={formats:['.pdf','.docx','.txt','.md','.csv','.xlsx','.json'],
     max_files:5,max_file_bytes:10*1024*1024,chunk_size:1600};
   const drafts=new Map();
@@ -38,7 +38,7 @@ window.KnowledgeImport = (() => {
     const plain=Object.fromEntries(Object.entries(jobs).map(([key,value])=>{
       const {step,items,selected,size,custom,query,addresses,history=[]}=value;
       return [key,{source:key,step,selected,size,custom,query,addresses,
-        items:items.map(({file,segments,...item})=>item),history}];
+        items:items.map(({file,segments,pollError,...item})=>item),history:history.map(({pollError,...item})=>item)}];
     }));
     const value={source,tool,jobs:plain,target,library,name,description};
     if(drafts.get(draftKey(context,draft.slot))===draft)write(context,draft.slot,value);
@@ -379,12 +379,14 @@ window.KnowledgeImport = (() => {
         preview_failed:'读取失败',submit_failed:'提交失败'})[item.status]||item.status,'tag');
       if(item.url)text(row,'p',item.url,'hint');
       if(item.error)text(row,'p',item.error,'error-text');
+      if(item.status==='unavailable')text(row,'p','当前知识库找不到这份文档，或你已无权访问。可回到文档列表核对。','hint');
+      if(item.pollError)text(row,'p','暂时无法读取这份文档的状态 · '+item.pollError+'。将自动重试。','error-text');
       if(item.excerpt&&entry.step!==3){
         const details=mk('details');row.append(details);
         text(details,'summary','正文预览');text(details,'p',item.excerpt,'source-text');
       }
       const actions=mk('div','actions');row.append(actions);
-      if(item.doc){
+      if(item.doc&&item.status!=='unavailable'){
         actions.append(button('查看文档',()=>draft.bridge.viewDocument(draft.target,item.doc)));
         if(item.status==='ready')actions.append(button('召回测试',()=>draft.bridge.recall(draft.target)));
         if(item.status==='failed')actions.append(button('重试处理',async()=>{
@@ -418,16 +420,21 @@ window.KnowledgeImport = (() => {
     timer=setTimeout(async()=>{
       const responses=await Promise.allSettled([call(draft,'queue'),...items.map(item=>call(draft,'documents/'+item.doc))]);
       const [queue,...details]=responses;
-      if(queue.status==='fulfilled')draft.worker=queue.value.worker;
-      else draft.pollError=queue.reason.message;
+      draft.worker=queue.status==='fulfilled'?queue.value.worker:null;
+      draft.queueError=queue.status==='rejected'?queue.reason.message:'';
       let published=false;
       for(const [index,result]of details.entries()){
+        const item=items[index];
         if(result.status==='fulfilled'){
-          items[index].status=result.value.status;items[index].error=result.value.error_message;
+          item.status=result.value.status;item.error=result.value.error_message;
+          delete item.pollError;
           published ||= result.value.status==='ready';
-        }else draft.pollError=result.reason.message;
+        }else if(result.reason.status===404){
+          item.status='unavailable';
+          delete item.error;
+          delete item.pollError;
+        }else item.pollError=result.reason.message;
       }
-      if(details.every(result=>result.status==='fulfilled')&&queue.status==='fulfilled')draft.pollError='';
       persist(draft);
       if(visible(draft)){if(current(draft).step===3)render();if(published)draft.bridge.refresh(draft.target);schedule();}
     },1800);
@@ -435,9 +442,10 @@ window.KnowledgeImport = (() => {
   function resultPanel(draft,entry,main){
     text(main,'h2','处理结果');
     text(main,'p','文件接收后进入处理队列，显示「可检索」时可查看召回来源。','hint');
-    if(entry.items.some(item=>item.status==='pending')&&draft.worker&&!draft.worker.online)
-      text(main,'p','处理进程离线。资料仍在队列中，进程恢复后继续处理。','warn');
-    if(draft.pollError)text(main,'p','读取处理状态失败 · '+draft.pollError+'。将自动重试。','error-text');
+    if(entry.items.some(item=>['pending','processing'].includes(item.status))){
+      if(draft.queueError)text(main,'p','暂时无法读取处理队列 · '+draft.queueError+'。将自动重试。','error-text');
+      else if(draft.worker&&!draft.worker.online)text(main,'p','处理进程离线，已排队的资料将在进程恢复后继续处理。','warn');
+    }
     listItems(draft,entry,main);
     const more=button('继续添加资料',()=>{entry.step=1;refreshView(draft,entry);});
     more.disabled=Boolean(entry.busy);main.append(more);

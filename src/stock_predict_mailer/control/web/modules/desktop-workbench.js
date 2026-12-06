@@ -3563,18 +3563,21 @@ window.DesktopWorkbench = (() => {
       canvasDrag.frame = requestAnimationFrame(panAtEdge);
     };
     canvas.addEventListener('pointerdown', event => {
-      const hand=canvasUI?.panning();
+      const forcePan=canvasUI?.panning();
       if(event.button!==0 || canvasDrag || edgeDrag || event.target.closest('.canvas-note-tools,.canvas-context-menu,.canvas-comment-panel') ||
-          !hand && event.target.closest('[data-edge-id],[data-edge-hit],[data-edge-insert],button,.canvas-note') ||
-          hand && event.target.closest('textarea,input,select,button'))return;
-      const element = !hand && event.target.closest('.desktop-flow-node');
+          !forcePan && event.target.closest('[data-edge-id],[data-edge-hit],[data-edge-insert],button,.canvas-note') ||
+          forcePan && event.target.closest('textarea,input,select,button'))return;
+      const element = !forcePan && event.target.closest('.desktop-flow-node');
       if (element && showingRun()) {selectNode(element.dataset.workflowNode,true);return;}
       const node = element && nodeById(element.dataset.workflowNode);
       const start = canvasPoint(canvas, event);
-      const world = worldPoint(start);
-      canvasDrag = {pointerId:event.pointerId,id:node?.id,box:!node&&!hand&&!showingRun(),start,pan:canvasPan,preview:null,frame:null,lastFrame:null};
-      if (node) canvasDrag.offset = {x: world.x - node.position.x, y: world.y - node.position.y};
-      else if(!canvasDrag.box)canvas.classList.add('panning');
+      const clearOnClick=!node&&!forcePan&&!showingRun();
+      const box=clearOnClick&&(event.shiftKey||canvasUI?.boxSelecting());
+      canvasDrag = {pointerId:event.pointerId,id:node?.id,box,clearOnClick,start,pan:canvasPan,preview:null,frame:null,lastFrame:null};
+      if (node) {
+        const world = worldPoint(start);
+        canvasDrag.offset = {x: world.x - node.position.x, y: world.y - node.position.y};
+      } else canvas.classList.add(box?'selecting-box':'panning');
       canvas.focus({preventScroll:true});
       canvas.setPointerCapture(event.pointerId);
       event.preventDefault();
@@ -3585,6 +3588,8 @@ window.DesktopWorkbench = (() => {
       const dx = position.x - start.x, dy = position.y - start.y;
       if(canvasDrag.box){canvasUI?.marquee(start,position);return;}
       if (!id) {
+        if(!canvasDrag.moved && Math.hypot(dx,dy)<3)return;
+        canvasDrag.moved=true;
         canvasPan = {x: pan.x + dx, y: pan.y + dy};
         applyCanvasViewport();
         return;
@@ -3597,12 +3602,13 @@ window.DesktopWorkbench = (() => {
     });
     const finish = event => {
       if (event.pointerId !== canvasDrag?.pointerId) return;
-      const {id, box, start, pan, preview, frame} = canvasDrag;
+      const {id, box, clearOnClick, start, moved, preview, frame} = canvasDrag;
       canvasDrag = null;
       if (frame !== null) cancelAnimationFrame(frame);
-      canvas.classList.remove('panning');
+      canvas.classList.remove('panning','selecting-box');
       if(box)canvasUI?.marquee(start,event.type==='pointerup'?canvasPoint(canvas,event):start,true);
-      else if(!id && (pan.x!==canvasPan.x || pan.y!==canvasPan.y))canvasUI?.ignoreClick();
+      else if(moved)canvasUI?.ignoreClick();
+      else if(clearOnClick && event.type==='pointerup')canvasUI?.clearSelection();
       if (id && event.type === 'pointerup') {
         if (preview) moveNode(id, preview);
         else selectNode(id, true);

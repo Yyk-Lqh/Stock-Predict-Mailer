@@ -388,6 +388,7 @@ function ensureBrowserMemory() {
       const session = await api('session');
       csrf = session.csrf_token;
       window.DesktopRecords.setActivitySupport(session.task_records_activity === true);
+      window.ComposerControls.setPrioritySupport(session.priority_model_calls === true);
       AnalysisMode.configure(session.workspace_id);
       if (!session.browser_memory_access) {
         // Older servers read static files from disk but need restarting to add new API routes.

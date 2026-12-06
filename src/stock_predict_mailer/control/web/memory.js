@@ -1932,6 +1932,7 @@ function ensureBrowserMemory() {
       const session = await api('session');
       csrf = session.csrf_token;
       window.DesktopRecords.setActivitySupport(session.task_records_activity === true);
+      window.ComposerControls.setPrioritySupport(session.priority_model_calls === true);
       AnalysisMode.configure(session.workspace_id);
       if (!session.browser_memory_access) {
         // Older servers read static files from disk but need restarting to add new API routes.
@@ -7363,8 +7364,9 @@ window.ComposerControls = (() => {
   const left=document.createElement('div'),right=document.createElement('div');left.className='composer-tools-left';right.className='composer-tools-right';
   const plus=$('analysis-data-open');plus.className='composer-tool composer-add';plus.onclick=null;
   const permission=button('composer-permission','操作权限',icon('shield')+'<span></span>');
-  const effort=button('composer-effort','选择模型与推理强度','<span class="composer-model-name"></span><span class="composer-effort-label"></span>');
+  const effort=button('composer-effort','选择模型与推理强度','<span class="composer-priority-badge" hidden>'+icon('bolt')+'</span><span class="composer-model-name"></span><span class="composer-effort-label"></span>');
   const modelName=effort.querySelector('.composer-model-name'), effortLabel=effort.querySelector('.composer-effort-label');
+  const priorityBadge=effort.querySelector('.composer-priority-badge');
   const options=document.createElement('div');options.className='composer-analysis-options';options.append(effort);
   const effortTip=text(options,'span','选择推理强度','composer-effort-tip');
   effortTip.id='composer-effort-tip';effortTip.setAttribute('role','tooltip');
@@ -7377,13 +7379,14 @@ window.ComposerControls = (() => {
   const cancel=$('task-cancel');cancel.innerHTML=icon('stop');cancel.className='composer-tool';cancel.setAttribute('aria-label','停止任务');cancel.title='停止任务';
   $('analysis-session-label').hidden=true;
   left.append(plus,permission);right.append(options,voice,cancel,send);toolbar.prepend(left);toolbar.append(right);
-  let active=null,trigger=null,flushEffort=null;
+  let active=null,trigger=null,flushEffort=null,paintPriority=null;
+  let prioritySupported=false, priorityChoice=null;
   const panel=document.createElement('div');panel.className='composer-popover';panel.hidden=true;panel.id='composer-popover';panel.setAttribute('role','dialog');dock.append(panel);
   const desktop=matchMedia('(min-width: 761px)');
   const useCategories=()=>desktop.matches&&!dock.classList.contains('desktop-canvas-composer');
   const levels=['light','medium','high','extreme','ultra'],labels=['轻度','中','高','极高','Ultra'];
   const effective=()=>$('task-effort').value||settings?.default_reasoning_effort||'high';
-  function close(focus=false){flushEffort?.();flushEffort=null;panel.hidden=true;trigger?.setAttribute('aria-expanded','false');if(focus)trigger?.focus();active=null;}
+  function close(focus=false){flushEffort?.();flushEffort=paintPriority=null;panel.hidden=true;trigger?.setAttribute('aria-expanded','false');if(focus)trigger?.focus();active=null;}
   function row(label,callback,selected=false,host=panel){const b=document.createElement('button');b.type='button';b.className='composer-menu-row';b.textContent=label;b.onclick=callback;if(selected){b.classList.add('selected');b.setAttribute('aria-current','true');}host.append(b);return b;}
   function title(text){const h=document.createElement('h3');h.textContent=text;panel.append(h);panel.setAttribute('aria-label',text);}
   function note(text){const p=document.createElement('p');p.className='hint';p.textContent=text;panel.append(p);}
@@ -7525,9 +7528,45 @@ window.ComposerControls = (() => {
     panel.style.setProperty('--options-bottom',`${composer.bottom-anchor.top+5}px`);
     panel.style.setProperty('--options-room',`${Math.max(0,anchor.top-13)}px`);
   }
+  function priorityOption() {
+    const model=profiles.find(profile=>profile.enabled&&profile.id===AnalysisMode.model());
+    if(!prioritySupported)return {note:'重启控制台并刷新页面后可使用。'};
+    if(AnalysisMode.active()!=='standard')return {note:'优先处理适用于普通分析。'};
+    if(settings?.agents?.main?.endpoint_id)return {note:'当前主 Agent 由远程端点执行。'};
+    if(!model)return {note:'请先选择已启用的模型。'};
+    if(model.provider==='mock')return {model, title:'模拟优先处理', note:'适用于下一次提交，Mock 不会计费。'};
+    if(!model.priority_pricing)return {note:'在模型服务中确认支持并填写优先档价格。'};
+    return {model, note:'下一次提交将请求更快处理，按优先档计算费用预算。'};
+  }
+  function prioritySelection(option=priorityOption()) {
+    if(priorityChoice&&(!AnalysisMode.current(priorityChoice.scope)||priorityChoice.model!==option.model?.id))priorityChoice=null;
+    return priorityChoice;
+  }
+  function priorityButton(host,prefix) {
+    const group=document.createElement('div');group.className='composer-priority';
+    const faster=button(prefix+'-priority','优先处理',icon('bolt'));faster.removeAttribute('title');
+    group.append(faster);
+    const tooltip=text(group,'span','','composer-priority-tip');tooltip.id=prefix+'-priority-tip';tooltip.role='tooltip';
+    faster.setAttribute('aria-describedby',tooltip.id);
+    const title=text(tooltip,'strong','优先处理'), detail=text(tooltip,'small','');
+    paintPriority=()=>{
+      const option=priorityOption(), enabled=Boolean(prioritySelection(option));
+      title.textContent=option.title||'优先处理';detail.textContent=option.note;
+      faster.setAttribute('aria-label',title.textContent);faster.setAttribute('aria-disabled',String(!option.model));
+      faster.setAttribute('aria-pressed',String(enabled));
+      host.dataset.priority=String(enabled);
+    };
+    faster.onclick=()=>{
+      const option=priorityOption();if(!option.model)return;
+      priorityChoice=prioritySelection(option)?null:{model:option.model.id,scope:AnalysisMode.capture()};
+      update();
+    };
+    paintPriority();
+    return group;
+  }
   function effortPicker(host, {model, effective, select, resetEffort, openModels, prefix='composer'}) {
     host.setAttribute('aria-label','选择推理强度');
-    const header=document.createElement('div');header.className='composer-effort-head';header.innerHTML=icon('bolt');
+    const header=document.createElement('div');header.className='composer-effort-head';header.append(priorityButton(host,prefix));
     const value=text(header,'output','','composer-effort-value');
     const reset=button(prefix+'-effort-reset','恢复默认档位',icon('reset'));
     reset.classList.add('composer-effort-reset');
@@ -7536,12 +7575,30 @@ window.ComposerControls = (() => {
     modelChoice.classList.add('composer-effort-model');
     modelChoice.querySelector('span').textContent=model;
     modelChoice.onclick=openModels;
+    const hint=text(host,'p','Ultra 允许更多模型调用与更长执行时间，仍受工作区预算限制。','composer-ultra-hint');
+    hint.id=prefix+'-ultra-hint';
+    const scale=document.createElement('div');scale.className='composer-effort-scale';
+    const rail=text(scale,'div','','composer-effort-rail');rail.setAttribute('aria-hidden','true');
+    text(rail,'div','','composer-effort-fill');
+    const ticks=text(scale,'div','','composer-effort-ticks');ticks.setAttribute('aria-hidden','true');
+    ticks.append(...levels.map(()=>document.createElement('i')));
     const slider=document.createElement('input');
     slider.type='range';slider.min='0';slider.max='4';slider.step='.001';slider.value=String(Math.max(0,levels.indexOf(effective())));
     slider.setAttribute('aria-label','推理强度');
     let frame=0,dirty=false;
     const index=()=>Math.round(Number(slider.value));
-    const paint=()=>{frame=0;value.textContent=labels[index()];slider.setAttribute('aria-valuetext',value.textContent);slider.style.setProperty('--effort-fill',Number(slider.value)*25+'%');};
+    const paint=()=>{
+      frame=0;
+      const level=levels[index()], fill=Number(slider.value)*25+'%';
+      scale.style.setProperty('--effort-fill',fill);
+      if(host.dataset.effort===level && value.textContent)return;
+      host.dataset.effort=level;
+      value.textContent=labels[index()];
+      slider.setAttribute('aria-valuetext',value.textContent);
+      hint.hidden=level!=='ultra';
+      if(hint.hidden)slider.removeAttribute('aria-describedby');
+      else slider.setAttribute('aria-describedby',hint.id);
+    };
     const commit=()=>{
       if(!dirty)return;dirty=false;
       if(frame)cancelAnimationFrame(frame);
@@ -7562,10 +7619,7 @@ window.ComposerControls = (() => {
       resetEffort();
       slider.value=String(Math.max(0,levels.indexOf(effective())));paint();slider.focus();
     };
-    const scale=document.createElement('div');scale.className='composer-effort-scale';
-    const ticks=document.createElement('div');ticks.className='composer-effort-ticks';ticks.setAttribute('aria-hidden','true');
-    ticks.append(...levels.map(()=>document.createElement('i')));
-    scale.append(slider,ticks);host.append(header,modelChoice,scale);
+    scale.append(slider);host.append(header,modelChoice,hint,scale);
     paint();slider.focus();
     return commit;
   }
@@ -7597,6 +7651,9 @@ window.ComposerControls = (() => {
       note('邮件仅向设置中的授权地址投递，未授权地址不会发送。');
     }else if(kind==='models'){
       title('选择模型');
+      const back=button('composer-model-back','返回推理设置',icon('next')+'<span>推理设置</span>');
+      back.onclick=()=>{show('effort',effort);$('composer-effort-model').focus();};
+      panel.prepend(back);
       modelChoices(text(panel,'div','','composer-model-list'),panel);
       positionOptions();
     }else{showEffort();return;}
@@ -7624,9 +7681,10 @@ window.ComposerControls = (() => {
   panel.addEventListener('keydown',event=>{
     if(active!=='models'||!['ArrowUp','ArrowDown'].includes(event.key))return;
     const items=[...panel.querySelectorAll('.composer-menu-row:not(:disabled)')];
-    if(!items.length)return;
+    const current=items.indexOf(document.activeElement);
+    if(current<0)return;
     event.preventDefault();
-    const next=items.indexOf(document.activeElement)+(event.key==='ArrowDown'?1:-1);
+    const next=current+(event.key==='ArrowDown'?1:-1);
     items[(next+items.length)%items.length].focus();
   });
   function speechInput(control, input, capture, report) {
@@ -7656,8 +7714,11 @@ window.ComposerControls = (() => {
     permission.querySelector('span').textContent=$('task-notify').checked?'授权邮件':'仅分析';
     const selected=profiles.find(p=>p.enabled&&p.id===AnalysisMode.model());
     modelName.textContent=selected?.name||'选择模型';
-    effortLabel.textContent=labels[levels.indexOf(effective())]||'默认';
-    effort.setAttribute('aria-label',`选择模型与推理强度，${modelName.textContent}，${effortLabel.textContent}`);
+    effort.dataset.effort=effective();
+    effortLabel.textContent=labels[levels.indexOf(effort.dataset.effort)]||'默认';
+    priorityBadge.hidden=!prioritySelection();
+    paintPriority?.();
+    effort.setAttribute('aria-label',`选择模型与推理强度，${modelName.textContent}，${effortLabel.textContent}${priorityBadge.hidden?'':'，优先处理已开启'}`);
     positionOptions();
     window.DesktopWorkbench?.update();
   }
@@ -7670,7 +7731,9 @@ window.ComposerControls = (() => {
   new MutationObserver(syncMenu).observe(document.body,{attributes:true,attributeFilter:['class']});
   desktop.addEventListener('change',syncMenu);
   new ResizeObserver(positionOptions).observe(dock);
-  syncMenu();update();return {update,close,openModels,icon,button,effortPicker,effortLabel:level=>labels[levels.indexOf(level)]||'默认',modelChoices,speechInput};
+  syncMenu();update();return {update,close,openModels,icon,button,effortPicker,effortLabel:level=>labels[levels.indexOf(level)]||'默认',modelChoices,speechInput,
+    prioritySelection, prioritySupported:()=>prioritySupported,setPrioritySupport:supported=>{prioritySupported=supported;},
+    consumePriority(choice){if(choice&&choice===priorityChoice){priorityChoice=null;update();}}};
 })();
 
 /* Explicit local imports; preview responses never become archive receipts. */

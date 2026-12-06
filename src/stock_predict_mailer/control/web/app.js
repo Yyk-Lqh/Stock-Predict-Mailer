@@ -2020,6 +2020,9 @@ $('task-form').onsubmit = async event => {
     if (window.KnowledgeUI) Object.assign(request, window.KnowledgeUI.selection());
     const chosenModel = AnalysisMode.read('model');
     if (chosenModel) request.model_id = chosenModel;
+    const priority = window.ComposerControls.prioritySelection();
+    delete request.priority_processing;
+    if (priority) request.priority_processing = true;
     if (AnalysisMode.read('tools')) request.tools = AnalysisMode.tools();
     const notify = $('task-notify').checked;
     const recipients = notify ? window.MailRecipients?.values() : [];
@@ -2055,6 +2058,7 @@ $('task-form').onsubmit = async event => {
     if (sameSelection()) AnalysisMode.write('pending-run', pendingRun, scope);
     const task = await api('tasks', 'POST', body, undefined, scope);
     if (taskMode(task) !== scope.mode || !AnalysisMode.sameOwner(scope)) return;
+    window.ComposerControls.consumePriority(priority);
     if (body.submission_id && AnalysisMode.read(submissionKey, scope)?.id === body.submission_id) {
       AnalysisMode.write(submissionKey, null, scope);
     }

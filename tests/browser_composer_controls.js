@@ -4,7 +4,10 @@
   assert(location.port==='8768','Use the disposable fixture');
   const wait=async fn=>{for(let i=0;i<100;i++){if(await fn())return;await new Promise(resolve=>setTimeout(resolve,100));}throw Error('Timed out');};
   window.__composerCheck={state:'running',stage:'boot'};
-  await wait(()=>document.body.dataset.view==='analysis'&&window.ComposerControls);
+  await wait(()=>history.state?.analysisMode&&memoryKey&&window.ComposerControls);
+  document.querySelector('#rail-modes [data-desktop-mode="hall"]').click();
+  ConsoleNavigation.navigate('analysis');
+  await wait(()=>document.body.dataset.view==='analysis'&&AnalysisMode.active()==='standard');
   window.__composerCheck.stage='models';
   const suffix=Date.now();
   const first=await api('models','POST',{name:`Composer fixture A ${suffix}`,provider:'mock'});
@@ -34,7 +37,7 @@
   for(let i=0;i<120;i++){slider.value=String(i/119*3.2);slider.dispatchEvent(new Event('input',{bubbles:true}));}
   assert(field.value===before&&inputEvents===0&&changeEvents===0,'dragging does not refresh or save the form');
   await new Promise(requestAnimationFrame);
-  assert(slider.style.getPropertyValue('--effort-fill')==='80%','track paints the continuous drag position');
+  assert(slider.closest('.composer-effort-scale').style.getPropertyValue('--effort-fill')==='80%','track paints the continuous drag position');
   slider.value='2';slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}));
   assert(inputEvents===1&&changeEvents===1,'release commits exactly one form change');
   slider.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));

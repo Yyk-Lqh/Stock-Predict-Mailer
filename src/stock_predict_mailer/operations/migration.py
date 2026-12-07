@@ -114,7 +114,7 @@ def apply(cfg, config_path, archive, expected_plan, expected_preflight, *, store
             if backup._scan(cfg, config_path, crawler_workspace, port)["plan_id"] != current["plan_id"]:
                 fail("MIGRATION_SOURCE_CHANGED", "验证期间来源发生变化")
             file_identity = _delete_mode(root, relative)
-            if selected["version_source"] == "registered_and_structurally_verified":
+            if selected["version_source"] == "registered_and_structurally_verified" and selected["state"] == "current":
                 return {**result, "state": "already_current"}
             path = root / relative
             con = _connect(path)

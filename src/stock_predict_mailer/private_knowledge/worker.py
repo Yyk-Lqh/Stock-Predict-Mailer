@@ -18,7 +18,7 @@ from .service import Knowledge
 BEAT_EVERY = 10.0
 
 
-def run(root, *, once=False, poll=2, runtime_id=None):
+def run(root, *, once=False, poll=2, runtime_id=None, require_embeddings=True):
     from ..control.memory import Memory
     from ..control.store import Store
 
@@ -31,7 +31,7 @@ def run(root, *, once=False, poll=2, runtime_id=None):
                 return 0
             store = Store(root)
             Memory(store)
-            kb = Knowledge(store)
+            kb = Knowledge(store, require_embeddings=require_embeddings)
             if component.should_stop():
                 return 0
             host, pid, started = socket.gethostname(), os.getpid(), utcnow().isoformat()

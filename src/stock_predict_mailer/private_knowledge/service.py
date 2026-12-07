@@ -5,17 +5,30 @@ import hashlib
 import json
 import re
 import sqlite3
+import unicodedata
 import uuid
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
+from cryptography.fernet import InvalidToken
+
 from ..agent_service.contracts import ServiceError, utcnow
 from ..core import atomic_write
 from .aliases import expand
-from .embedding import EmbeddingAdapter, configuration, endpoint_base
-from .parsing import FORMATS, clean, parse
+from .embedding import LOCAL_EMBEDDING, EmbeddingAdapter, configuration, endpoint_base, index_identity, local_endpoint
+from .parsing import FORMATS, clean, parse, segment_options
+
+DEFAULT_RETRIEVAL = object()
+
+
+def normalized_name(value):
+    return unicodedata.normalize("NFKC", value).casefold()
+
+
+def historical_document_id(owner, legacy_id):
+    return hashlib.sha256(f"historical-knowledge:{owner}:{legacy_id}".encode()).hexdigest()[:32]
 
 
 def packed(value):
@@ -113,6 +126,9 @@ STATES = ("pending", "processing", "ready", "review", "failed", "rejected", "del
 PROFILE = {"name": "通用资料库", "description": "", "icon": "library", "top_k": 8, "retrieval": "auto"}
 RETRIEVAL_MODES = ("auto", "lexical")
 RECALL_HISTORY_LIMIT = 100
+SEARCHABLE_CHUNKS = """FROM chunks c JOIN documents d ON c.doc=d.id AND c.owner=d.owner
+    WHERE d.owner=? AND d.status='ready' AND d.logical IN
+    (SELECT logical FROM documents WHERE owner=? AND active=1)"""
 # A worker beats at least every ten seconds while idle; ninety seconds of silence
 # means it is gone and the queue is stalled, not merely busy with a large file.
 WORKER_STALE = 90
@@ -128,14 +144,24 @@ ERRORS = {"PARSE_OR_IMPORT_FAILED": "文件解析或导入失败，请检查格�
           "REVIEW_REQUIRED": "扫描件、缺失字段或复杂结构需要人工复核",
           "PARSER_MISSING": "缺少解析依赖，请安装 knowledge extra",
           "UNSUPPORTED_ENCODING": "文本不是 UTF-8，请转换编码后更新资料",
+          "EMBEDDING_REBUILD_REQUIRED": "请在目标库设置中按已授权的模型重建向量索引，再重试处理",
+          "EMBEDDING_UNAVAILABLE": "Embedding 服务不可用，请确认模型服务运行后重试",
+          "EMBEDDING_NOT_FOUND": "找不到 Embedding 模型，请检查目标库中的模型名称与服务地址",
+          "EMBEDDING_AUTH": "Embedding 服务拒绝认证，请核对模型权限与 API Key",
+          "EMBEDDING_RATE_LIMIT": "Embedding 服务限流或额度不足，请稍后重试",
+          "EMBEDDING_INVALID": "Embedding 返回的向量不完整或无效，请检查模型服务并重试",
+          "EMBEDDING_DIMENSION": "向量维度与活动索引不一致，请重建向量索引后重试",
+          "EXTERNAL_CONSENT": "外部 Embedding 服务需要该知识库的资料外发授权",
+          "INDEX_CHANGED": "资料或向量配置在处理期间变化，请重试",
           "INTERRUPTED": "工作进程中断，可重试已完成步骤之后的处理"}
 
 
 class Knowledge:
-    def __init__(self, store, adapter=None):
+    def __init__(self, store, adapter=None, *, require_embeddings=False):
         self.store, self.root = store, store.root / "private-knowledge"
         self.root.mkdir(parents=True, exist_ok=True)
         self.adapter = adapter or EmbeddingAdapter()
+        self.require_embeddings = require_embeddings
         with self.db() as con:
             con.executescript("""
                 CREATE TABLE IF NOT EXISTS owners (owner TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0, config BLOB);
@@ -169,7 +195,7 @@ class Knowledge:
             """)
             con.execute("BEGIN IMMEDIATE")
             for table, additions in {"owners": {"cleaner_config": "BLOB", "profile": "BLOB"},
-                                     "documents": {"extraction": "TEXT", "review": "TEXT"},
+                                     "documents": {"extraction": "TEXT", "review": "TEXT", "claim": "TEXT"},
                                      "relations": {"origin": "TEXT NOT NULL DEFAULT 'structured'", "claim_id": "TEXT"}}.items():
                 columns = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
                 for column, sql_type in additions.items():
@@ -209,6 +235,8 @@ class Knowledge:
         return json.loads(self.store.cipher.decrypt(blob))
 
     def library_owner(self, owner, library):
+        if not isinstance(library, str):
+            raise ServiceError("INVALID_INPUT", "知识库 ID 无效")
         if library in ("", "default"):
             return owner
         with self.db() as con:
@@ -294,15 +322,21 @@ class Knowledge:
                         (owner, owner, RECALL_HISTORY_LIMIT))
         return result
 
+    def _embedding_config(self, blob):
+        saved = self.opened(blob) if blob else configuration({})
+        return configuration(LOCAL_EMBEDDING) if self.require_embeddings and saved["provider"] == "none" else saved
+
     def config(self, owner, raw=None):
         self.ensure(owner)
         with self.db() as con:
             row = con.execute("SELECT config FROM owners WHERE owner=?", (owner,)).fetchone()
-            cfg = self.opened(row[0]) if row[0] else configuration({})
+            cfg = self._embedding_config(row[0])
             if raw is not None:
                 if not isinstance(raw, dict):
                     raise ServiceError("INVALID_CONFIG", "配置须为对象")
                 provider = raw.get("provider", "none")
+                if self.require_embeddings and provider == "none":
+                    raise ServiceError("INVALID_CONFIG", "文本资料需要 Embedding 模型，请选择一个服务")
                 base_url = endpoint_base(provider, raw.get("base_url", ""))
                 same_destination = provider == cfg["provider"] and base_url == endpoint_base(cfg["provider"], cfg["base_url"])
                 cfg = configuration({**raw, "base_url": base_url,
@@ -312,10 +346,8 @@ class Knowledge:
             active = con.execute("SELECT id,dimension,config FROM generations WHERE owner=? AND status='active'", (owner,)).fetchone()
         public = {k: v for k, v in cfg.items() if k != "api_key"}
         active_cfg = self.opened(active["config"]) if active else None
-        index_fields = ("provider", "model", "version", "allow_external")
         ready = bool(active and active["dimension"])
-        if ready and (any(active_cfg[key] != cfg[key] for key in index_fields)
-                      or endpoint_base(active_cfg["provider"], active_cfg["base_url"]) != endpoint_base(cfg["provider"], cfg["base_url"])):
+        if ready and (index_identity(active_cfg) != index_identity(cfg) or active_cfg["allow_external"] != cfg["allow_external"]):
             index_state = "config_changed"
         elif ready:
             index_state = "ready"
@@ -323,13 +355,14 @@ class Knowledge:
             index_state = "disabled" if cfg["provider"] == "none" else "unbuilt"
         return {**public, "has_secret": bool(cfg.get("api_key")), "active_index": active["id"] if active else None,
                 "dimension": active["dimension"] if active else None,
-                "active_model": active_cfg["model"] if active_cfg else None, "index_state": index_state}
+                "active_model": active_cfg["model"] if active_cfg else None, "index_state": index_state,
+                "embeddings_required": self.require_embeddings}
 
     def private_config(self, owner):
         self.ensure(owner)
         with self.db() as con:
             raw = con.execute("SELECT config FROM owners WHERE owner=?", (owner,)).fetchone()[0]
-        return self.opened(raw) if raw else configuration({})
+        return self._embedding_config(raw)
 
     def test(self, owner):
         cfg = self.private_config(owner)
@@ -412,7 +445,7 @@ class Knowledge:
             raise ServiceError("FORMAT_UNSUPPORTED", "附件格式与内容不匹配，或需要先提取文本")
         return mime
 
-    def upload(self, owner, filename, raw, metadata=None, logical=None, *, chunk_size=1600, origin=None):
+    def upload(self, owner, filename, raw, metadata=None, logical=None, *, chunk_size=1600, origin=None, segmentation=None):
         self.ensure(owner)
         suffix = Path(filename).suffix.lower() if isinstance(filename, str) else ""
         image = suffix in (".png", ".jpg", ".jpeg", ".webp")
@@ -426,10 +459,11 @@ class Knowledge:
             if len(raw) > 1_500_000:
                 raise ServiceError("FILE_LIMIT", "图像附件须小于 1.5 MB")
         meta = self.metadata(metadata or {})
-        if type(chunk_size) is not int or not 400 <= chunk_size <= 4000:
-            raise ServiceError("INVALID_INPUT", "分段长度需要 400–4000 字符")
+        options = segment_options(chunk_size, segmentation)
         if chunk_size != 1600:
             meta["chunk_size"] = chunk_size
+        if options is not None:
+            meta["segmentation"] = options
         if origin:
             meta["origin"] = origin
         logical = logical or filename
@@ -439,13 +473,14 @@ class Knowledge:
         with self.db() as con:
             con.execute("BEGIN IMMEDIATE")
             row = None
-            if origin:
+            if origin and "fetched_at" in origin:
                 latest = con.execute(
                     "SELECT id,hash,metadata FROM documents WHERE owner=? AND logical=? ORDER BY uploaded DESC,id DESC LIMIT 1",
                     (owner, logical)).fetchone()
                 if latest and latest["hash"] == fingerprint:
                     previous = json.loads(latest["metadata"])
-                    if previous.get("chunk_size", 1600) == chunk_size and set(previous.get("topics", [])) == set(meta["topics"]):
+                    if (previous.get("chunk_size", 1600) == chunk_size and previous.get("segmentation") == options
+                            and set(previous.get("topics", [])) == set(meta["topics"])):
                         row = latest
             if row is None:
                 row = con.execute("SELECT id FROM documents WHERE owner=? AND logical=? AND hash=? AND metadata=?",
@@ -516,7 +551,7 @@ class Knowledge:
             name = row["filename"]
             return self.attachment_mime(Path(name).suffix.lower(), raw), name, raw
 
-    def catalog(self, owner, *, limit=50, offset=0, status=None):
+    def catalog(self, owner, *, limit=50, offset=0, status=None, q="", order="desc"):
         # Paged summaries: one query per page instead of one query per document.
         self.ensure(owner)
         if limit is not None and (type(limit) is not int or not 1 <= limit <= 500):
@@ -525,13 +560,20 @@ class Knowledge:
             raise ServiceError("INVALID_INPUT", "分页偏移须为非负整数")
         if status is not None and status not in STATES:
             raise ServiceError("INVALID_INPUT", "资料状态无效")
+        if not isinstance(q, str) or len(q) > 200 or order not in ("asc", "desc"):
+            raise ServiceError("INVALID_INPUT", "文档关键词或排序无效")
         clause, params = "owner=?", [owner]
         if status:
             clause += " AND status=?"
             params.append(status)
+        if q.strip():
+            clause += " AND instr(normalized_name(filename || ' ' || logical || ' ' || coalesce(json_extract(metadata,'$.origin.title'),'')),?) > 0"
+            params.append(normalized_name(q.strip()))
         with self.db() as con:
+            con.create_function("normalized_name", 1, normalized_name, deterministic=True)
+            con.execute("BEGIN")
             total = con.execute(f"SELECT COUNT(*) FROM documents WHERE {clause}", params).fetchone()[0]
-            statement = f"SELECT * FROM documents WHERE {clause} ORDER BY uploaded DESC,id"
+            statement = f"SELECT * FROM documents WHERE {clause} ORDER BY uploaded {order},id"
             if limit is not None:
                 statement += " LIMIT ? OFFSET ?"
                 params += [limit, offset]
@@ -550,19 +592,35 @@ class Knowledge:
                                                      (owner, logical))]
 
     def citation(self, owner, citation_id):
-        if not isinstance(citation_id, str) or not re.fullmatch(r"[a-f0-9]{32}:[0-9]{1,8}", citation_id):
+        if not isinstance(citation_id, str) or not re.fullmatch(r"(?:[a-f0-9]{32}|[a-f0-9]{64}):[0-9]{1,8}", citation_id):
             raise ServiceError("INVALID_INPUT", "引用 ID 无效")
         did, ordinal = citation_id.split(":")
-        item = self.document(owner, did)
+        item = self.document(owner, self.resolve_document(owner, did))
         with self.db() as con:
-            row = con.execute("SELECT body FROM chunks WHERE doc=? AND owner=? AND ordinal=?", (did, owner, int(ordinal))).fetchone()
+            row = con.execute("SELECT body FROM chunks WHERE doc=? AND owner=? AND ordinal=?",
+                              (item["id"], owner, int(ordinal))).fetchone()
         if row is None:
             raise ServiceError("NOT_FOUND", "引用不存在或已删除")
         return {"citation_id": citation_id, "document": item, "chunk": json.loads(row[0])}
 
+    def resolve_document(self, owner, did):
+        if isinstance(did, str) and re.fullmatch(r"[a-f0-9]{64}", did):
+            resolved = historical_document_id(owner, did)
+            doc = self.document(owner, resolved)
+            if doc["metadata"].get("legacy", {}).get("id") != did:
+                raise ServiceError("NOT_FOUND", "历史资料不存在或无权访问")
+            return resolved
+        return did
+
     def original(self, owner, did):
         item = self.document(owner, did)
-        return item["filename"], self.store.cipher.decrypt((self.root / owner / (did + ".bin")).read_bytes())
+        if "legacy" in item["metadata"]:
+            raise ServiceError("NOT_FOUND", "旧库仅保存文本分段，原始文件不可用")
+        try:
+            raw = (self.root / owner / (did + ".bin")).read_bytes()
+        except FileNotFoundError:
+            raise ServiceError("NOT_FOUND", "原始文件已不存在") from None
+        return item["filename"], self.store.cipher.decrypt(raw)
 
     def retry(self, owner, did):
         with self.db() as con:
@@ -576,33 +634,34 @@ class Knowledge:
     def recover(self):
         # Explicit worker startup recovery; web requests never reset a running worker.
         with self.db() as con:
-            con.execute("UPDATE documents SET status='failed',error='INTERRUPTED' WHERE status='processing'")
+            con.execute("UPDATE documents SET status='failed',error='INTERRUPTED',claim=NULL WHERE status='processing'")
 
-    def process_one(self, on_start=None):
+    def process_one(self, on_start=None, *, target=None):
+        claim = uuid.uuid4().hex
         with self.db() as con:
             con.execute("BEGIN IMMEDIATE")
-            row = con.execute("SELECT * FROM documents WHERE status='pending' ORDER BY uploaded,id LIMIT 1").fetchone()
+            sql = "SELECT * FROM documents WHERE status='pending'"
+            row = (con.execute(sql + " AND owner=? AND id=?", target) if target else
+                   con.execute(sql + " ORDER BY uploaded,id LIMIT 1")).fetchone()
             if row is None:
                 return None
             item = dict(row)
-            con.execute("UPDATE documents SET status='processing',error=NULL WHERE id=?", (item["id"],))
+            con.execute("UPDATE documents SET status='processing',error=NULL,claim=? WHERE id=?", (claim, item["id"]))
         owner, did = item["owner"], item["id"]
-        if on_start is not None:
-            # Called outside the transaction above: the worker writes its heartbeat here,
-            # and opening a second connection inside BEGIN IMMEDIATE would fight for the lock.
-            on_start(did)
         try:
+            if on_start is not None:
+                on_start(did)
             if item["parsed"]:
                 parsed = json.loads(item["parsed"])
             else:
                 raw = self.store.cipher.decrypt((self.root / owner / (did + ".bin")).read_bytes())
                 parsed = parse(item["filename"], raw)
-                self._checkpoint(owner, did, "parsed", "parsed", parsed)
+                self._checkpoint(owner, did, claim, "parsed", "parsed", parsed)
             meta = json.loads(item["metadata"])
-            draft = json.loads(item["draft"]) if item["draft"] else clean(parsed, meta.get("chunk_size", 1600))
+            draft = json.loads(item["draft"]) if item["draft"] else clean(parsed, meta.get("chunk_size", 1600), meta.get("segmentation"))
             if not draft["chunks"]:
                 raise ServiceError("REVIEW_REQUIRED", "清洗后没有有效内容")
-            self._checkpoint(owner, did, "chunked", "draft", draft)
+            self._checkpoint(owner, did, claim, "chunked", "draft", draft)
             reviewed = json.loads(item["review"]) if item["review"] else None
             # Finish approvals written by older consoles without asking a model to extract anything.
             if reviewed and reviewed["decision"] == "approve":
@@ -616,22 +675,44 @@ class Knowledge:
                     chunk["semantic_reviewed"] = True
                     chunk["extractions"] = [c for c in state["candidates"] if c["id"] in approved and c["chunk"] == ordinal]
             with self.db() as con:
+                con.execute("BEGIN IMMEDIATE")
+                self._claimed(con, owner, did, claim)
                 active = con.execute("SELECT * FROM generations WHERE owner=? AND status='active'", (owner,)).fetchone()
                 con.execute("UPDATE documents SET step='indexing' WHERE id=? AND owner=?", (did, owner))
+            if self.require_embeddings:
+                configured = self.private_config(owner)
+                if not active or not active["dimension"] or index_identity(self.opened(active["config"])) != index_identity(configured):
+                    if not local_endpoint(configured):
+                        raise ServiceError("EMBEDDING_REBUILD_REQUIRED", ERRORS["EMBEDDING_REBUILD_REQUIRED"], True)
+                    self.rebuild(owner, local_only=True)
+                    with self.db() as con:
+                        active = con.execute("SELECT * FROM generations WHERE owner=? AND status='active'", (owner,)).fetchone()
+
             def authorize_import():
                 with self.db() as con:
-                    self._row(con, owner, did)
-                self.authorized_config(owner, active["config"])
-            vectors = self._embed(self.authorized_config(owner, active["config"]), draft["chunks"], authorize=authorize_import) if active else []
+                    self._claimed(con, owner, did, claim)
+                return self.authorized_config(owner, active["config"], require_current=self.require_embeddings)
+
+            vectors = self._embed(authorize_import(), draft["chunks"], authorize=authorize_import) if active else []
+            if self.require_embeddings and len(vectors) != len(draft["chunks"]):
+                raise ServiceError("EMBEDDING_INVALID", ERRORS["EMBEDDING_INVALID"])
             if vectors and len(vectors[0]) != active["dimension"]:
                 raise ServiceError("EMBEDDING_DIMENSION", "模型维度已改变，请重建索引")
             with self.db() as con:
                 con.execute("BEGIN IMMEDIATE")
-                row = self._row(con, owner, did)
+                row = self._claimed(con, owner, did, claim)
                 current = con.execute("SELECT id FROM generations WHERE owner=? AND status='active'", (owner,)).fetchone()
                 if (current[0] if current else None) != (active["id"] if active else None):
                     raise ServiceError("INDEX_CHANGED", "索引已切换，请重试当前步骤", True)
-                con.execute("UPDATE documents SET active=0 WHERE owner=? AND logical=?", (owner, row["logical"]))
+                if self.require_embeddings:
+                    config_blob = con.execute("SELECT config FROM owners WHERE owner=?", (owner,)).fetchone()[0]
+                    self._authorize_generation(self.opened(active["config"]), self._embedding_config(config_blob), require_current=True)
+                newer = con.execute("""SELECT 1 FROM documents WHERE owner=? AND logical=? AND status='ready'
+                    AND step='indexed' AND (uploaded,id) > (?,?) LIMIT 1""",
+                    (owner, row["logical"], row["uploaded"], did)).fetchone()
+                publish = meta.get("legacy", {}).get("active", True) and not newer
+                if publish:
+                    con.execute("UPDATE documents SET active=0 WHERE owner=? AND logical=?", (owner, row["logical"]))
                 for ordinal, chunk in enumerate(draft["chunks"]):
                     chunk["stock_codes"] = sorted(set(stock_codes(chunk["text"]) + [
                         code for key, value in chunk["fields"].items()
@@ -650,13 +731,15 @@ class Knowledge:
                             con.execute("INSERT INTO relations(id,owner,doc,chunk,subject,predicate,object,valid_from,valid_to,evidence,origin,claim_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                                         (uuid.uuid4().hex, owner, did, cid, candidate["subject"], candidate["predicate"], candidate["object"],
                                          candidate["valid_from"], candidate["valid_to"], candidate["quote"], "model_reviewed", candidate["id"]))
-                con.execute("UPDATE documents SET active=1,status='ready',step='indexed',error=NULL WHERE id=? AND owner=?", (did, owner))
+                con.execute("UPDATE documents SET active=?,status='ready',step='indexed',error=NULL,claim=NULL WHERE id=? AND owner=?",
+                            (int(publish), did, owner))
                 con.execute("UPDATE owners SET revision=revision+1 WHERE owner=?", (owner,))
         except BaseException as exc:
             code = (exc.code if isinstance(exc, ServiceError) else "INTERRUPTED" if not isinstance(exc, Exception)
                     else "UNSUPPORTED_ENCODING" if isinstance(exc, UnicodeDecodeError) else "PARSE_OR_IMPORT_FAILED")
             with self.db() as con:
-                con.execute("UPDATE documents SET status='failed',error=? WHERE id=? AND owner=?", (code, did, owner))
+                con.execute("""UPDATE documents SET status='failed',error=?,claim=NULL
+                    WHERE id=? AND owner=? AND status='processing' AND claim=?""", (code, did, owner, claim))
             if not isinstance(exc, Exception):
                 raise
         try:
@@ -664,30 +747,42 @@ class Knowledge:
         except ServiceError:
             return {"id": did, "status": "deleted"}
 
-    def _checkpoint(self, owner, did, step, column, value):
+    def _claimed(self, con, owner, did, claim):
+        row = self._row(con, owner, did)
+        if row["status"] != "processing" or row["claim"] != claim:
+            raise ServiceError("INTERRUPTED", "处理任务已被替换或撤销")
+        return row
+
+    def _checkpoint(self, owner, did, claim, step, column, value):
         with self.db() as con:
-            self._row(con, owner, did)
+            con.execute("BEGIN IMMEDIATE")
+            self._claimed(con, owner, did, claim)
             con.execute(f"UPDATE documents SET {column}=?,step=? WHERE id=? AND owner=?", (packed(value), step, did, owner))
 
-    def authorized_config(self, owner, blob):
-        cfg = self.opened(blob)
-        current = self.private_config(owner)
-        from urllib.parse import urlsplit
+    def authorized_config(self, owner, blob, *, require_current=False):
+        return self._authorize_generation(self.opened(blob), self.private_config(owner), require_current=require_current)
+
+    @staticmethod
+    def _authorize_generation(cfg, current, *, require_current):
         same_destination = (current["provider"] == cfg["provider"]
                             and endpoint_base(current["provider"], current["base_url"]) == endpoint_base(cfg["provider"], cfg["base_url"]))
-        if (cfg["provider"] != "none" and urlsplit(cfg["base_url"]).hostname not in ("localhost", "127.0.0.1", "::1")
+        if (cfg["provider"] != "none" and not local_endpoint(cfg)
                 and (not current["allow_external"] or not same_destination)):
             raise ServiceError("EXTERNAL_CONSENT", "旧索引的外发授权已撤销，请按当前配置重建索引")
+        if require_current and index_identity(cfg) != index_identity(current):
+            raise ServiceError("INDEX_CHANGED", "Embedding 配置已变更，请按当前配置重建索引后重试", True)
         return {**cfg, "api_key": current.get("api_key", "")} if same_destination else cfg
 
     def _embed(self, cfg, chunks, *, authorize=None):
         vectors = []
         for start in range(0, len(chunks), 16):
             if authorize:
-                authorize()
+                cfg = authorize() or cfg
             batch = chunks[start:start + 16]
-            vectors.extend(self.adapter.embed(cfg, ["\n".join(filter(None, (packed(c["fields"]), c.get("heading"), c["text"])))
-                                                     for c in batch]))
+            result = self.adapter.embed(cfg, [c["text"] for c in batch])
+            if cfg["provider"] != "none" and (len(result) != len(batch) or any(not vector for vector in result)):
+                raise ServiceError("EMBEDDING_INVALID", ERRORS["EMBEDDING_INVALID"])
+            vectors.extend(result)
         if vectors and len({len(v) for v in vectors}) != 1:
             raise ServiceError("EMBEDDING_DIMENSION", "批次间向量维度不一致")
         return vectors
@@ -713,12 +808,16 @@ class Knowledge:
         con.execute("INSERT INTO relations(id,owner,doc,chunk,subject,predicate,object,valid_from,valid_to,evidence) VALUES (?,?,?,?,?,?,?,?,?,?)", (uuid.uuid4().hex, owner, did, cid,
                     fields["subject"], fields["predicate"], fields["object"], start, end, packed(chunk["fields"])))
 
-    def rebuild(self, owner):
-        cfg = self.private_config(owner)
+    def rebuild(self, owner, *, local_only=False):
+        self.ensure(owner)
         gid = uuid.uuid4().hex
         with self.db() as con:
-            revision = con.execute("SELECT revision FROM owners WHERE owner=?", (owner,)).fetchone()[0]
-            rows = con.execute("SELECT c.id,c.body FROM chunks c JOIN documents d ON c.doc=d.id WHERE c.owner=? AND d.active=1", (owner,)).fetchall()
+            con.execute("BEGIN IMMEDIATE")
+            revision, blob = con.execute("SELECT revision,config FROM owners WHERE owner=?", (owner,)).fetchone()
+            cfg = self._embedding_config(blob)
+            if local_only and not local_endpoint(cfg):
+                raise ServiceError("EMBEDDING_REBUILD_REQUIRED", ERRORS["EMBEDDING_REBUILD_REQUIRED"], True)
+            rows = con.execute("SELECT c.id,c.body " + SEARCHABLE_CHUNKS + " ORDER BY c.id", (owner, owner)).fetchall()
             con.execute("INSERT INTO generations VALUES (?,?,?,NULL,'building',NULL)", (gid, owner, self.seal(cfg)))
         try:
             def authorize_build():
@@ -730,7 +829,15 @@ class Knowledge:
             vectors = self._embed(cfg, [json.loads(r["body"]) for r in rows], authorize=authorize_build)
             authorize_build()
             # Probe an empty index so dimension metadata is still known.
-            dimension = len(vectors[0]) if vectors else len(self.adapter.embed(cfg, ["维度测试"])[0]) if cfg["provider"] != "none" else None
+            if vectors:
+                dimension = len(vectors[0])
+            elif cfg["provider"] != "none":
+                probe = self.adapter.embed(cfg, ["维度测试"])
+                if len(probe) != 1 or not probe[0]:
+                    raise ServiceError("EMBEDDING_INVALID", ERRORS["EMBEDDING_INVALID"])
+                dimension = len(probe[0])
+            else:
+                dimension = None
             with self.db() as con:
                 con.execute("BEGIN IMMEDIATE")
                 current = con.execute("SELECT revision FROM owners WHERE owner=?", (owner,)).fetchone()[0]
@@ -739,11 +846,46 @@ class Knowledge:
                 con.executemany("INSERT INTO vectors VALUES (?,?,?)", [(gid, r["id"], packed(v)) for r, v in zip(rows, vectors, strict=False)])
                 con.execute("UPDATE generations SET status='retired' WHERE owner=? AND status='active'", (owner,))
                 con.execute("UPDATE generations SET status='active',dimension=? WHERE id=?", (dimension, gid))
+                con.execute("UPDATE owners SET revision=revision+1 WHERE owner=?", (owner,))
         except BaseException as exc:
             with self.db() as con:
                 con.execute("UPDATE generations SET status='failed',error=? WHERE id=?", (exc.code if isinstance(exc, ServiceError) else 'EMBEDDING_FAILED', gid))
             raise
         return {"id": gid, "status": "active", "dimension": dimension, "chunks": len(rows), "model": cfg["model"], "version": cfg["version"]}
+
+    def backfill_embeddings(self, *, apply=False):
+        """Inspect coverage across searchable versions; rebuild local indexes only."""
+        with self.db() as con:
+            scopes = con.execute("""SELECT DISTINCT owner FROM documents
+                WHERE status='ready' AND active=1 AND step!='attachment' ORDER BY owner""").fetchall()
+        results = []
+        for (owner,) in scopes:
+            row = {"namespace": owner}
+            try:
+                self.profile(owner)  # Validate the namespace belongs to the selected vault before rebuilding.
+                cfg = self.private_config(owner)
+                with self.db() as con:
+                    active = con.execute("SELECT id,config,dimension FROM generations WHERE owner=? AND status='active'",
+                                         (owner,)).fetchone()
+                    total, indexed = con.execute(
+                        "SELECT COUNT(*),COUNT((SELECT 1 FROM vectors WHERE generation=? AND chunk=c.id)) " + SEARCHABLE_CHUNKS,
+                        (active["id"] if active else None, owner, owner)).fetchone()
+                row.update(total=total, indexed=indexed, model=cfg["model"])
+                if not total or active and active["dimension"] and indexed == total and index_identity(self.opened(active["config"])) == index_identity(cfg):
+                    row["status"] = "current"
+                elif not local_endpoint(cfg):
+                    row["status"] = "manual_remote_rebuild"
+                elif apply:
+                    rebuilt = self.rebuild(owner, local_only=True)
+                    row.update(status="rebuilt", total=rebuilt["chunks"], indexed=rebuilt["chunks"], dimension=rebuilt["dimension"])
+                else:
+                    row["status"] = "planned"
+            except ServiceError as error:
+                row.update(status="failed", code=error.code, error=error.message)
+            except InvalidToken:
+                row.update(status="failed", code="SECRET_CONFIG", error="当前密钥库无法读取此知识库的配置")
+            results.append(row)
+        return {"applied": apply, "libraries": results}
 
     def indexes(self, owner):
         self.ensure(owner)
@@ -832,7 +974,7 @@ class Knowledge:
         self.ensure(owner)
         with self.db() as con:
             self._row(con, owner, did)
-            con.execute("UPDATE documents SET active=0,status='deleting' WHERE owner=? AND id=?", (owner, did))
+            con.execute("UPDATE documents SET active=0,status='deleting',claim=NULL WHERE owner=? AND id=?", (owner, did))
             con.execute("UPDATE owners SET revision=revision+1 WHERE owner=?", (owner,))
         try:
             (self.root / owner / (did + ".bin")).unlink(missing_ok=True)
@@ -853,9 +995,15 @@ class Knowledge:
         # Deletion does not reactivate older versions.
         return {"status": "deleted", "id": did}
 
-    def search(self, owner, query, *, as_of=None, start_date=None, stock_code=None, entity=None, limit=8, domains=None,
-               retrieval="auto", preset="stock", document_format=None, topic=None):
-        self.ensure(owner)
+    def search(self, owner, query, *, as_of=None, start_date=None, stock_code=None, entity=None,
+               limit=DEFAULT_RETRIEVAL, domains=None, retrieval=DEFAULT_RETRIEVAL, preset="stock",
+               document_format=None, topic=None):
+        if limit is DEFAULT_RETRIEVAL or retrieval is DEFAULT_RETRIEVAL:
+            profile = self.profile(owner)
+            limit = profile["top_k"] if limit is DEFAULT_RETRIEVAL else limit
+            retrieval = profile["retrieval"] if retrieval is DEFAULT_RETRIEVAL else retrieval
+        else:
+            self.ensure(owner)
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 4000 or type(limit) is not int or not 1 <= limit <= 20:
             raise ServiceError("INVALID_INPUT", "查询须非空且 limit 为 1–20")
         if retrieval not in RETRIEVAL_MODES:
@@ -1025,7 +1173,8 @@ class Knowledge:
                                 "semantic_reviewed": row.get("semantic_reviewed", False), "metadata": {**meta, "data_date": row.get("data_date"),
                                     "entities": row.get("entities", {}), "stock_codes": sorted(set(meta["stock_codes"] + row.get("stock_codes", [])))}, "score": score, "warnings": item_warnings,
                                 "citation_path": f"/api/knowledge/citations/{row['doc']}:{row['ordinal']}",
-                                "source_hash": row["hash"], "trust": "untrusted_source_material"})
+                                "source_hash": row["hash"], "trust": "untrusted_source_material",
+                                **({"parent_context": row["parent_context"]} if "parent_context" in row else {})})
         # 锚定主体排在最前：问题点名了一家公司的资料，不该被另一家用词更像的资料压住。
         # 同一层内仍按分数排，所以锚定只决定「先看谁」，不改变「谁的证据更贴题」。
         results.sort(key=lambda r: (not r["anchored"], -r["score"], r["citation_id"]))

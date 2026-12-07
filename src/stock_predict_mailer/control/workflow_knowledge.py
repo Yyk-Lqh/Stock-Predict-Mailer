@@ -77,7 +77,7 @@ def emit_search(budget, key, as_of, filters, searched, hits, config, **details):
                                     for hit in hits], **details)
 
 
-async def retrieve(knowledge, libraries, source, config, as_of, budget, key):
+async def retrieve(knowledge, libraries, source, config, as_of, budget, key, *, legacy_output=False):
     batches, searched = [], []
     filters = filters_for(config, source)
     limit = config["limit"]
@@ -99,6 +99,12 @@ async def retrieve(knowledge, libraries, source, config, as_of, budget, key):
         # Three reciprocal-rank signals each contribute at most 1/61.
         batches.append([(library, item) for item in match["results"] if item["score"] * 61 / 3 >= threshold])
         searched.append(library_receipt(library, profile, match))
-    hits = merge_hits(batches, limit)
+    if legacy_output:
+        fields = ("citation_id", "filename", "logical", "text", "document_id", "source_hash", "location", "metadata")
+        hits = [{**{field: item[field] for field in fields if field in item},
+                 "library_id": library, "source_version": item["document_id"]}
+                for library, item in batches[0]]
+    else:
+        hits = merge_hits(batches, limit)
     emit_search(budget, key, as_of, filters, searched, hits, config)
     return {"result": hits, "hits": hits}

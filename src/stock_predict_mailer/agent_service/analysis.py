@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from ..core import digest
 from .adapters import http_json
@@ -123,7 +124,11 @@ def validate_analysis(value, settings=None):
             fail("知识证据包无效")
         ids = []
         for item in evidence["results"]:
-            keys(item, ("citation_id", "document_id", "source_hash", "filename", "location", "text", "metadata", "warnings", "trust"))
+            keys(item, ("citation_id", "document_id", "source_hash", "filename", "location", "text", "metadata", "warnings", "trust"),
+                 ("library_id",))
+            library = item.get("library_id", "default")
+            if not isinstance(library, str) or not re.fullmatch(r"default|[a-f0-9]{32}", library):
+                fail("知识证据所属知识库无效")
             if item["trust"] != "untrusted_source_material" or not all(isinstance(item[k], str) for k in ("citation_id", "document_id", "source_hash", "filename", "text")):
                 fail("知识证据来源无效")
             if not isinstance(item["location"], dict) or not isinstance(item["metadata"], dict) or not isinstance(item["warnings"], list):

@@ -22,7 +22,7 @@ from stock_predict_mailer.control.memory import Memory
 from stock_predict_mailer.control.store import Store
 from stock_predict_mailer.mail_core import MailCore
 from stock_predict_mailer.operations import schema_planning as sp
-from stock_predict_mailer.operations.schema_models import catalogue, execute_group
+from stock_predict_mailer.operations.schema_models import APPLICATION_ID, DATABASE_VERSION, catalogue, execute_group
 from stock_predict_mailer.private_knowledge.service import Knowledge
 from stock_predict_mailer.private_knowledge.sources import KnowledgeSources
 
@@ -143,9 +143,10 @@ class SchemaTests(unittest.TestCase):
             con.execute("INSERT INTO chunk_fts(terms) VALUES ('CONFIDENTIAL-TEXT')")
         before = self.files()
         value = self.plan("knowledge")
-        self.assertEqual(value["changes"], 8, value)
+        self.assertEqual(value["changes"], 9, value)
         operations = {item["id"]: item for item in value["databases"][0]["operations"]}
         self.assertIn("knowledge.profile", operations)
+        self.assertIn("knowledge.claim", operations)
         self.assertEqual(operations["knowledge.recall.initialize"]["data_effect"], "creates_empty_recall_history")
         self.assertNotIn("CONFIDENTIAL", json.dumps(value))
         self.assertTrue(self.rehearse("knowledge")["rehearsal"][0]["target_verified"])
@@ -156,7 +157,20 @@ class SchemaTests(unittest.TestCase):
 
     def test_supported_partial_knowledge_additions(self):
         self.create("knowledge", "knowledge.core", additions=["knowledge.extraction"])
-        self.assertEqual(self.plan("knowledge")["changes"], 7)
+        self.assertEqual(self.plan("knowledge")["changes"], 8)
+        self.assertTrue(self.rehearse("knowledge")["rehearsal"][0]["target_verified"])
+
+    def test_registered_knowledge_can_add_the_worker_claim_column(self):
+        prior = [change["id"] for change in catalogue()["groups"]["knowledge.core"]["additions"]
+                 if change["id"] != "knowledge.claim"]
+        self.create("knowledge", "knowledge.core", additions=prior)
+        self.create("knowledge", "knowledge.workers", "knowledge.recall")
+        with database(self.path("knowledge")) as con:
+            con.execute(f"PRAGMA application_id={APPLICATION_ID}")
+            con.execute(f"PRAGMA user_version={DATABASE_VERSION}")
+        value = self.plan("knowledge")
+        self.assertEqual(value["state"], "upgrade_available")
+        self.assertEqual([item["id"] for item in value["databases"][0]["operations"]], ["knowledge.claim"])
         self.assertTrue(self.rehearse("knowledge")["rehearsal"][0]["target_verified"])
 
     def test_new_knowledge_workers_and_owner_map_are_recognized(self):
@@ -296,21 +310,13 @@ class SchemaTests(unittest.TestCase):
 
         before = self.plan("control")
         self.assertEqual(before["state"], "upgrade_available", before)
-        self.assertEqual(before["changes"], 3)
+        self.assertEqual(before["changes"], 4)
+        self.assertIn("control.memory_owner_mode", [item["id"] for item in before["databases"][0]["operations"]])
         self.assertTrue(self.rehearse("control")["rehearsal"][0]["target_verified"])
 
         Memory(store)
         after = self.plan("control")
         self.assertEqual(after["state"], "current", after)
-
-    def test_runtime_memory_index_accepts_existing_workspaces_and_checks_its_definition(self):
-        self.create("control", "control.base", "control.memory")
-        before = self.plan("control")
-        self.assertEqual(before["state"], "current", before)
-
-        with database(self.path("control")) as con:
-            con.execute("CREATE INDEX memory_owner_mode ON memory_vectors(mode,owner)")
-        self.assert_blocked("control", "STRUCTURAL_DRIFT")
 
     def test_partial_optional_memory_blocks(self):
         self.create("control", "control.base", "control.memory")

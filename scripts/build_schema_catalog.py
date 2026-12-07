@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "src/stock_predict_mailer/operations/schema_catalog.json"
 
 # Historical state.sqlite3 layout, retained after upstream removed knowledge.py.
-# This is recognition only: the facade does not auto-migrate old evidence or ACLs.
+# Content migration is explicit. The structural catalogue recognizes the source layout.
 LEGACY_KNOWLEDGE = [
     "CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, logical_key TEXT NOT NULL, title TEXT NOT NULL, published_at TEXT NOT NULL, available_at TEXT NOT NULL, active INTEGER NOT NULL);",
     "CREATE TABLE IF NOT EXISTS document_acl (document_id TEXT NOT NULL, principal TEXT NOT NULL, PRIMARY KEY (document_id, principal));",
@@ -51,9 +51,11 @@ def object_name(sql):
     return match[1]
 
 
-def addition(identifier, table, column, declaration, *, data_sql=None, effect="adds_defaulted_or_nullable_column"):
+def addition(identifier, table, column, declaration, *, data_sql=None, effect="adds_defaulted_or_nullable_column",
+             registered_upgrade=False):
     return {"id": identifier, "table": table, "column": column, "sql": f"ALTER TABLE {table} ADD COLUMN {column} {declaration}",
-            "data_sql": data_sql or [], "data_effect": effect}
+            "data_sql": data_sql or [], "data_effect": effect,
+            **({"registered_upgrade": True} if registered_upgrade else {})}
 
 
 def build():
@@ -75,16 +77,16 @@ def build():
     group("control.base", "stock_predict_mailer/control/store.py")
     memory_module = "stock_predict_mailer/control/memory.py"
     workflow_objects = {"workflow_conversations", "workflow_conversation_id"}
-    memory_runtime_indexes = {"memory_owner_mode"}
+    memory_mode_index = "memory_owner_mode"
+    index_sql = next(sql for sql in ddl(memory_module) if object_name(sql) == memory_mode_index)
     # Memory initializes these objects on startup. Older memory databases may omit both.
-    group("control.memory", memory_module, exclude_objects=workflow_objects | memory_runtime_indexes, additions=[
+    group("control.memory", memory_module, exclude_objects=workflow_objects | {memory_mode_index}, additions=[
         addition("control.conversations_mode", "conversations", "mode", "TEXT"),
         addition("control.memory_pending_mode", "memory_pending", "mode", "TEXT"),
         addition("control.memory_vectors_mode", "memory_vectors", "mode", "TEXT"),
+        {"id": "control.memory_owner_mode", "object": "index:" + memory_mode_index, "sql": index_sql,
+         "data_sql": [], "data_effect": "creates_index", "registered_upgrade": True},
     ])
-    groups["control.memory"]["runtime_indexes"] = [
-        sql for sql in ddl(memory_module) if object_name(sql) in memory_runtime_indexes
-    ]
     group("control.workflow_conversations", memory_module, objects=workflow_objects)
     groups["control.receipts"] = {"source": "historical control/orchestrator", "ddl": ["CREATE TABLE IF NOT EXISTS mcp_mail (id TEXT PRIMARY KEY,status TEXT);"],
                                   "additions": [], "initialize_when_absent": False, "target_revision": "1"}
@@ -94,11 +96,12 @@ def build():
         addition("knowledge.cleaner_config", "owners", "cleaner_config", "BLOB"),
         addition("knowledge.extraction", "documents", "extraction", "TEXT"),
         addition("knowledge.review", "documents", "review", "TEXT"),
+        addition("knowledge.claim", "documents", "claim", "TEXT", registered_upgrade=True),
         addition("knowledge.origin", "relations", "origin", "TEXT NOT NULL DEFAULT 'structured'"),
         addition("knowledge.claim_id", "relations", "claim_id", "TEXT"),
         addition("knowledge.profile", "owners", "profile", "BLOB"),
     ])
-    groups["knowledge.core"]["target_revision"] = "3"
+    groups["knowledge.core"]["target_revision"] = "4"
     group("knowledge.workers", "stock_predict_mailer/private_knowledge/service.py", objects={"workers"}, initialize=True)
     group("knowledge.recall", "stock_predict_mailer/private_knowledge/service.py", objects={"recall_history", "recall_owner"}, initialize=True)
     groups["knowledge.recall"]["initialize_data_effect"] = "creates_empty_recall_history"

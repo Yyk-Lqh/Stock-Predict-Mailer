@@ -38,6 +38,18 @@ uv run stock-research-workbench --config config/agent-example.toml run --send
 
 The command prints the report path and mail receipt. A `simulated` receipt points to a local `.eml` under the configured workspace. [Mail guide](docs/mail-and-running.md)
 
+### Start from an installed wheel
+
+If you installed a wheel built with `uv build --wheel`, run the following in a directory for your local workspace. The first command creates a Mock configuration and leaves any existing file intact. The workspace is relative to that configuration file.
+
+```shell
+stock-research-workbench init-config
+stock-research-workbench --config workbench.toml run --send
+stock-research-workbench --config workbench.toml console --port 8767
+```
+
+Pass a filename to `init-config` to write it elsewhere. For an existing workspace, pass its original configuration to `--config`.
+
 ## Console modes
 
 | Mode | Entry point and result |
@@ -76,6 +88,7 @@ uv run python -m unittest discover -s tests -v
 uv run python scripts/build_console.py --check --check-budget
 uv run python scripts/build_schema_catalog.py --check
 uv run python scripts/build_runtime_diagram.py --check
+uv run --locked python scripts/check_installed_wheel.py
 ```
 
 CI covers Linux and Windows, with Python 3.11 and 3.13 in the full matrix. Regenerate the console bundle with `uv run python scripts/build_console.py` after editing web modules. [Local browser acceptance](docs/professional-workflow.md#本机复跑)

@@ -219,10 +219,22 @@ window.KnowledgeImport = (() => {
     const tagList = text(tagsBox, 'p', '', 'knowledge-segment-tags hint');
     const index = mk('div', 'knowledge-segment-index');
     group('目标知识库检索').append(index); renderIndexStatus(index, draft);
+    const candidates = entry.items.filter(item => item.status === 'candidate');
+    const companiesBox = group('公司标签', '按资料填写公司全称。一行一个，也可用顿号分隔。');
+    for (const item of candidates) {
+      const field = mk('textarea'); field.rows = 2; field.maxLength = 4100;
+      field.value = item.companyTags || '';
+      field.placeholder = '可选';
+      label(companiesBox, item.name, field);
+      field.oninput = () => {
+        item.companyTags = field.value;
+        field.setCustomValidity(invalidLabels(companyLabels(field.value)) ? '最多 40 个公司，每个不超过 100 个字符。' : '');
+        persist(draft);
+      };
+    }
 
     text(side, 'h3', '分段预览');
     const fileSelect = mk('select'); label(side, '预览来源', fileSelect);
-    const candidates = entry.items.filter(item => item.status === 'candidate');
     for (const item of candidates) fileSelect.add(new Option(item.name, item.key));
     fileSelect.value = candidates.some(item => item.key === entry.previewKey) ? entry.previewKey : candidates[0]?.key || '';
     fileSelect.disabled = candidates.length < 2;
@@ -288,6 +300,7 @@ window.KnowledgeImport = (() => {
       persist(draft);
     }
     form.oninput = event => {
+      if (companiesBox.contains(event.target)) return;
       captureRules();
       if (event.target === topics) persist(draft);
       else invalidate();
@@ -339,6 +352,8 @@ window.KnowledgeImport = (() => {
     return btoa(data);
   }
   const topicTags = value => [...new Set(value.split(/[，,、]/).map(tag => tag.trim()).filter(Boolean))];
+  const companyLabels = value => [...new Set(value.split(/[\r\n、，]/).map(tag => tag.trim()).filter(Boolean))];
+  const invalidLabels = values => values.length > 40 || values.some(value => [...value].length > 100);
 
   function filesPanel(draft,entry,main){
     const rules=draft.rules||defaults;
@@ -516,17 +531,20 @@ window.KnowledgeImport = (() => {
     const tags=topicTags(entry.topicTags||'');
     if(tags.length>40||tags.some(value=>value.length>100))
       return message(draft,entry,'最多添加 40 个主题标签，每个不超过 100 个字符。');
+    const invalid = candidates.find(item => invalidLabels(companyLabels(item.companyTags || '')));
+    if (invalid) return message(draft,entry,`${invalid.name} 最多填写 40 个公司标签，每个不超过 100 个字符。`);
     if(entry.source!=='upload')entry.message='';
     entry.busy=true;entry.step=3;refreshView(draft,entry);
     try{
       const target=await ensureTarget(draft);
       for(const item of candidates){
         item.status='sending';item.error='';refreshView(draft,entry);
+        const companies = companyLabels(item.companyTags || '');
         try{
           const result=item.preview
-            ? await call(draft,'import/submit','POST',{id:item.preview,chunk_size:entry.size,topics:tags,segmentation:entry.segmentation})
+            ? await call(draft,'import/submit','POST',{id:item.preview,chunk_size:entry.size,topics:tags,companies,segmentation:entry.segmentation})
             : await draft.bridge.upload(item.file,{context:{...draft.bridge.context,knowledgeLibrary:target},chunkSize:entry.size,
-              segmentation:entry.segmentation, metadata:{...item.metadata,topics:tags}});
+              segmentation:entry.segmentation, metadata:{...item.metadata,topics:tags,companies}});
           item.doc=result.id;item.status=result.status;item.error=result.error_message;
         }catch(error){item.status='submit_failed';item.error=error.message;}
         refreshView(draft,entry);
@@ -695,5 +713,5 @@ window.KnowledgeImport = (() => {
       main.append(button('查看处理结果',()=>{entry.step=3;refreshView(draft,entry);schedule();}));
     previousImports(draft,entry,main);
   }
-  return {open,leave,shouldResume,fileData};
+  return {open,leave,shouldResume,fileData,companyLabels,invalidLabels};
 })();

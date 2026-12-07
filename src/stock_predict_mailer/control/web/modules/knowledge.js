@@ -165,6 +165,10 @@ window.KnowledgeUI = (() => {
     </div>
     <div id="knowledge-documents-list" class="knowledge-documents-list"></div>
     <p id="knowledge-documents-status" class="hint" role="status"></p>
+    <details id="knowledge-company-preview" class="kb-advanced">
+      <summary>旧资料公司标签预检</summary>
+      <div data-company-preview-host></div>
+    </details>
     <details><summary>入库进度</summary><div id="knowledge-queue" class="queue-bar"></div></details>
     <section id="knowledge-detail" class="knowledge-detail" hidden></section>`;
   for (const [value, label] of Object.entries(STATE)) {
@@ -377,6 +381,8 @@ window.KnowledgeUI = (() => {
       if (surface === 'create') goCatalog();
     }
     ++detailRequest; ++searchRequest; ++historyRequest; window.DesktopLibrary?.resetKnowledge();
+    $('knowledge-company-preview').open = false;
+    resetCompanyPreview?.();
     ++epoch; clearTimeout(timer); clearTimeout(queueTimer); clearTimeout(documentsSearchTimer); waiting = null;
     documents = []; catalog = {total: 0, review: 0};
     profile = profileRequest = null; activeModel = ''; historyPage = 1;
@@ -412,6 +418,13 @@ window.KnowledgeUI = (() => {
     $('knowledge-documents-status').textContent = catalog.total ? `已显示 ${documents.length} / ${catalog.total} 个版本` : '';
     if (documents.length < catalog.total) host.append(action('加载更多文档', () => load(true)));
   }
+  let resetCompanyPreview;
+  $('knowledge-company-preview').addEventListener('toggle', safe(async event => {
+    if (!event.currentTarget.open || resetCompanyPreview) return;
+    const host = event.currentTarget.querySelector('[data-company-preview-host]');
+    const { mount } = await import('/knowledge-company-preview.mjs');
+    resetCompanyPreview ||= mount(host, {identity, capture, kbApi, openDocuments, text, action, ...window.KnowledgeImport});
+  }));
   function renderDocumentsTable(host, items) {
     const table = document.createElement('table'); table.className = 'knowledge-documents-table';
     table.innerHTML = '<thead><tr><th scope="col">名称</th><th scope="col">来源</th><th scope="col">上传时间</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>';
@@ -617,6 +630,7 @@ window.KnowledgeUI = (() => {
     for (const warning of item.warnings || []) text(host, 'p', typeof warning === 'string' ? warning : JSON.stringify(warning), 'note warn');
     const actions = document.createElement('div'); actions.className = 'actions mt-16';
     const close = action('关闭详情', closeDetail); close.classList.add('knowledge-detail-close'); actions.append(close);
+    if (item.metadata.company_labels_from) actions.append(action('查看补标前版本', () => detail(item.metadata.company_labels_from)));
     if (!item.metadata.legacy) actions.append(action('下载原件', async () => {
       const original = await kbApi(`knowledge/documents/${id}/original`);
       const raw = Uint8Array.from(atob(original.data), char => char.charCodeAt(0));
@@ -1142,8 +1156,16 @@ window.KnowledgeUI = (() => {
       const heading = document.createElement('div'); heading.className = 'kb-hit-header';
       const ordinal = Number(item.citation_id.split(':').at(-1)) + 1;
       text(heading, 'span', `片段 ${ordinal} · ${[...item.text].length} 字符`);
-      text(heading, 'span', `得分 ${item.score.toFixed(4)}`).title = '检索排序分数';
+      text(heading, 'span', `排序分 ${item.score.toFixed(4)}`).title = '本次检索的排序分数';
       card.append(heading);
+      const match = item.ranking;
+      if (match) {
+        const signals = [];
+        if (match.keyword_rank) signals.push(`关键词第 ${match.keyword_rank}`);
+        if (match.vector_rank) signals.push(`向量第 ${match.vector_rank}（余弦相似度 ${match.vector_similarity.toFixed(3)}）`);
+        if (match.stock_context) signals.push('股票主体或关系');
+        if (signals.length) text(card, 'p', signals.join(' · '), 'hint');
+      }
       const excerpt = document.createElement('details');
       text(excerpt, 'summary', item.text.slice(0, 260) + (item.text.length > 260 ? '…' : ''), 'source-text');
       if (item.heading && item.heading !== item.text) text(excerpt, 'p', item.heading, 'hint');

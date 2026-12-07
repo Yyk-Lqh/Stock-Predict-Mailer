@@ -48,11 +48,25 @@ window.knowledgeImportQA = (() => {
     },
     async upload() {
       await wait(() => el('#knowledge-create-file'), '文件选择器');
+      const {items} = await api('knowledge/libraries');
+      const library = items.find(item => item.name === '独立研究资料').id;
+      const count = async () => (await api('knowledge/documents?limit=1', 'GET', undefined, undefined,
+        {...AnalysisMode.capture(), knowledgeScope: KnowledgeUI.scope(), knowledgeLibrary: library})).total;
+      const before = await count();
       files(el('#knowledge-create-file'), 'change', ['仓位策略.txt', 'LocalRiskSource 仓位上限与调仓规则。']);
+      await wait(() => wizard().querySelector('[aria-current=step]')?.textContent.includes('分段与标签'), '选文件后必须先确认分段');
+      if (await count() !== before) throw Error('分段确认前已写入知识库');
+      await click('返回数据源');
+      await click('继续分段与标签');
+      await click('开始导入');
       await ready('仓位策略.txt');
       await click('继续添加资料');
+      const beforeDrop = await count();
       files(el('.knowledge-dropzone'), 'drop', ['组合跟踪.md', '# 组合跟踪\n\nLocalRiskDrag 对冲跟踪。'],
         ['空文件.txt', ''], ['不支持.exe', 'data']);
+      await wait(() => wizard().querySelector('[aria-current=step]')?.textContent.includes('分段与标签'), '拖放后必须先确认分段');
+      if (await count() !== beforeDrop) throw Error('拖放后、分段确认前已写入知识库');
+      await click('开始导入');
       await expectText('文件为空');
       await expectText('文件格式不支持');
       await ready('组合跟踪.md');
@@ -150,8 +164,6 @@ window.knowledgeImportQA = (() => {
       await wait(() => el('#knowledge-documents-add').getClientRects().length, '默认库文档');
       el('#knowledge-documents-add').click();
       await expectText('目标知识库 · 通用资料库');
-      const custom = el('.knowledge-import-custom input');
-      custom.click();
       files(el('#knowledge-create-file'), 'change', ['默认库专用.txt', 'DefaultOnlyRiskAlpha 回归专用资料。']);
       await click('查看分段预览');
       await expectText('DefaultOnlyRiskAlpha');
@@ -178,6 +190,7 @@ window.knowledgeImportQA = (() => {
       };
       try {
         files(el('#knowledge-create-file'),'change',['延迟回执.txt','LateUploadRiskAlpha 文档。']);
+        await click('开始导入');
         const uploaded=await wait(()=>receipt?.id&&receipt,'服务器已接收文件');
         await click('← 返回知识库');
         el('#knowledge-create-landing').click();

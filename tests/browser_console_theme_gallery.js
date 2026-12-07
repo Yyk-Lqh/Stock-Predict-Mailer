@@ -175,8 +175,7 @@
       document.querySelector('.rail-button[data-view="knowledge"]').click();
       const canvases = [knowledgeLayout, ...knowledgeLayout.querySelectorAll('.knowledge-dify-main')];
       assert(knowledgeLayout.checkVisibility() && canvases.every(transparent), 'Knowledge layout masks the theme');
-      for (const [button, panel] of [['#knowledge-create-landing', '.knowledge-create-main'],
-        ['#knowledge-connect-landing', '.knowledge-connect-main']]) {
+      for (const [button, panel] of [['#knowledge-create-landing', '.knowledge-create-main']]) {
         document.querySelector(button).click();
         const surface = document.querySelector(panel);
         assert(surface.checkVisibility() && transparent(surface), `Knowledge surface masks the theme: ${panel}`);

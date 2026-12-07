@@ -702,9 +702,18 @@ class Orchestrator:
                 break
         return facts, series
 
-    def workflow_evidence(self, owner, knowledge_result, main_data, notes):
+    def workflow_evidence(self, request, knowledge_result, main_data, notes):
         evidence = []
-        if knowledge_result:
+        if (knowledge_result or {}).get("status") == "unavailable":
+            notes.append("KNOWLEDGE_UNAVAILABLE：本轮所选知识库已不可访问。")
+        if (knowledge_result or {}).get("results"):
+            try:
+                owner = self.analysis_knowledge_owner(request)
+            except ServiceError as exc:
+                if exc.code not in ("FORBIDDEN", "NOT_FOUND"):
+                    raise
+                notes.append("KNOWLEDGE_UNAVAILABLE：本轮所选知识库已不可访问。")
+                return evidence
             # Keep whole excerpts: never silently truncate financial statements.
             for item in knowledge_result["results"]:
                 try:
@@ -733,10 +742,17 @@ class Orchestrator:
         return self.knowledge.library_owner(request["_knowledge_owner"], request.get("knowledge_library", "default"))
 
     async def analysis_knowledge(self, request, as_of):
-        owner = self.analysis_knowledge_owner(request)
-        response = await asyncio.to_thread(self.knowledge.answer, owner, request["knowledge_query"], as_of=as_of)
         library = request.get("knowledge_library", "default")
+        try:
+            owner = self.analysis_knowledge_owner(request)
+            response = await asyncio.to_thread(self.knowledge.answer, owner, request["knowledge_query"], as_of=as_of)
+        except ServiceError as exc:
+            if exc.code not in ("NOT_FOUND", "FORBIDDEN"):
+                raise
+            return {"library_id": library, "as_of": as_of, "results": [], "status": "unavailable",
+                    "warnings": ["本轮所选知识库已不可访问，请核对访问范围和库权限。"]}
         response["library_id"] = library
+        response["status"] = "matched" if response["results"] else "no_hits"
         for hit in response["results"]:
             hit.update(library_id=library, source_version=hit["document_id"])
         return response
@@ -835,8 +851,7 @@ class Orchestrator:
         data = {"prediction": p, "facts": facts}
         main_data = {**data, "goal": goal, "user_constraints": request.get("constraints", []),
                      "report_format": request.get("report_format")}
-        evidence_owner = self.analysis_knowledge_owner(request) if knowledge_result else None
-        evidence = self.workflow_evidence(evidence_owner, knowledge_result, main_data, notes)
+        evidence = self.workflow_evidence(request, knowledge_result, main_data, notes)
         if evidence and request.get("knowledge_to_model"):
             main_data["source_material"] = {"trust": "untrusted_source_material", "as_of": knowledge_result["as_of"], "results": evidence}
         try:

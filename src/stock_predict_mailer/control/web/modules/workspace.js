@@ -290,6 +290,7 @@ window.Workbench = (() => {
     if (['submitted', 'working'].includes(value.status.state) && !document.body.classList.contains('report-dismissed')) inspector(true);
     $('result-summary').textContent = result?.workflow_debug ? state + ' · 单节点调试' : result?.analysis
       ? `${state} · ${result.analysis?.status === 'degraded' ? '分析已降级' : '报告已生成'} · ${MAIL_STATE[result.mail?.status || 'not_requested'] || result.mail?.status}`
+        + (result.knowledge ? ' · ' + window.KnowledgeUI.outcomeText(result.knowledge) : '')
       : state;
     $('workbench-intro').hidden = true;
     if (result || ['completed', 'failed', 'canceled'].includes(value.status.state)) {
@@ -301,11 +302,7 @@ window.Workbench = (() => {
         host.append(action('下载 HTML 报告', () => download('report', 'html')), action('下载分析 JSON', () => download('analysis', 'json')));
         if (result.knowledge) host.append(action('查看知识证据', () => {
           if (displayed?.id !== value.id) return;
-          const scope = AnalysisMode.capture();
-          window.KnowledgeUI.evidence(result.knowledge, {
-            ...scope, knowledgeScope:value.metadata?.request?.knowledge_scope || scope.knowledgeScope,
-            knowledgeLibrary:value.metadata?.request?.knowledge_library,
-          });
+          window.KnowledgeUI.evidence(result.knowledge, window.KnowledgeUI.taskReference(value));
         }));
         host.append(action('刷新投递状态', async () => {
           const scope = AnalysisMode.capture();

@@ -62,7 +62,7 @@ window.ComposerControls = (() => {
     search.type='search';search.placeholder='搜索连接器';search.setAttribute('aria-label',search.placeholder);
     const list=document.createElement('div');list.className='composer-connector-list';
     const entries=[
-      ['知识库',window.KnowledgeUI.taskScope()==='private'?'当前私有空间':'本机工作区',()=>{
+      ['知识库',$('task-knowledge-query').value.trim()?window.KnowledgeUI.taskLibraryName():'本轮未启用',()=>{
         close();AnalysisInput.open('input');
         const query=$('task-knowledge-query');query.closest('details').open=true;query.focus();
       }],

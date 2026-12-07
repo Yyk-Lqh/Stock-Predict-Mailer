@@ -89,6 +89,18 @@ class CutoverTests(unittest.TestCase):
                 validate_citations(Config(target), evidence, "2026-01-01T09:00:00Z")
             validate_citations(Config(target), evidence, "2026-01-01T10:00:00Z")
 
+            labelled = kb.stage_company_labels(owner, hit["document"]["id"], ["星梭公司"])
+            self.assertTrue(kb.process_one(target=(owner, labelled["id"]))["active"])
+            self.assertFalse(kb.citation(owner, active_ref)["document"]["active"])
+            self.assertEqual(kb.citation(owner, labelled["id"] + ":0")["chunk"], hit["chunk"])
+            with self.assertRaises(ServiceError):
+                kb.original(owner, labelled["id"])
+            validate_citations(Config(target), evidence, "2026-01-01T10:00:00Z")
+            revoke(Config(target), "1" * 64)
+            self.assertFalse(kb.document(owner, labelled["id"])["active"])
+            with self.assertRaises(ValueError):
+                validate_citations(Config(target), evidence, "2026-01-01T10:00:00Z")
+
             rollback = root / "restored"
             shutil.copytree(backup, rollback)
             restored, original_owner = open_store(rollback)
@@ -160,7 +172,15 @@ class CutoverTests(unittest.TestCase):
         request = engine.prepare(raw, owner)
         outcome = asyncio.run(engine.analysis_knowledge(request, "2026-12-07"))
         self.assertEqual(outcome["library_id"], library)
+        self.assertEqual(outcome["status"], "no_hits")
         self.assertEqual(outcome["results"], [])
         with self.assertRaises(ServiceError) as error:
             engine.prepare({**raw, "knowledge_library": foreign}, owner)
         self.assertEqual(error.exception.code, "NOT_FOUND")
+        with patch.object(engine.knowledge, "library_owner", side_effect=ServiceError("NOT_FOUND", "无权访问")):
+            unavailable = asyncio.run(engine.analysis_knowledge(request, "2026-12-07"))
+            notes = []
+            self.assertEqual(engine.workflow_evidence(request, unavailable, {}, notes), [])
+        self.assertEqual(unavailable["status"], "unavailable")
+        self.assertEqual(unavailable["library_id"], library)
+        self.assertIn("KNOWLEDGE_UNAVAILABLE", notes[0])

@@ -238,6 +238,15 @@ window.DesktopRecords = (() => {
     if(task.metadata?.error){text(detailHost,'h3','失败原因');text(detailHost,'p',[task.metadata.error.code,task.metadata.error.message].filter(Boolean).join(' · '),'warn');}
     const operations=document.createElement('div');operations.className='actions mt-16';detailHost.append(operations);
     if(result?.analysis)operations.append(action('查看报告与证据',()=>window.WorkflowChat?.showTaskReport(task.id,entry.ctx,()=>owns(entry)&&viewing())));
+    if(result?.knowledge) {
+      const evidence = entry.knowledgePanel ||= document.createElement('section');
+      operations.after(evidence);
+      operations.append(action('查看知识证据', () => {
+        if (!owns(entry) || !viewing()) return;
+        window.KnowledgeUI.renderEvidence(evidence, result.knowledge, window.KnowledgeUI.taskReference(task, entry.ctx));
+        evidence.scrollIntoView({block:'nearest'});
+      }));
+    }
     if(window.WorkflowChat?.hasResearchReport(task,entry.events))operations.append(action('下载研究报告',()=>
       window.WorkflowChat.downloadResearchReport(task.id,entry.ctx,()=>owns(entry)&&viewing())));
     if(result?.analysis?.forecast_evidence)operations.append(action('查看预测归档',()=>window.ForecastUI?.openTask(task.id,false,entry.ctx.mode)));

@@ -178,8 +178,7 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
                  "report_format": request["report_format"]}
     if not use_strategy and (instruction := config.get("instruction")):
         main_data["task_instruction"] = instruction
-    evidence_owner = engine.analysis_knowledge_owner(request) if state.get("knowledge") else None
-    evidence = engine.workflow_evidence(evidence_owner, state.get("knowledge"), main_data, notes)
+    evidence = engine.workflow_evidence(request, state.get("knowledge"), main_data, notes)
     if evidence and request["knowledge_to_model"] and config.get("context") != "facts":
         main_data["source_material"] = {"trust": "untrusted_source_material", "as_of": state["knowledge"]["as_of"], "results": evidence}
     if kind == "merge":

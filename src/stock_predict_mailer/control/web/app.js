@@ -2002,6 +2002,7 @@ $('task-form').onsubmit = async event => {
   try {
     window.AnalysisInput?.validate();
     window.ForecastUI?.validate();
+    window.KnowledgeUI?.validateTaskSelection();
     const input = JSON.parse($('task-data').value);
     const conversationId = $('conversation-id').value;
     const controls = {complexity: $('task-complexity').value, goal: $('task-goal').value, reasoning_effort: $('task-effort').value || null};
@@ -2031,7 +2032,7 @@ $('task-form').onsubmit = async event => {
     if (extension?.workflow) canvasReceipt = window.DesktopWorkbench?.submissionPosition();
     const snapshot = draftSnapshot();
     await ensureBrowserMemory();
-    const scope = start.key ? start : AnalysisMode.capture();
+    const scope = start.key ? start : {...AnalysisMode.capture(), knowledgeScope:start.knowledgeScope};
     if (!AnalysisMode.sameOwner(scope) || scope.mode !== start.mode) return;
     receiptScope = scope;
     const cid = conversationId || (await api('conversations', 'POST', {}, undefined, scope)).id;

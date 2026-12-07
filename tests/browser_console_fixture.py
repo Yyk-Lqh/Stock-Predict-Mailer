@@ -24,7 +24,6 @@ from stock_predict_mailer.control.market_feed import MarketFeed
 from stock_predict_mailer.control.models import response_usage
 from stock_predict_mailer.control.orchestrator import a2a_task
 from stock_predict_mailer.control.server import make_server
-from test_cleaning_agent import RELATION, FakeCleaner, candidate
 from test_knowledge_sources import SyntheticSources
 from test_workflow_llm import Provider
 
@@ -184,6 +183,7 @@ def main():
     parser.add_argument("--record-fixtures", action="store_true")
     parser.add_argument("--workflow-trace-fixtures", action="store_true")
     parser.add_argument("--knowledge-source-fixtures", action="store_true")
+    parser.add_argument("--knowledge-legacy-review", action="store_true")
     parser.add_argument("--workflow-knowledge-fixtures", action="store_true")
     parser.add_argument("--llm-schema-port", type=int, help="Serve a deterministic OpenAI-compatible schema draft on loopback.")
     parser.add_argument("--agent-provider-port", type=int, help="Serve local Agent model and read-only MCP fixtures.")
@@ -238,6 +238,15 @@ def main():
             seed_long_workflow_trace(server.store)
         if args.knowledge_source_fixtures:
             server.knowledge_sources.adapter = SyntheticSources().adapter
+        if args.knowledge_legacy_review:
+            from test_cleaning_agent import RELATION, FakeCleaner, candidate, legacy_checkpoint
+
+            knowledge = server.engine.knowledge
+            owner = server.engine.memory.local_knowledge_owner()
+            fake = FakeCleaner([candidate(RELATION)])
+            did = legacy_checkpoint(knowledge, owner, "historical-review.txt", RELATION, fake)
+            batch = knowledge.review(owner, did)
+            knowledge.review(owner, did, "reject", batch["digest"], [])
         if args.workflow_knowledge_fixtures:
             knowledge = server.engine.knowledge
             owner = server.engine.memory.local_knowledge_owner()
@@ -249,7 +258,6 @@ def main():
                 knowledge.upload(namespace, filename, f"Retriever sample market inventory receipt for {code}.".encode(),
                                  {"document_date": "2026-01-01", "available_date": "2026-01-05", "stock_codes": [code]})
                 assert knowledge.process_one()["status"] == "ready"
-        server.engine.knowledge.cleaner = FakeCleaner([candidate(RELATION, valid_from="2026-01-01")])
         if args.mock_delay:
             generate = server.engine.models.generate
 

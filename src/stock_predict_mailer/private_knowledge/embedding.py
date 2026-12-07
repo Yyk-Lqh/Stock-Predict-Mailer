@@ -15,6 +15,13 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def endpoint_base(provider, url):
+    if not isinstance(url, str):
+        return url
+    url = url.rstrip("/")
+    return url.removesuffix("/embeddings") if provider == "openai_compatible" else url
+
+
 def configuration(raw, *, require_consent=True):
     allowed = {"provider", "base_url", "model", "version", "api_key", "timeout_seconds", "allow_external"}
     if not isinstance(raw, dict) or set(raw) - allowed:
@@ -56,7 +63,7 @@ class EmbeddingAdapter:
         headers = {"Content-Type": "application/json"}
         if cfg.get("api_key"):
             headers["Authorization"] = "Bearer " + cfg["api_key"]
-        request = Request(cfg["base_url"].rstrip("/") + suffix, json.dumps(payload).encode(), headers)
+        request = Request(endpoint_base(cfg["provider"], cfg["base_url"]) + suffix, json.dumps(payload).encode(), headers)
         try:
             with build_opener(NoRedirect).open(request, timeout=cfg["timeout_seconds"]) as response:
                 raw = response.read(8 * 1024 * 1024 + 1)
@@ -85,7 +92,16 @@ class EmbeddingAdapter:
                 dimension = len(vector)
                 normalized.append([v / norm for v in vector])
             return normalized
-        except (HTTPError, URLError, TimeoutError, OSError):
+        except HTTPError as error:
+            error.close()
+            if error.code in (401, 403):
+                raise ServiceError("EMBEDDING_AUTH", "向量服务拒绝认证，请核对 API Key 和模型权限") from None
+            if error.code == 429:
+                raise ServiceError("EMBEDDING_RATE_LIMIT", "向量服务限流或额度不足，可稍后重试", True) from None
+            if error.code == 404:
+                raise ServiceError("EMBEDDING_NOT_FOUND", "找不到向量接口或模型，请核对服务地址和模型名称") from None
+            raise ServiceError("EMBEDDING_UNAVAILABLE", "向量服务请求失败，原索引保留", True) from None
+        except (URLError, TimeoutError, OSError):
             raise ServiceError("EMBEDDING_UNAVAILABLE", "向量服务连接失败，原索引保留", True) from None
         except (ValueError, KeyError, TypeError, OverflowError):
             raise ServiceError("EMBEDDING_INVALID", "向量数量、维度或数值无效") from None

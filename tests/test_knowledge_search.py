@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import tempfile
 import threading
 import unittest
+import zipfile
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from cryptography.fernet import Fernet
@@ -45,6 +48,64 @@ class SearchGroupingTests(unittest.TestCase):
         self.f = Fixture()
         self.addCleanup(self.f.close)
         self.kb, self.owner = self.f.kb, self.f.owner
+
+    def test_general_retrieval_filters_and_keeps_stock_rules_optional(self):
+        manual = self.f.ready('调试指南.md', b'ZX-42 deployment rollback reference',
+                              metadata={**META, 'topics': ['运维']})
+        self.f.ready('课程.txt', b'ZX-42 deployment rollback training', metadata={**META, 'topics': ['运维']})
+        self.f.ready('考题.md', b'ZX-42 deployment rollback practice', metadata={**META, 'topics': ['课程']})
+        self.f.ready('未来.md', b'ZX-42 deployment rollback future',
+                     metadata={'available_date': '2026-12-01', 'topics': ['运维']})
+        other = self.f.memory.create_owner()['owner']
+        self.kb.upload(other, '隔离.md', b'ZX-42 deployment rollback secret', {**META, 'topics': ['运维']})
+        self.assertEqual(self.kb.process_one()['status'], 'ready')
+        args = {"preset": "general", "document_format": "md", "topic": "运维", "as_of": "2026-11-01"}
+        result = self.kb.search(self.owner, 'ZX-42 deployment rollback', **args)
+        self.assertEqual(result['preset'], 'general')
+        self.assertEqual([item['document_id'] for item in result['results']], [manual])
+        self.assertEqual(result['results'][0]['document_format'], 'md')
+        self.assertEqual(self.kb.search(self.owner, '营收', preset='general')['aliases'], [])
+        self.assertTrue(self.kb.search(self.owner, '营收', preset='stock')['aliases'])
+
+    def test_general_formats_are_indexed_and_cite_original_positions(self):
+        def find(query, file_format):
+            return self.kb.search(self.owner, query, preset='general', document_format=file_format, retrieval='lexical')['results']
+
+        html = b'<head><title>MetadataOnly</title></head>\n<h1>Deployment</h1>\n<p>Rollback uses a saved <em>snapshot</em>.</p>\n<script>ScriptOnly</script>'
+        self.f.ready('项目手册.htm', html)
+        excerpt = find('saved snapshot', 'html')[0]
+        self.assertEqual(excerpt['heading'], 'Deployment')
+        self.assertEqual(excerpt['location']['line'], 3)
+        self.assertFalse(find('ScriptOnly', 'html'))
+        self.assertFalse(find('MetadataOnly', 'html'))
+        self.assertEqual(find('Deployment', 'html')[1]['heading'], 'Deployment')
+
+        self.f.ready('操作清单.tsv', b'Key\tAction\nR-10\tRollbackSnapshot\n')
+        table = find('RollbackSnapshot', 'tsv')[0]
+        self.assertEqual((table['fields']['Key'], table['location']['row']), ('R-10', 2))
+
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, 'w') as archive:
+            archive.writestr('ppt/presentation.xml', '''
+                <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                    xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                    <p:sldIdLst><p:sldId r:id="third"/><p:sldId r:id="first"/></p:sldIdLst>
+                </p:presentation>''')
+            archive.writestr('ppt/_rels/presentation.xml.rels', '''
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                    <Relationship Id="first" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+                    <Relationship Id="third" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide3.xml"/>
+                </Relationships>''')
+            for n, label in ((1, 'SecondTopic'), (3, 'OpeningTopic')):
+                archive.writestr(f'ppt/slides/slide{n}.xml', f'''
+                    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                        <a:p><a:r><a:t>{label}</a:t></a:r></a:p></p:sld>''')
+        self.f.ready('培训课件.pptx', stream.getvalue())
+        for query, position in (('OpeningTopic', 1), ('SecondTopic', 2)):
+            hit = find(query, 'pptx')[0]
+            self.assertEqual(hit['location']['slide'], position)
+            self.assertEqual(self.kb.citation(self.owner, hit['citation_id'])['chunk']['location'], hit['location'])
 
     def test_one_long_document_does_not_crowd_out_others(self):
         long_id = self.f.ready('长报告.md', '\n'.join(f'供应链风险第{n}条：客户集中度上升' for n in range(6)).encode())
@@ -134,6 +195,50 @@ class SearchGroupingTests(unittest.TestCase):
 class AnswerRouteTests(unittest.TestCase):
     """The answer pane reads fields, not the joined text; keep that contract explicit."""
 
+    def test_rag_calls_model_only_for_authorized_evidence_and_validates_citations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = make_server(Path(tmp), 0, Fernet.generate_key())
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                engine = server.engine
+                owner = engine.memory.local_knowledge_owner()
+                other = engine.memory.create_owner()["owner"]
+                model = engine.store.put("models", {"name": "RAG Mock", "provider": "mock"})
+                doc = engine.knowledge.upload(owner, "库存.txt", "晶圆库存为12片。".encode(), META)
+                engine.knowledge.upload(owner, "未来.txt", "晶圆库存为20片。".encode(),
+                                        {**META, "available_date": "2026-11-01"})
+                engine.knowledge.upload(other, "私有.txt", "晶圆库存为99片。".encode(), META)
+                for _ in range(3):
+                    engine.knowledge.process_one()
+                with httpx.Client(base_url=f"http://127.0.0.1:{server.server_port}", trust_env=False) as client:
+                    client.get("/")
+                    client.headers["X-CSRF-Token"] = client.get("/api/session").json()["csrf_token"]
+                    path = "/api/knowledge/rag"
+                    query = {"query": "晶圆库存", "model_id": model["id"], "as_of": "2026-10-31"}
+                    generate = AsyncMock(return_value={"sections": [{"text": "资料记录晶圆库存为12片。", "sources": ["S1"]}]})
+                    with patch.object(engine.models, "workflow_generate", generate):
+                        self.assertEqual(client.post(path, json=query).status_code, 400)
+                        generate.assert_not_awaited()
+                        query["send_to_model"] = True
+                        empty = client.post(path, json={**query, "as_of": "2026-09-30"}).json()
+                        self.assertEqual(empty["rag"]["status"], "insufficient")
+                        generate.assert_not_awaited()
+                        answered = client.post(path, json=query).json()
+                        cid = f"{doc['id']}:0"
+                        self.assertEqual(answered["rag"]["sections"][0]["citation_ids"], [cid])
+                        sent = generate.await_args.kwargs["context"]
+                        self.assertEqual(list(sent), ["S1"])
+                        self.assertIn("12片", sent["S1"]["text"])
+                        generate.return_value = {"sections": [{"text": "未知来源", "sources": ["S2"]}]}
+                        rejected = client.post(path, json=query).json()
+                        self.assertEqual(rejected["rag"]["code"], "INVALID_RAG_CITATION")
+                        self.assertEqual([item["citation_id"] for item in rejected["results"]], [cid])
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+
     def test_answer_route_returns_structured_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             server = make_server(Path(tmp), 0, Fernet.generate_key())
@@ -162,6 +267,15 @@ class AnswerRouteTests(unittest.TestCase):
                     self.assertTrue(all({'doc', 'chunk', 'subject', 'predicate', 'object'} <= set(item) for item in data['relations']))
                     self.assertTrue(data['answer'])
                     self.assertTrue(data['warnings'])
+                    plain = client.post('/api/knowledge/search',
+                                        json={'query': '甲公司供应链风险', 'as_of': '2026-11-01'}).json()
+                    self.assertEqual(plain['preset'], 'general')
+                    self.assertEqual(plain['relations'], [])
+                    summary = client.post('/api/knowledge/answer',
+                                          json={'query': '甲公司供应链风险', 'preset': 'general', 'as_of': '2026-11-01'}).json()
+                    self.assertTrue(summary['results'])
+                    self.assertEqual(summary['inferences'], [])
+                    self.assertEqual(summary['conflicts'], [])
                     self.assertEqual(client.post('/api/knowledge/answer', json={'query': ''}).status_code, 400)
                     self.assertEqual(client.post('/api/knowledge/answer', json={'query': '甲公司', 'limit': 0}).status_code, 400)
             finally:

@@ -28,7 +28,7 @@
 ## Knowledge and memory
 
 - [Private knowledge / 私有知识库](private-knowledge.md)
-- [Semantic cleaning / 语义清洗与审批](cleaning-agent.md)
+- [历史语义清洗与审阅兼容](cleaning-agent.md)
 - [Cleaning design / 清洗设计](cleaning-model-plan.md)
 - [Conversation memory / 会话记忆](conversation-memory.md)
 - [Knowledge import and reports / 资料导入与报告](知识库与报告.md)

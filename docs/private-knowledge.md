@@ -4,31 +4,47 @@
 
 知识库使用 SQLite 元数据与 FTS5、可选本地或外部 Embedding，以及带原文证据与时间的关系表。打开本机控制台即可使用本机资料库。旧资料保留在原私有空间，恢复原访问密钥后可在知识库选择「旧版私有资料」。本机资料库由当前控制台工作区共享，服务继续只监听回环地址。
 
-向量擅长同义语义召回，但依赖模型且容易漏掉代码、精确数字。关键词/FTS 适合股票代码、财务指标和原文定位，中文单字/双字分词不依赖额外搜索服务。图谱适合供应链和事件关联，但自动抽取易产生无依据的边，需要来源和有效期。推荐将关键词与模型向量按排名融合，再做有限跳数关系扩展。原始资料、日期、权限先过滤，不能让模型猜权限。
+通用检索先按权限、知识库、版本可用日期和用户筛选条件确定候选，再分别做关键词与向量排名，用倒数排名融合（RRF）合并。关键词擅长查术语、编号与原文，向量可补充同义表达。中文关键词索引使用现有单字和双字分词。用户选择「股票研究」时才应用股票别名、主体锚定和已知关系扩展。现有分析与工作流接口沿用各自的检索约定。
 
 首期用 SQLite 关系表查询一至两跳，无独立图数据库成本，文件与 SQLite 均可私有化部署；向量用精确余弦扫描，适合本机中小规模资料。数据增加时先测延迟，再引入本地向量扩展或独立向量服务；只有复杂多跳遍历与规模确有需求才考虑图数据库。届时保留 owner、证据定位和时态条件，不以迁移替代授权。
 
 ## 数据及任务
 
-控制台的「知识库」可以创建空库，或从资料库的「添加文件」入口导入。每个库独立保存文档、清洗设置、索引和召回记录。原有资料继续通过「预测资料库」访问。选择或拖放文件按默认设置直接排队，勾选自定义后可设置本批最大分段长度。处理状态显示为「可检索」后，可以在当前库的「召回测试」中打开命中的文档版本。
+控制台的「知识库」可以创建空库，或通过「添加文件」导入。每个库独立保存文档、Embedding 设置、索引和召回记录。选择或拖放文件后直接排队，自定义导入可设置本批最大分段长度。处理状态显示为「可检索」后，可以在当前库的「召回测试」中打开命中的文档版本。
 
 - Notion 使用内部集成令牌。先在 Notion 中向集成共享要导入的页面，再在向导中绑定、搜选页面和预览分段。导入范围包含当前页面正文和子块，子页面需要单独选择。[Notion 官方集成说明](https://developers.notion.com/reference/get-self)
 - Web 支持 Jina Reader。配置并测试 API Key 后，可一次预览至多五个公开网页，再提交到当前库。Firecrawl 和 WaterCrawl 在工具列表中显示「暂未接入」。[Jina Reader](https://jina.ai/reader/)
 - 外部来源的凭据加密保存，预览在 30 分钟内可提交。已接收资料继续在后台排队，文档保留原标题、链接、获取时间和版本。重复读取同一来源时，内容和分段设置相同会返回已有版本。
 
-接收→解析→清洗→结构化/切分→向量→索引。清洗 Agent 是独立命令 worker，持久步骤检查点和失败原因，不由分析动态委派触发。原文件按用户和版本 ID 加密且不可变保存，内容摘要用于去重；更新生成新版本，准备好后切换活动版本；失败继续使用旧版本。重复内容与相同元数据不重复导入。删除清理该用户的原文件、片段、关系和全部索引代；查询无跨请求缓存。
+RAG 入库经过接收、解析、规则切分、索引和发布。独立 worker 保存处理检查点和失败原因。切分保留标题、段落、表格字段和来源定位。索引包含关键词、资料显式声明的结构化关系和已启用的 Embedding 向量。索引与版本发布在同一事务提交。原文件按用户和版本 ID 加密保存。相同内容与元数据去重，更新失败时旧活动版本继续可用。「分段与标签」可为一批资料设置主题，召回测试中可按该标签筛选。
 
-数字 PDF 使用 pypdf 的版式提取；列间距留成空格串，按「单元格短且无句读」识别表格块并逐行产出字段，列数对不齐或表头重复时整块降级为段落并告警——双栏正文与两列表格的版式相同，只靠列数会误判。DOCX 使用标准库 OOXML；UTF-8 TXT/MD/CSV/JSON 使用标准库；XLSX 使用 openpyxl。旧 .doc/.xls 不支持。扫描件需 OCR，首期不执行；合并单元格、公式缓存缺失等标记复核。清洗不推断缺失值，不自动换算金额单位。保留原始文本与清洗文本、页/段落/工作表/行单元格定位；表格行重复列名，保留周期与单位。关系仅从带 subject/predicate/object 的结构化行导入，不承诺从任意文章抽取全部实体。
+| 文件或来源 | 索引和引用定位 |
+| --- | --- |
+| 文本型 PDF、DOCX | PDF 按页及段落或表格行定位。DOCX 保留段落及表格行。 |
+| PPTX | 读取演示文稿声明顺序中的幻灯片正文，定位到幻灯片和段落。 |
+| UTF-8 HTML、TXT、Markdown | HTML 读取正文、标题和来源行号。TXT、Markdown 保留文件行号。 |
+| CSV、TSV、XLSX、JSON | CSV、TSV 按含表头的行提取。XLSX 保留工作表与单元格，JSON 保留路径。 |
+| Notion、公开网页 | 预览后以 Markdown 入库，保留来源链接、获取时间和版本。 |
+
+扫描 PDF 需先生成可提取的文本层，纯扫描文档返回 `OCR_REQUIRED`。PPTX 里的图片、备注和嵌入媒体、HTML 远程资源以及旧版 Office 二进制格式需另行转换。HTML 导入忽略脚本、样式和模板。PDF 表格按版式判断列，复杂表格需核对原页。XLSX 保留公式原文，结构化导入不补造缺失值。已发布资料继续可用，更新解析规则生效于新处理的版本。
 
 ## Embedding 与索引
 
 OpenAI 兼容 /embeddings 与 Ollama /api/embed 通过统一适配器调用；Ollama 使用 truncate=false，避免静默丢失输入。模型名、用户声明的版本、实际维度和配置指纹与索引代绑定；同名模型服务端若悄然更新权重无法自动识别，需主动更新版本并重建。API key 加密保存，不在响应中回显。
 
-配置查询接口返回外部服务完整目的地址；本轮按要求不改前端，未明确允许外发则不发送资料或查询。索引构建期间旧索引继续用旧配置；完整生成后在事务中切换。中途失败不激活部分索引。构建、更新与删除通过数据修订号检测并发，避免复活已删除文件。
+配置查询返回外部服务地址。远程 Embedding 需单独开启外发授权。索引构建期间继续使用获授权的活动索引，完整生成后在事务中切换。中途失败不激活部分索引。构建、更新与删除通过数据修订号检测并发，避免复活已删除文件。文档详情显示当前向量索引收录的片段数、已发布的片段总数和实际维度。
 
 ## 引用与时间
 
 文档日期、可用时间和关系有效期分别记录。查询 as_of 排除未来资料；日期缺失显式警告。回答使用可定位的引用片段，资料永远是待分析数据，不执行其中指令。来源冲突需要保留各版本与日期，不把未知描述成事实。过期与证据不足给出警告；关系扩展只使用当前用户有权限的活动版本。
+
+## 使用检索增强生成（RAG）
+
+1. 未配置 Embedding 时，可直接用关键词与关系召回证据。若要启用语义召回，打开目标知识库的「设置」，选择「配置向量索引」。本机 Ollama 已安装对应模型时，可点击「填写本地 Ollama 示例」。接入外部 API 时填写服务地址、Embedding 模型名与 API Key，并确认外发授权。保存配置、测试连接，再点击「重建索引」。
+2. 到「召回测试」，使用默认的「通用资料」，按需要填写文件格式、主题标签、名称或术语、日期和返回片段数。选择「自动选择」可使用已建立的向量索引。向量服务出错时继续使用关键词，结果会说明降级原因。需要股票代码、公司简称和关系扩展时选择「股票研究」。
+3. 输入问题，展开「基于资料回答」，选择已启用的回答模型。点击「生成带引用的回答」并确认本轮资料发送。模型成功回答后可点击引用查看原文片段。空结果直接显示证据不足。生成失败时，召回片段仍可打开。
+
+「运行测试」只查看召回片段，「汇总证据」使用确定性规则，「生成带引用的回答」才调用对话模型。输出只接受本次交给模型的引用编号。资料照常由 worker 解析和发布。Embedding 服务接收片段用于生成向量，对话模型接收本轮问题和证据用于回答，两者可独立配置。
 
 ## 查询侧的加工：别名与锚定
 
@@ -41,8 +57,10 @@ OpenAI 兼容 /embeddings 与 Ollama /api/embed 通过统一适配器调用；Ol
 
 - [SQLite FTS5](https://www.sqlite.org/fts5.html)：全文检索及分词机制（2026-11-07 经 gstack browse 核实）。
 - [Ollama embed](https://docs.ollama.com/api/embed)：批量 input、embeddings 返回数组及 truncate 参数（2026-11-07 经 gstack browse 核实）。
+- [Microsoft 混合检索与 RRF](https://learn.microsoft.com/en-us/azure/search/hybrid-search-ranking)：分开排序关键词与向量结果，再融合名次。
+- [PresentationML 文档结构](https://learn.microsoft.com/en-us/office/open-xml/presentation/structure-of-a-presentationml-document) 与 [pypdf 文本提取](https://pypdf.readthedocs.io/en/stable/user/extract-text.html)：幻灯片顺序关系及扫描件的 OCR 边界。
 
-## 启动与独立清洗 Agent
+## 启动入库进程
 
 ```powershell
 uv sync --all-extras
@@ -75,6 +93,7 @@ uv run stock-predict-mailer --config config/local.toml knowledge-worker --once
 - `POST /documents/{id}/retire`：下架活动版本，不再参与检索与任务证据；加密原件、片段与历史引用保留，可重新对照。已是非活动版本或已删除时报 INVALID_STATE / NOT_FOUND。运维下架应使用此接口。
 - `GET /documents/{id}/original`：返回 filename 和 base64 原文件，供 PDF 页、工作表、重要数值对照。原件不能执行为工具。
 - `POST /documents/{id}/retry`：仅允许失败任务重排队；原文件不变，需更换文件则上传新版本。
+- `POST /documents/{id}/rag-requeue` 将指定的未发布失败、待审阅或已拒绝版本重新排队，保留原件和历史审阅，成功后发布。旧路径 `/reextract` 返回 `CLEANER_RETIRED`，由调用方确认后显式选择新路径。读取资料详情时，`vector_index` 提供 `indexed`、`total` 和 `dimension`。
 - `DELETE /documents/{id}`：永久删除此版本的原文件、片段、全部索引代向量、关系和 FTS，不可恢复，无回收站。仅用于错传或误导入；日常下架请用 `retire`。删除活动版本不自动复活旧版本。旧的独立分析报告属于历史输出，需操作者另行管理，不会因资料删除被重写。
 - `GET/PUT /config`：查询/保存用户自己的 Embedding 配置。响应只含 has_secret；api_key 不回显。变更服务地址不自动沿用旧服务的认证 key。
 - `POST /test`：只发送两条固定测试文本，验证向量数量、维度、有限数值与非零向量。provider=none 返回 lexical_only。
@@ -82,6 +101,8 @@ uv run stock-predict-mailer --config config/local.toml knowledge-worker --once
 - `GET /indexes`：查询各代状态、失败码、模型、声明版本、维度与不含凭据的配置指纹。
 - `POST /search`：`{"query":"营业收入","as_of":"2026-11-07","start_date":"2026-01-01","stock_code":"600000.SH","entity":"甲公司","limit":8}`，可选条件按 AND 组合，limit 1–20。文档日期、资料可用时间及记录的 data_date/date/日期/数据日期会按截止时间过滤；未知文档日期标记警告。结构化日期支持 YYYY-MM-DD 和 YYYY/MM/DD，原字段保留。代码按 A 股 SH/SZ/BJ 六位规则规范；不宣称其他市场代码自动识别。返回 `as_of`/`start_date`/`limit` 回显、`results`（含 `logical`、`expired`）、`groups`（按版本槽位聚合的 filename、日期、`valid_to`、`expired`、`hits`/`shown`）与 `logical_total`。选片时先给每个版本一个名额、再按分数补齐，因此一份多切片的长资料不会占满结果；`hits > shown` 表示该版本还有命中未返回。`expired` 指 `valid_to < as_of`，只做标记，不排除——历史回放常需要过期资料。
 - `POST /answer`：相同查询参数，返回 `results`/`groups` 之外还有 `answer`（拼接文本）、`relations`、`inferences`（`text`/`evidence_ids`/`kind=bounded_rule_inference`）、`conflicts`（`sources` 逐条给 value 与 citation_id）、`mode=evidence_extract`。使用确定性有界规则，不需要配置聊天模型；没有证据时只说「证据不足」，不补造引用。条件性推断要求同时命中供应商关系与停产/延期/短缺/制裁/火灾事件，且两侧无警告；冲突不自动择一。
+- `POST /search` 和 `POST /rag` 默认使用 `preset=general`。`document_format` 接收扩展名（如 `pptx`、`html`、`tsv`），`topic` 按已有标签完整匹配。需沿用股票研究排序、别名和关系时用 `preset=stock`。仅提供 `stock_code` 的旧调用自动使用股票研究。 `POST /answer` 保留原有默认行为，`preset=general` 时只汇总原文片段。
+- `POST /rag` 额外要求 `model_id` 和 `send_to_model: true`。返回检索结果和 `rag.status`（`answered`、`insufficient` 或 `failed`）。回答段落在 `rag.sections` 中携带 `citation_ids`。生成使用单次调用预算和最多 8 段完整片段，生成结果不会自动写入知识库。
 - `GET /citations/{document_id}:{ordinal}`：按当前用户权限定位片段和源版本；退休版本仍可对照，已删除则不存在。
 
 metadata 支持 source、document_date、available_date、valid_to、companies、industries、topics、stock_codes。默认 available_date 为上传当天；历史回放需填写真实可用日期，不能把文件里出现的未来时间当作当时已知。document_date 缺失会提示未知，不自动从文件名猜测。单位保留在字段名与原始文本，不做金额换算；JSON 数字按词法字符串保留，避免小数精度在清洗时变化。
@@ -94,13 +115,13 @@ Ollama（模型须已在服务端准备好，本工具不自动下载）：
 {"provider":"ollama","base_url":"http://127.0.0.1:11434","model":"embeddinggemma","version":"user-declared-v1","timeout_seconds":30,"allow_external":false}
 ```
 
-OpenAI 兼容服务（base_url 包含服务实际使用的 /v1 前缀；不是完整 embeddings 路径）：
+OpenAI 兼容服务支持填写 API 基础地址（保留服务商指定的路径前缀），也接受以 `/embeddings` 结尾的完整地址。控制台会保存基础地址，并在请求时补全路径。
 
 ```json
 {"provider":"openai_compatible","base_url":"https://embedding.example.com/v1","model":"your-embedding-model","version":"user-declared-v1","timeout_seconds":30,"allow_external":true}
 ```
 
-通过 PUT /config 的 api_key 字段单独传凭据，不把真实 key 写入仓库。远程地址要求 HTTPS 且显式 allow_external=true；本地 loopback 可用 HTTP。HTTP 重定向禁止，避免认证信息转发给其他目的地。配置保存后先 POST /test，再 POST /rebuild。旧索引继续绑定旧配置；撤销外发许可或改换远程目的地后，旧远程索引查询降级为关键词检索，不继续向原服务发查询。provider=none + rebuild 可切回纯本地词法检索。
+从「知识库 → 设置 → 配置向量索引 → 语义检索 · Embedding」选择「外部 API（OpenAI 兼容）」，填写服务地址、模型名、版本和 API Key。勾选外发授权后保存，先「测试连接」查看返回维度，再点「重建索引」。接口调用可通过 `PUT /config` 的 `api_key` 字段单独传凭据。远程地址要求 HTTPS 和显式授权；本机环回可用 HTTP。密钥加密保存，同一服务更换密钥后现有索引可以继续使用。切换远程服务或撤销授权后，旧索引的查询会降级为关键词检索。关闭向量配置后重建，可以切回本地词法检索。
 
 ## 供应链验收资料
 
@@ -140,12 +161,12 @@ OpenAI 兼容服务（base_url 包含服务实际使用的 /v1 前缀；不是�
 
 ## 测试与未验证范围
 
-`uv run python -m unittest discover -s tests -p test_private_knowledge.py -q` 使用临时工作区、合成七种格式资料和本地 HTTP 模拟服务，覆盖 Ollama 与 OpenAI 兼容协议、失败切换、删除/更新、权限、记录日期、数值单位、清洗检查点、引用及供应链条件性推断。真实外部 Embedding 服务、真实 Ollama 模型效果、超大资料库性能和复杂 PDF/OCR 准确率未验证。前端按本轮要求未实现。
+`uv run python -m unittest discover -s tests -p test_private_knowledge.py -q` 使用临时工作区、合成文档和本地 HTTP 模拟服务，覆盖 Ollama 与 OpenAI 兼容协议、失败切换、删除/更新、权限、记录日期、数值单位、分段检查点、引用及供应链条件性推断。清洗 Agent 停用与历史版本迁移的回归用例在 `tests/test_cleaning_agent.py`。gstack 浏览器验收用例 `tests/browser_knowledge_recall_status.js` 覆盖发布、召回、资料引用与历史版本重新入队。
 
 
-## 可选语义清洗模型
+## 历史清洗记录
 
-独立清洗聊天模型及证据复核已增加，默认关闭。启用后模型处理的文档先进入 review，经私有审批后才发布；与 Embedding 配置独立。配置、接口和限制见 [语义清洗 Agent](cleaning-agent.md)。
+清洗 Agent 已停用。已发布的版本和引用继续可读，已有的待审阅和已拒绝版本仍留在原状态。可在详情中选择「按 RAG 重新入队」，确认后由入库进程处理原文。历史候选仍可核对，已批准的候选可随兼容流程完成发布。旧 `GET /cleaner/config` 返回停用状态，保存与测试返回 `CLEANER_RETIRED`。旧清洗配置仍以加密记录保留。[历史审阅兼容说明](cleaning-agent.md)
 
 
 ## 2026-11-08 正确性与历史语义修正

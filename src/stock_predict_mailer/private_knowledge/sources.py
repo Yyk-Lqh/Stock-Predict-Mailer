@@ -316,8 +316,9 @@ class KnowledgeSources:
 
     def import_preview(self, owner, library, raw, *, segments=False):
         key, size = raw.get("id"), raw.get("chunk_size", 1600)
-        if set(raw) - {"id", "chunk_size"} or type(size) is not int or not 400 <= size <= 4000:
-            raise ServiceError("INVALID_INPUT", "分段长度需要 400–4000 字符")
+        allowed = {"id", "chunk_size"} if segments else {"id", "chunk_size", "topics"}
+        if set(raw) - allowed or type(size) is not int or not 400 <= size <= 4000:
+            raise ServiceError("INVALID_INPUT", "导入选项无效，分段长度需要 400–4000 字符")
         snapshot = self.accepted_preview(owner, library, key)
         content = ("# " + snapshot["title"] + "\n\n" + snapshot["body"]).encode()
         if segments:
@@ -327,5 +328,6 @@ class KnowledgeSources:
         identity = snapshot["provider"] + ":" + snapshot["source_id"]
         filename = re.sub(r'[/\\<>:"|?*\x00-\x1f]', "_", snapshot["title"])[:180].rstrip(". ") + ".md"
         return self.kb.upload(scope, filename, content,
-                              {"source": PROVIDERS[snapshot["provider"]], "available_date": snapshot["fetched_at"][:10]},
+                              {"source": PROVIDERS[snapshot["provider"]], "available_date": snapshot["fetched_at"][:10],
+                               "topics": raw.get("topics", [])},
                               identity, chunk_size=size, origin=origin)

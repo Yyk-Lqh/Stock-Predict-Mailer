@@ -97,7 +97,7 @@ def main(argv=None):
     resolve = sub.add_parser("mail-resolve", help="人工确认 uncertain 邮件的真实结果")
     resolve.add_argument("message_id")
     resolve.add_argument("--delivered", action="store_true", help="确认已送达，不再重发")
-    worker = sub.add_parser("knowledge-worker", help="独立资料清洗 Agent；不占分析子 Agent 名额")
+    worker = sub.add_parser("knowledge-worker", help="独立 RAG 入库进程，负责解析、切分和发布知识库索引")
     worker.add_argument("--once", action="store_true", help="处理当前所有待导入资料后退出")
     worker.add_argument("--poll", type=float, default=2)
     importer = sub.add_parser("knowledge-import", help="按目录或 CSV 清单批量导入知识资料")

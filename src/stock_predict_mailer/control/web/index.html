@@ -399,11 +399,43 @@
           <span id="draft-text"></span>
           <button type="button" id="draft-clear" class="btn tiny">清空，从头填</button>
         </div>
-        <div class="card">
-          <div class="section-head">
-            <h2>预测</h2>
-            <span class="hint">来自上游模型，本系统不复核数值</span>
-            <button type="button" id="load-mock" class="btn quiet">填入示例</button>
+        <div class="card analysis-prediction">
+          <p class="hint">来自上游模型，本系统不复核数值。</p>
+          <div class="analysis-prediction-fields">
+            <label class="field"><span>标的代码</span><input id="p-subject" autocomplete="off" required></label>
+            <label class="field"><span>上游模型版本</span><input id="p-model-version" autocomplete="off" required></label>
+            <fieldset class="analysis-direction plain-fieldset">
+              <legend>预测方向</legend>
+              <div class="seg" id="p-direction">
+                <label><input id="p-direction-up" type="radio" name="p-dir" value="up"><span>上涨</span></label>
+                <label><input type="radio" name="p-dir" value="down"><span>下跌</span></label>
+                <label><input type="radio" name="p-dir" value="flat"><span>持平</span></label>
+              </div>
+            </fieldset>
+          </div>
+          <p id="numeric-prediction" class="hint" hidden></p>
+
+          <div class="analysis-prediction-fields analysis-prediction-meta">
+            <label class="field"><span>周期长度</span><input id="p-horizon-value" type="number" min="1" max="365" value="5"></label>
+            <label class="field"><span>周期单位</span>
+              <select id="p-horizon-unit">
+                <option value="trading_days">交易日</option>
+                <option value="calendar_days">自然日</option>
+                <option value="hours">小时</option>
+              </select>
+            </label>
+            <label class="field analysis-confidence"><span>置信度 <em>可留空</em></span><input id="p-confidence" type="number" min="0" max="1" step="0.01" placeholder="上游未提供"></label>
+            <label class="field analysis-expiry"><span>有效期至</span><input id="p-valid-until" type="datetime-local"></label>
+          </div>
+
+          <p class="hint">置信度留空时，报告会标为「未提供」。有效期须晚于当前时间。</p>
+          <label class="check"><input id="p-synthetic" type="checkbox"> 这份预测来自 Mock 或合成数据（synthetic）</label>
+          <div class="analysis-prediction-actions">
+            <label class="analysis-data-import">
+              <input id="prediction-import" type="file" accept=".json,application/json">
+              <span class="btn tiny">导入上游预测 JSON</span>
+            </label>
+            <button type="button" id="load-mock" class="btn tiny" title="填入示例预测和事实">仅填入示例资料</button>
           </div>
           <details class="advanced">
             <summary id="prediction-template-label">填写模板 · 系统默认</summary>
@@ -413,41 +445,15 @@
               <button type="button" id="prediction-template-reset" class="btn tiny" disabled>恢复系统默认</button>
             </div>
           </details>
-          <label class="field"><span>导入上游预测 JSON</span><input id="prediction-import" type="file" accept=".json,application/json"></label>
-          <p id="numeric-prediction" class="hint" hidden></p>
+        </div>
 
-          <div class="grid-3">
-            <label class="field"><span>标的代码</span><input id="p-subject" autocomplete="off" required></label>
-            <label class="field"><span>模型版本</span><input id="p-model-version" autocomplete="off" required></label>
-            <label class="field"><span>预测方向</span>
-              <span class="seg" id="p-direction">
-                <label><input id="p-direction-up" type="radio" name="p-dir" value="up"><span>上涨</span></label>
-                <label><input type="radio" name="p-dir" value="down"><span>下跌</span></label>
-                <label><input type="radio" name="p-dir" value="flat"><span>持平</span></label>
-              </span>
-            </label>
+        <div class="card">
+          <div class="section-head">
+            <span class="hint" id="fact-count">0 条</span>
+            <span class="hint">填写每条事实的来源和观测时间。报告会注明所填来源。</span>
+            <button type="button" id="fact-add" class="btn quiet">添加一条</button>
           </div>
-
-          <div class="grid-4 mt-14">
-            <label class="field"><span>周期长度</span><input id="p-horizon-value" type="number" min="1" max="365" value="5"></label>
-            <label class="field"><span>周期单位</span>
-              <select id="p-horizon-unit">
-                <option value="trading_days">交易日</option>
-                <option value="calendar_days">自然日</option>
-                <option value="hours">小时</option>
-              </select>
-            </label>
-            <label class="field"><span>置信度 <em>可留空</em></span><input id="p-confidence" type="number" min="0" max="1" step="0.01" placeholder="上游未提供"></label>
-            <label class="field"><span>有效期至</span><input id="p-valid-until" type="datetime-local"></label>
-          </div>
-
-          <p class="hint mt-10">
-            置信度留空表示上游没有给出，报告里会如实写「未提供」，不折算成胜率。
-            有效期早于现在会被上一级校验直接拒绝。
-          </p>
-          <div class="mt-12">
-            <label class="check"><input id="p-synthetic" type="checkbox"> 这份预测来自 Mock 或合成数据（synthetic）</label>
-          </div>
+          <div class="facts" id="facts"></div>
         </div>
 
         <section class="card forecast-editor" aria-labelledby="evaluation-title">
@@ -479,21 +485,6 @@
         </section>
 
         <div class="card">
-          <div class="section-head">
-            <h2>客观事实 <span class="muted" id="fact-count">0 条</span></h2>
-            <span class="hint">每条都要写来源，来源是上游声明，不是系统核实</span>
-            <button type="button" id="fact-add" class="btn quiet">添加一条</button>
-          </div>
-          <div class="facts" id="facts"></div>
-          <p class="hint mt-10">不填也能分析，但报告会明确写出「缺少客观事实」这一限制。</p>
-        </div>
-
-        <div class="card">
-          <div class="section-head">
-            <h2>运行与通知</h2>
-            <span class="hint">这一组决定怎么跑，不改预测内容</span>
-          </div>
-
           <div class="grid-3">
             <label class="field"><span>任务复杂度</span>
               <select id="task-complexity">

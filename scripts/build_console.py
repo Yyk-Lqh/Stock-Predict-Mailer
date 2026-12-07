@@ -11,7 +11,9 @@ MODULES = (*MODULES[:records], "records-activity", *MODULES[records:], "personal
 # Account memory, tool availability and chapter navigation for the usage guide.
 # The task record contribution chart shares a canvas for both views.
 # The composer includes priority processing, model pricing and effort feedback.
-BUDGETS = {"memory.js": 3_246_000, "app.js": 109_500, "style.css": 330_000}
+# The analysis inspector adapts prediction and fact fields to the panel width.
+# Knowledge recall includes cited answers, index readiness and external Embedding setup.
+BUDGETS = {"memory.js": 3_252_000, "app.js": 109_500, "style.css": 332_000}
 
 
 def webp_data(name):

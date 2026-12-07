@@ -31,6 +31,7 @@ from .forecast_preview import evaluate as forecast_evaluate
 from .forecast_preview import preview as forecast_preview
 from .forecast_views import detail as forecast_detail
 from .forecast_views import listing as forecast_listing
+from .knowledge_rag import generate_answer
 from .market_feed import MarketFeed
 from .memory import MEMORY_KINDS
 from .modes import LEGACY, MODES, PROFESSIONAL, STANDARD, TASK_MODE_SQL, require_mode, task_mode, with_task_mode
@@ -493,7 +494,7 @@ def make_server(root, port=8767, master_key=None, market=None):
                     if route == ["import", "options"] and method == "GET":
                         self.output({"formats": sorted(KNOWLEDGE_FORMATS), "max_file_bytes": 10 * 1024 * 1024,
                                      "max_files": 5, "chunk_size": 1600, "preview_max_bytes": MAX_CONTENT,
-                                     "cleaner": kb.cleaning_config(owner)["provider"]})
+                                     "pipeline": "rag", "cleaner": "none"})
                         return
                     if route == ["queue"] and method == "GET":
                         self.output(kb.queue(owner))
@@ -517,10 +518,10 @@ def make_server(root, port=8767, master_key=None, market=None):
                                               chunk_size=data.get("chunk_size", 1600)), 202)
                     elif route == ["config"] and method in ("GET", "PUT"):
                         self.output(kb.config(owner, self.body() if method == "PUT" else None))
-                    elif route == ["cleaner", "config"] and method in ("GET", "PUT"):
-                        self.output(kb.cleaning_config(owner, self.body() if method == "PUT" else None))
-                    elif route == ["cleaner", "test"] and method == "POST":
-                        self.output(kb.test_cleaner(owner))
+                    elif route == ["cleaner", "config"] and method == "GET":
+                        self.output({"provider": "none", "retired": True})
+                    elif (route, method) in ((["cleaner", "config"], "PUT"), (["cleaner", "test"], "POST")):
+                        raise ServiceError("CLEANER_RETIRED", "清洗 Agent 已停用，资料统一通过 RAG 流水线处理")
                     elif route == ["profile"] and method in ("GET", "PUT"):
                         self.output(kb.profile(owner, self.body() if method == "PUT" else None))
                     elif route == ["recall-history"] and method == "GET":
@@ -539,14 +540,23 @@ def make_server(root, port=8767, master_key=None, market=None):
                         self.output(kb.indexes(owner))
                     elif route == ["rebuild"] and method == "POST":
                         self.output(kb.rebuild(owner))
-                    elif route in (["search"], ["answer"]) and method == "POST":
+                    elif route in (["search"], ["answer"], ["rag"]) and method == "POST":
                         data = self.body()
                         record = data.pop("record", False) if route == ["search"] else False
-                        allowed = {"query", "as_of", "start_date", "stock_code", "entity", "limit", "retrieval"}
+                        if route == ["rag"]:
+                            consent, model_id = data.pop("send_to_model", False), data.pop("model_id", None)
+                            if consent is not True or not isinstance(model_id, str) or not 1 <= len(model_id) <= 100:
+                                raise ServiceError("INVALID_INPUT", "请明确授权本轮发送资料并选择模型")
+                        allowed = {"query", "as_of", "start_date", "stock_code", "entity", "limit", "retrieval", "preset",
+                                   "document_format", "topic"}
                         if set(data) - allowed or "query" not in data or type(record) is not bool:
                             raise ServiceError("INVALID_INPUT", "检索参数无效")
+                        data.setdefault("preset", "stock" if route == ["answer"] or "stock_code" in data else "general")
                         operation = kb.answer if route == ["answer"] else kb.recall if record else kb.search
-                        self.output(operation(owner, **data))
+                        found = operation(owner, **data)
+                        if route == ["rag"]:
+                            found["rag"] = asyncio.run(generate_answer(engine, found, data["query"], model_id))
+                        self.output(found)
                     elif len(route) == 2 and route[0] == "citations" and method == "GET":
                         self.output(kb.citation(owner, route[1]))
                     elif len(route) >= 2 and route[0] == "documents":
@@ -563,7 +573,10 @@ def make_server(root, port=8767, master_key=None, market=None):
                                 raise ServiceError("INVALID_INPUT", "需要 decision/digest/approved_ids")
                             self.output(kb.review(owner, did, **body))
                         elif route[2:] == ["reextract"] and method == "POST":
-                            self.output(kb.reextract(owner, did), 202)
+                            kb.document(owner, did)
+                            raise ServiceError("CLEANER_RETIRED", "重新提取已停用，请确认后使用 RAG 重新入队")
+                        elif route[2:] == ["rag-requeue"] and method == "POST":
+                            self.output(kb.requeue_for_rag(owner, did), 202)
                         elif route[2:] == ["retry"] and method == "POST":
                             self.output(kb.retry(owner, did), 202)
                         elif route[2:] == ["retire"] and method == "POST":

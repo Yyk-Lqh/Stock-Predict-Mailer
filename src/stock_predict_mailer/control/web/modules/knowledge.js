@@ -12,13 +12,14 @@ window.KnowledgeUI = (() => {
   const documentName = item => item.metadata?.origin?.title || item.logical || item.filename;
   sessionStorage.setItem(scopeKey, scope);
   let desktopStatus = '', detailRequest = 0, searchRequest = 0;
-  const LIBRARY_DEFAULTS = {name: '预测资料库', description: '', icon: 'library', top_k: 8, retrieval: 'auto'};
+  const LIBRARY_DEFAULTS = {name: '通用资料库', description: '', icon: 'library', top_k: 8, retrieval: 'auto'};
   const LIBRARY_ICONS = {library: '▣', reports: '▤', notes: '✎', research: '◎'};
-  const FILTER_FIELDS = {as_of: 'knowledge-asof', start_date: 'knowledge-start', stock_code: 'knowledge-stock', entity: 'knowledge-entity'};
+  const FILTER_FIELDS = {as_of: 'knowledge-asof', start_date: 'knowledge-start', stock_code: 'knowledge-stock',
+    entity: 'knowledge-entity', document_format: 'knowledge-format', topic: 'knowledge-topic'};
   let profile = null, profileRequest = null, activeModel = '', historyPage = 1, historyRequest = 0;
   const STATE = {pending: '已排队', processing: '处理中', ready: '已发布', review: '待审阅', failed: '处理失败', rejected: '已拒绝', deleting: '等待删除'};
-  const STEP = {received: '已接收', parsed: '已解析', chunked: '已切分', extracted: '已提取', reviewed: '已审阅', published: '已发布'};
-  // 与后端 metadata() 白名单一致：四类标签键与对应的表单字段。
+  const STEP = {received: '已接收', parsed: '已解析', chunked: '已切分', indexing: '建立索引', indexed: '已发布', published: '已发布',
+    extracting: '历史提取', extracted: '历史提取完成', reviewed: '历史审阅完成', attachment: '视觉附件'};
   const TAGS = [['companies', 'knowledge-companies'], ['industries', 'knowledge-industries'], ['topics', 'knowledge-topics'], ['stock_codes', 'knowledge-codes']];
   const TAG_LABEL = {companies: '主体', industries: '行业', topics: '主题', stock_codes: '代码'};
   function tagValues(id) {
@@ -39,12 +40,12 @@ window.KnowledgeUI = (() => {
       <div data-kb-pane="documents">
         <div class="section-head"><h2>资料</h2><span id="knowledge-count" class="hint"></span><button type="button" id="knowledge-refresh" class="btn tiny">刷新</button></div>
         <details class="input-editor"><summary>上传资料 / 更新版本</summary><form id="knowledge-upload" class="card stack">
-          <label class="field"><span>文件 · 图像附件最大 1.5 MB，文档最大 10 MiB</span><input id="knowledge-file" type="file" accept=".pdf,.docx,.txt,.md,.csv,.xlsx,.json,.png,.jpg,.jpeg,.webp" required></label>
+          <label class="field"><span>文件 · 图像附件最大 1.5 MB，文档最大 10 MiB</span><input id="knowledge-file" type="file" accept=".pdf,.docx,.pptx,.txt,.md,.html,.htm,.csv,.tsv,.xlsx,.json,.png,.jpg,.jpeg,.webp" required></label>
           <label class="field"><span>资料名称 <em>更新时使用相同名称</em></span><input id="knowledge-logical" maxlength="200" placeholder="留空时使用文件名"></label>
           <div class="grid-4"><label class="field"><span>来源</span><input id="knowledge-source" value="用户上传" maxlength="200"></label><label class="field"><span>文档日期</span><input type="date" id="knowledge-date"></label><label class="field"><span>实际可用日期</span><input type="date" id="knowledge-available" required></label><label class="field"><span>失效日期 <em>选填</em></span><input type="date" id="knowledge-valid"></label></div>
           <div class="grid-3"><label class="field"><span>主体名称 <em>逗号分隔</em></span><input id="knowledge-companies" maxlength="400" placeholder="例如：甲公司, 乙公司"></label><label class="field"><span>行业 <em>逗号分隔</em></span><input id="knowledge-industries" maxlength="400" placeholder="例如：汽车零部件"></label><label class="field"><span>主题 <em>逗号分隔</em></span><input id="knowledge-topics" maxlength="400" placeholder="例如：产能扩张, 供应链"></label></div>
           <label class="field"><span>股票代码 <em>逗号分隔，可写 600000.SH 或 600000</em></span><input id="knowledge-codes" maxlength="400" placeholder="例如：600000.SH, 000001.SZ"></label>
-          <p class="hint">支持 PDF、DOCX、TXT、Markdown、CSV、XLSX、JSON。上传后进入队列，由独立清洗进程处理。扫描件 OCR 暂不支持。标签用于检索前过滤，单类最多 40 个、每个不超过 100 字符；留空表示不限定。</p>
+          <p class="hint">文档、演示文稿、网页和表格由独立入库进程处理。扫描 PDF 请先做 OCR。标签单类最多 40 个，每个不超过 100 字符。</p>
           <div><button type="submit" class="btn primary">上传并排队</button></div>
         </form></details>
         <div id="knowledge-queue" class="queue-bar"></div>
@@ -55,18 +56,30 @@ window.KnowledgeUI = (() => {
           <div class="kb-query-column">
             <header class="kb-pane-head"><h1 id="knowledge-recall-title">召回测试</h1><p>输入查询，核对知识库返回的原文和来源。</p></header>
             <form id="knowledge-search" class="kb-query">
-              <div class="kb-query-header"><label for="knowledge-query">查询文本</label><button type="button" class="btn tiny" id="knowledge-retrieval-label" title="打开知识库的检索设置">关键词与关系</button></div>
-              <textarea id="knowledge-query" rows="6" required maxlength="4000" placeholder="例如：这份季度报告中有哪些供应链风险？"></textarea>
+              <div class="kb-query-header"><label for="knowledge-query">查询文本</label><button type="button" class="btn tiny" id="knowledge-retrieval-label" title="打开知识库的检索设置">关键词检索</button></div>
+              <textarea id="knowledge-query" rows="6" required maxlength="4000" placeholder="例如：手册中有哪些恢复步骤？"></textarea>
               <div class="kb-query-footer"><span id="knowledge-query-count" class="hint">0 / 4000</span><button type="button" id="knowledge-answer" class="btn tiny">汇总证据</button><button type="submit" class="btn primary">运行测试</button></div>
               <details id="knowledge-search-filters" class="kb-filters"><summary>检索条件 <span id="knowledge-limit-label" class="hint">Top K 8</span></summary>
                 <div class="kb-filter-grid">
+                  <label class="field"><span>检索场景</span><select id="knowledge-preset"><option value="general">通用资料</option><option value="stock">股票研究</option></select></label>
+                  <label class="field"><span>文件格式</span><select id="knowledge-format"><option value="">全部格式</option>${['PDF','DOCX','PPTX','HTML','MD','TXT','XLSX','CSV','TSV','JSON']
+                    .map(format=>`<option value="${format.toLowerCase()}">${format}</option>`).join('')}</select></label>
+                  <label class="field"><span>主题标签</span><input id="knowledge-topic" maxlength="100" placeholder="输入导入时填写的标签"></label>
                   <label class="field"><span>截止日期</span><input id="knowledge-asof" type="date"></label>
                   <label class="field"><span>文档日期不早于</span><input id="knowledge-start" type="date"></label>
-                  <label class="field"><span>股票代码</span><input id="knowledge-stock" maxlength="100" placeholder="可选，例如 600000.SH"></label>
-                  <label class="field"><span>主体名称</span><input id="knowledge-entity" maxlength="200"></label>
+                  <label class="field" hidden><span>股票代码</span><input id="knowledge-stock" maxlength="100" placeholder="可选，例如 600000.SH" disabled></label>
+                  <label class="field"><span id="knowledge-entity-label">名称或术语</span><input id="knowledge-entity" maxlength="200"></label>
                   <label class="field"><span>Top K</span><input id="knowledge-limit" type="number" min="1" max="20" value="8" required></label>
-                  <label class="field"><span>本次检索方式</span><select id="knowledge-query-mode" disabled><option value="">使用默认</option><option value="auto">自动选择</option><option value="lexical">关键词与关系</option></select></label>
+                  <label class="field"><span>本次检索方式</span><select id="knowledge-query-mode" disabled><option value="">使用默认</option><option value="auto">自动选择</option><option value="lexical">关键词</option></select></label>
                 </div>
+              </details>
+              <details id="knowledge-rag-options" class="kb-filters">
+                <summary>基于资料回答</summary>
+                <div class="kb-filter-grid">
+                  <label class="field"><span>回答模型</span><select id="knowledge-rag-model"></select></label>
+                  <button type="button" class="btn" id="knowledge-rag-answer">生成带引用的回答</button>
+                </div>
+                <p class="hint" id="knowledge-rag-hint">模型会收到本轮问题及命中的部分资料。</p>
               </details>
               <p id="knowledge-search-status" role="status" class="hint kb-search-status" hidden></p>
             </form>
@@ -83,12 +96,12 @@ window.KnowledgeUI = (() => {
           </section>
           <section class="kb-results" aria-labelledby="knowledge-results-title">
             <header><h2 id="knowledge-results-title">召回结果</h2><p id="knowledge-results-summary" class="hint" role="status">运行测试后查看命中片段。</p></header>
-            <div id="knowledge-results"></div>
             <div id="knowledge-answer-result"></div>
+            <div id="knowledge-results"></div>
           </section>
         </div>
       </section>
-      <div data-kb-pane="pipeline" hidden><div class="knowledge-pipeline-card"><div><p class="eyebrow">DOCUMENT PROCESSING</p><h2>转换为知识流水线</h2><p class="lede">将当前知识库交给可编辑的处理流程。新的处理方式会应用到后续添加的所有文档。</p><button type="button" class="btn primary" id="knowledge-pipeline-convert">转换</button><span class="hint">此操作无法撤销。</span></div><div class="knowledge-pipeline-preview"><div class="pipeline-node">文件上传</div><span>→</span><div class="pipeline-node">文档解析</div><span>→</span><div class="pipeline-node">通用切分</div></div></div></div>
+      <div data-kb-pane="pipeline" hidden><div class="knowledge-pipeline-card"><div><h2>RAG 入库流程</h2><p class="lede">入库进程会解析资料并保留原文定位，建立索引后自动发布。启用向量索引后，新片段也会按当前索引配置向量化。</p><p class="hint">发布后可在「召回测试」中查看命中文本，或选择回答模型，生成带来源引用的回答。</p></div><div class="knowledge-pipeline-preview"><div class="pipeline-node">上传排队</div><span aria-hidden="true">→</span><div class="pipeline-node">解析与分段</div><span aria-hidden="true">→</span><div class="pipeline-node">建立索引</div><span aria-hidden="true">→</span><div class="pipeline-node">发布与召回</div></div></div></div>
       <section data-kb-pane="processing" hidden aria-labelledby="knowledge-settings-title">
         <header class="kb-pane-head"><h1 id="knowledge-settings-title">知识库设置</h1><p>管理资料库信息、索引和召回测试默认值。</p></header>
         <div class="kb-settings">
@@ -110,12 +123,12 @@ window.KnowledgeUI = (() => {
             </section>
             <section class="kb-settings-row" aria-labelledby="knowledge-index-title">
               <h2 id="knowledge-index-title">索引模式</h2>
-              <div class="kb-setting-card"><strong id="knowledge-active-mode">正在读取索引</strong><p id="knowledge-active-model" class="hint"></p><button type="button" id="knowledge-configure-index" class="btn tiny">配置向量索引</button></div>
+                <div class="kb-setting-card"><strong id="knowledge-active-mode">正在读取索引</strong><p id="knowledge-active-model" class="hint"></p><button type="button" id="knowledge-configure-index" class="btn tiny">配置向量索引</button></div>
             </section>
             <section class="kb-settings-row" aria-labelledby="knowledge-retrieval-title">
               <h2 id="knowledge-retrieval-title">检索设置</h2>
               <div class="kb-setting-card kb-settings-fields">
-                <label class="field"><span>召回测试默认检索方式</span><select id="knowledge-retrieval"><option value="auto">自动选择</option><option value="lexical">关键词与关系</option></select></label>
+                <label class="field"><span>召回测试默认检索方式</span><select id="knowledge-retrieval"><option value="auto">自动选择</option><option value="lexical">关键词</option></select></label>
                 <p class="hint">自动选择会在向量索引可用时使用混合检索。</p>
                 <label for="knowledge-top-k">默认返回上限（Top K）</label>
                 <div class="kb-top-k">
@@ -158,7 +171,7 @@ window.KnowledgeUI = (() => {
       <button type="button" class="knowledge-base-card" id="knowledge-open-card">
         <span class="knowledge-base-icon" aria-hidden="true">▣</span>
         <span class="knowledge-base-copy">
-          <strong>预测资料库</strong>
+          <strong>通用资料库</strong>
           <small class="hint" id="knowledge-card-description" hidden></small>
           <small class="hint" id="knowledge-card-count">正在读取</small>
         </span>
@@ -170,7 +183,7 @@ window.KnowledgeUI = (() => {
   knowledgeCreate.className = 'knowledge-dify-main knowledge-create-main'; knowledgeCreate.hidden = true;
   const knowledgeConnect = document.createElement('div');
   knowledgeConnect.className = 'knowledge-dify-main knowledge-connect-main'; knowledgeConnect.hidden = true;
-  knowledgeConnect.innerHTML = '<div class="knowledge-connect-layout"><form id="knowledge-external-form" class="knowledge-connect-form"><button type="button" class="btn" data-knowledge-back>← 返回知识库</button><h1>连接外部知识库</h1><p class="lede">通过 API 和知识库 ID 连接外部知识库。目前仅支持检索功能。</p><label class="field"><span>外部知识库名称</span><input id="knowledge-external-name" placeholder="请输入外部知识库名称"></label><label class="field"><span>知识库描述</span><textarea id="knowledge-external-description" rows="3" placeholder="描述知识库内容（可选）"></textarea></label><label class="field"><span>外部知识库 API</span><input id="knowledge-external-api" placeholder="点击此处创建或选择 API"></label><label class="field"><span>外部知识库 ID</span><input id="knowledge-external-id" placeholder="请输入外部知识库 ID"></label><div class="knowledge-connect-actions"><button type="button" class="btn" data-knowledge-back>取消</button><button type="submit" class="btn primary">连接 →</button></div></form><aside class="knowledge-connect-help"><div class="knowledge-sidebar-icon">▣</div><h2>如何连接外部知识库</h2><p>需要先创建一个外部 API，再填写对应的知识库 ID。连接后可以直接进入召回测试。</p><a href="#knowledge" data-knowledge-help>了解更多</a></aside></div>';
+  knowledgeConnect.innerHTML = '<button type="button" class="btn" data-knowledge-back>← 返回知识库</button><h1>连接外部知识库</h1><p>此入口暂未开放。可在「添加资料」中导入文件、Notion 页面和公开网页。</p>';
   const knowledgeDocuments = document.createElement('div');
   knowledgeDocuments.className = 'knowledge-dify-main knowledge-documents-main'; knowledgeDocuments.hidden = true;
   knowledgeDocuments.innerHTML = `
@@ -193,13 +206,13 @@ window.KnowledgeUI = (() => {
   knowledgeLanding.querySelector('.knowledge-catalog-grid').before(knowledgeContent.querySelector('#knowledge-access'));
   const knowledgeHeader = document.createElement('header');
   knowledgeHeader.className = 'knowledge-dify-header';
-  knowledgeHeader.innerHTML = '<div class="knowledge-brand"><span class="knowledge-brand-mark">▣</span><span>知识库</span><span class="knowledge-brand-sep">/</span><strong>预测资料库</strong></div><div class="knowledge-header-actions"><button type="button" class="btn quiet" id="knowledge-api">◉ 服务 API</button><button type="button" class="btn quiet" id="knowledge-external">⚙ 外部知识库 API</button></div>';
+  knowledgeHeader.innerHTML = '<div class="knowledge-brand"><span class="knowledge-brand-mark">▣</span><span>知识库</span><span class="knowledge-brand-sep">/</span><strong>通用资料库</strong></div><div class="knowledge-header-actions"><button type="button" class="btn quiet" id="knowledge-api">◉ 服务 API</button><button type="button" class="btn quiet" id="knowledge-external">⚙ 外部知识库 API</button></div>';
   const knowledgeSidebar = document.createElement('aside');
   knowledgeSidebar.className = 'knowledge-dify-sidebar';
   knowledgeSidebar.innerHTML = `
     <button type="button" class="btn tiny" data-knowledge-back>← 返回知识库</button>
     <div class="knowledge-sidebar-card">
-      <div class="knowledge-sidebar-icon" aria-hidden="true">▣</div><strong>预测资料库</strong>
+      <div class="knowledge-sidebar-icon" aria-hidden="true">▣</div><strong>通用资料库</strong>
     </div>
     <nav class="knowledge-sidebar-actions" aria-label="知识库导航">
       <button type="button" class="active" data-dify-kb-tab="documents">▤ 文档</button>
@@ -329,14 +342,9 @@ window.KnowledgeUI = (() => {
     $('knowledge-documents-sort').textContent = `上传时间 ${newestFirst ? '↓' : '↑'}`;
     renderDifyDocuments();
   };
-  $('knowledge-external-form').onsubmit = event => {
-    event.preventDefault();
-    notice('外部知识库连接暂未接入。', true);
-  };
   showSurface('catalog');
   $('knowledge-api').onclick = () => notice('服务 API 入口将在当前资料库作用域内使用现有接口。');
   $('knowledge-external').onclick = goConnect;
-  $('knowledge-pipeline-convert').onclick = () => notice('流水线转换需要先完成当前知识库的处理配置。');
   const selectionEditor = document.createElement('details'); selectionEditor.className = 'input-editor';
   selectionEditor.innerHTML = `<summary>知识资料 · 为本轮检索证据</summary><div class="card stack"><label class="field"><span>检索问题</span><input id="task-knowledge-query" maxlength="4000" placeholder="留空时不使用知识库"></label><label class="check"><input type="checkbox" id="task-knowledge-consent"> 允许将本轮检索资料发送给已配置的分析模型</label><p class="hint">从当前选择的资料库检索已发布资料，截止时间采用预测生成日期。只有明确勾选后，证据才会进入模型输入。</p><button type="button" class="btn tiny" data-goto="knowledge">管理资料与版本</button></div>`;
   $('facts-editor').after(selectionEditor);
@@ -467,8 +475,6 @@ window.KnowledgeUI = (() => {
     if (seconds < 5400) return `${Math.round(seconds / 60)} 分钟前`;
     return `${Math.round(seconds / 3600)} 小时前`;
   }
-  // 队列条回答两个问题：进程在不在、卡在哪一份。计数每几秒轮询一次，
-  // 所以只读一个聚合接口，不重载列表。
   function renderQueue(data) {
     const host = $('knowledge-queue'); host.replaceChildren();
     const counts = data.counts || {}, worker = data.worker || {};
@@ -476,10 +482,10 @@ window.KnowledgeUI = (() => {
     const dot = document.createElement('span');
     dot.className = 'dot ' + (worker.online ? 'ok' : worker.seen ? 'warn' : 'off');
     const title = worker.online
-      ? (worker.state === 'busy' ? `清洗进程正在处理 · ${worker.current_logical || '其他资料'}` : '清洗进程在线 · 空闲')
+      ? (worker.state === 'busy' ? `入库进程正在处理 · ${worker.current_logical || '其他资料'}` : '入库进程在线 · 空闲')
       : worker.seen
-        ? (worker.state === 'stopped' ? '清洗进程已退出' : `清洗进程无响应 · 最近心跳 ${shortAge(worker.age)}`)
-        : '清洗进程尚未在本机启动';
+        ? (worker.state === 'stopped' ? '入库进程已退出' : `入库进程无响应 · 最近心跳 ${shortAge(worker.age)}`)
+        : '入库进程尚未在本机启动';
     text(head, 'strong', title); head.prepend(dot);
     if (worker.seen) text(head, 'span', `最近心跳 ${shortAge(worker.age)} · 本次已处理 ${worker.processed} 份 · ${worker.host}:${worker.pid}`, 'hint');
     host.append(head);
@@ -560,13 +566,24 @@ window.KnowledgeUI = (() => {
     documents = []; $('knowledge-list').replaceChildren();
     return load();
   }
+  function sourceLocation(location = {}) {
+    const {page, slide, paragraph, line, sheet, cells, row, table_block, json_pointer, extracted_text_offset} = location;
+    return [page && `第 ${page} 页`, slide && `第 ${slide} 张幻灯片`, sheet && `工作表 ${sheet}`,
+      table_block && `表格 ${table_block}`, cells, row && `第 ${row} 行`, line && `第 ${line} 行`,
+      paragraph && `第 ${paragraph} 段`, json_pointer !== undefined && `JSON ${json_pointer || '根节点'}`,
+      extracted_text_offset > 0 && `片段起始字符 ${extracted_text_offset + 1}`].filter(Boolean).join(' · ') || '来源文档';
+  }
   function chunkText(host, chunks) {
     for (const chunk of chunks || []) {
       const article = document.createElement('article'); article.className = 'source-excerpt';
-      text(article, 'span', `片段 ${chunk.ordinal ?? chunk.index ?? '—'} · ${JSON.stringify(chunk.location || chunk.locator || chunk.loc || {})}`, 'hint');
+      text(article, 'span', sourceLocation(chunk.location || chunk.locator || chunk.loc), 'hint');
+      if (chunk.heading && chunk.heading !== chunk.text) text(article, 'p', chunk.heading, 'hint');
       text(article, 'p', chunk.text || chunk.original || '', 'source-text');
-      if (chunk.original) { const original = document.createElement('details'); text(original, 'summary', '对照清洗前原文'); text(original, 'p', chunk.original, 'source-text'); article.append(original); }
-      if (chunk.fields?.length || chunk.normalized_fields) {
+      if (chunk.original && chunk.original !== chunk.text) {
+        const original = document.createElement('details');
+        text(original, 'summary', '对照原文'); text(original, 'p', chunk.original, 'source-text'); article.append(original);
+      }
+      if (Object.keys(chunk.fields || {}).length || Object.keys(chunk.normalized_fields || {}).length) {
         const details = document.createElement('details'); text(details, 'summary', '结构化字段');
         text(details, 'pre', JSON.stringify({fields: chunk.fields, normalized_fields: chunk.normalized_fields}, null, 2), 'mono'); article.append(details);
       }
@@ -597,6 +614,11 @@ window.KnowledgeUI = (() => {
     text(host, 'p', `${item.filename} · 上传于 ${fmt(item.uploaded)} · ${item.chunks?.length || 0} 个片段`, 'hint');
     if (item.error_message) text(host, 'p', item.error_message, 'error-text');
     text(host, 'p', `${STATE[item.status] || item.status} · ${item.active ? '活动版本' : '非活动版本'} · ${item.id}`, 'hint');
+    if (item.vector_index && item.step !== 'attachment') {
+      const {indexed, total, dimension} = item.vector_index;
+      text(host, 'p', total ? `当前向量索引已收录 ${indexed} / ${total} 段${dimension ? ` · ${dimension} 维` : ''}` : '待发布后可核对向量索引覆盖情况。', 'hint');
+    }
+    if (item.review) text(host, 'p', `历史候选审阅 · ${item.review.decision === 'approve' ? '已批准' : '已拒绝'} · ${fmt(item.review.at)}`, 'hint');
     text(host, 'p', `来源：${item.metadata.source} · 文档日期 ${item.metadata.document_date || '未知'} · 可用日期 ${item.metadata.available_date} · 失效日期 ${item.metadata.valid_to || '未声明'}`, 'hint');
     renderOrigin(host,item.metadata?.origin);
     const tags = TAGS.filter(([key]) => (item.metadata[key] || []).length);
@@ -621,9 +643,12 @@ window.KnowledgeUI = (() => {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }));
     if (item.status === 'failed') actions.append(action('重试处理', async () => { await kbApi(`knowledge/documents/${id}/retry`, 'POST', {}); await load(); await detail(id); }));
-    if (!item.active && ['failed', 'review', 'rejected'].includes(item.status)) actions.append(action('重新提取', async () => {
-      if (!confirm('重新提取会清除这个未发布版本的提取和审批检查点，保留原文件。继续？')) return;
-      await kbApi(`knowledge/documents/${id}/reextract`, 'POST', {}); await load(); await detail(id);
+    if (!item.active && ['review', 'rejected'].includes(item.status)) actions.append(action('按 RAG 重新入队', async () => {
+      if (!confirm('资料将按当前知识库的 RAG 设置处理，成功后自动发布。历史审阅和原件会保留，未批准的候选不会加入索引。继续？')) return;
+      await kbApi(`knowledge/documents/${id}/rag-requeue`, 'POST', {});
+      if (!current()) return;
+      await load();
+      if (current()) await detail(id);
     }));
     if (item.active) actions.append(action('下架此版本', async () => {
       if (!confirm('下架后该版本不再参与检索与任务证据，加密原件与历史引用仍保留。下架不退回旧版本。继续？')) return;
@@ -648,8 +673,8 @@ window.KnowledgeUI = (() => {
     if (key !== identity() || !current()) return;
     if (!batch.extraction?.complete) { text(host, 'p', '当前资料需要人工处理原件或补充字段，尚无完整的模型候选可批准。请核对警告，修正后上传新版本。', 'note warn'); return; }
     const group = document.createElement('section'); group.className = 'review-group';
-    text(group, 'h3', '逐项核对模型候选');
-    text(group, 'p', '只勾选有原文依据且校验通过的候选。未勾选的候选不会发布；批准空列表表示仅发布清洗资料。', 'hint');
+    text(group, 'h3', '历史模型候选');
+    text(group, 'p', '可继续审批这批候选，也可选择「按 RAG 重新入队」直接处理原文。只有勾选且批准的候选会随资料发布。', 'hint');
     for (const candidate of batch.extraction.candidates || []) {
       const card = document.createElement('article'); card.className = 'source-excerpt';
       const label = document.createElement('label'); label.className = 'check';
@@ -693,7 +718,7 @@ window.KnowledgeUI = (() => {
         const article = document.createElement('article'); article.className = 'source-excerpt';
         text(article, 'h4', item.citation_id);
         text(article, 'p', item.text || item.quote || '', 'source-text');
-        text(article, 'p', `文档日期 ${item.metadata?.document_date || '未知'} · ${JSON.stringify(item.location || {})}`, 'hint');
+        text(article, 'p', `文档日期 ${item.metadata?.document_date || '未知'} · ${sourceLocation(item.location)}`, 'hint');
         for (const warning of item.warnings || []) text(article, 'p', warning, 'note warn');
         article.append(action('查看来源定位', async () => {
           const cite = await kbApi('knowledge/citations/' + item.citation_id,'GET',undefined,undefined,referenceContext);
@@ -708,14 +733,11 @@ window.KnowledgeUI = (() => {
     }
     if (data.logical_total && data.logical_total > groups.length) text(container, 'p', `另有 ${data.logical_total - groups.length} 个版本命中但未进入前 ${data.limit || ''} 段，可提高片段数或补充条件后再检索。`, 'hint');
   }
-  /* 别名扩展必须回显：出现了「用口语问、按全称命中」的结果时，
-     使用者要知道是词表在起作用，而不是以为检索在乱猜。 */
   function aliasHint(host, data) {
     if (!data.aliases?.length) return;
     const pairs = data.aliases.map(item => `${item.alias} → ${item.canonical.join(' / ')}`).join('；');
     text(host, 'p', `已按别名扩展查询：${pairs}。资料按原文写法入库，扩词只发生在查询侧。`, 'hint');
   }
-  /* 锚定与别名一样需要回显：这条结果为什么排第一，取决于问题里认出了哪家主体。 */
   function anchorHint(host, data) {
     if (!data.anchors?.length) return;
     const items = data.anchors.map(item => {
@@ -757,7 +779,7 @@ window.KnowledgeUI = (() => {
     aliasHint(wrap, data);
     anchorHint(wrap, data);
     if (!found.length) {
-      text(wrap, 'p', '证据不足：未找到当前权限与截止时间范围内的资料。可放宽截止日期、去掉股票代码或主体限制后重试；没有证据时不生成结论。', 'note warn');
+      text(wrap, 'p', '证据不足。请核对文档发布状态，或放宽日期和筛选条件。', 'note warn');
       host.append(wrap); window.DesktopLibrary?.searchRendered(host, data); return;
     }
     text(wrap, 'p', '下面按固定顺序拼接：关系证据 → 条件性推断 → 冲突。推断都标明了依据片段，但不等于事实；影响规模、因果关系和收益都无法由此得出。', 'note');
@@ -829,12 +851,16 @@ window.KnowledgeUI = (() => {
     if (!host) { host = document.createElement('section'); host.id = 'knowledge-report-evidence'; ($('analysis-pane-report') || $('inspector-content')).append(host); }
     renderEvidence(host, data, {...context,knowledgeLibrary:'default'}); host.scrollIntoView({block: 'start'});
   }
-  const CONFIG_LABELS = {provider: '服务类型', base_url: '服务地址', model: '模型名称', version: '模型版本', timeout_seconds: '单次超时（秒）', allow_external: '允许向远程服务发送资料与查询', mode: '处理范围', document_timeout_seconds: '每份资料总超时（秒）', max_calls: '每份资料最大调用次数', max_input_chars: '单次输入字符上限', max_output_tokens: '单次输出 Token 上限', budget_usd: '每份资料预算（美元）', input_usd_per_million: '每百万输入 Token 单价（美元）', output_usd_per_million: '每百万输出 Token 单价（美元）'};
+  const CONFIG_LABELS = {provider: '服务类型', base_url: '服务地址', model: '模型名称', version: '模型版本', timeout_seconds: '单次超时（秒）', allow_external: '允许向远程服务发送资料与查询'};
   function renderIndex(embedding) {
-    activeModel = embedding.active_model || '';
-    $('knowledge-active-mode').textContent = activeModel ? '向量索引已启用' : '本地全文索引';
-    $('knowledge-active-model').textContent = activeModel ? `${activeModel} · ${embedding.dimension} 维`
-      : '使用 SQLite 全文索引和资料关系，无需调用模型。';
+    activeModel = embedding.dimension ? embedding.active_model : '';
+    const state = embedding.index_state || (activeModel ? 'ready' : 'disabled');
+    $('knowledge-active-mode').textContent = {
+      disabled: '关键词检索', unbuilt: '向量配置已保存，待重建索引',
+      config_changed: '向量配置已变更，待重建索引', ready: '混合检索可用'
+    }[state];
+    $('knowledge-active-model').textContent = activeModel ? `活动索引 ${activeModel} · ${embedding.dimension} 维`
+      : state === 'unbuilt' ? `已配置 ${embedding.model}，重建后生效。` : '全文索引和资料关系可用。';
     updateRecallLabels();
   }
   async function loadActiveIndex() {
@@ -911,43 +937,81 @@ window.KnowledgeUI = (() => {
   });
   async function configs() {
     const key = identity();
-    const [embedding, cleaner, indexes] = await Promise.all([kbApi('knowledge/config'), kbApi('knowledge/cleaner/config'), kbApi('knowledge/indexes')]);
+    const path = 'knowledge/config';
+    const [cfg, indexes] = await Promise.all([kbApi(path), kbApi('knowledge/indexes')]);
     if (key !== identity()) return;
-    renderIndex(embedding);
-    const host = $('knowledge-configs'); host.replaceChildren();
-    for (const [title, path, cfg] of [['语义检索 · Embedding', 'knowledge/config', embedding], ['语义清洗 · 候选提取', 'knowledge/cleaner/config', cleaner]]) {
-      const details = document.createElement('details'); details.className = 'input-editor'; text(details, 'summary', title);
-      const form = document.createElement('form'); form.className = 'card stack'; const fields = {};
-      form.onsubmit = event => event.preventDefault();
-      const grid = document.createElement('div'); grid.className = 'grid-2';
-      for (const [name, label] of Object.entries(CONFIG_LABELS)) {
-        if (!(name in cfg)) continue;
-        const field = document.createElement('label'); field.className = 'field'; text(field, 'span', label);
-        let input;
-        if (name === 'provider' || name === 'mode') {
-          input = document.createElement('select');
-          const choices = name === 'provider' ? [['none', '规则处理 / 不使用模型'], ['ollama', 'Ollama'], ['openai_compatible', 'OpenAI 兼容接口']] : [['unstructured', '仅非结构化资料'], ['always', '全部资料']];
-          choices.forEach(([value, label]) => input.add(new Option(label, value)));
-          input.value = cfg[name];
-        } else { input = document.createElement('input'); input.type = typeof cfg[name] === 'boolean' ? 'checkbox' : typeof cfg[name] === 'number' ? 'number' : 'text'; if (input.type === 'checkbox') input.checked = cfg[name]; else input.value = cfg[name]; if (input.type === 'number') input.step = 'any'; }
-        fields[name] = input; field.append(input); grid.append(field);
-      }
-      form.append(grid);
-      const secretField = document.createElement('label'); secretField.className = 'field'; text(secretField, 'span', `API Key · ${cfg.has_secret ? '已保存，留空保留' : '尚未设置'}`);
-      const secret = document.createElement('input'); secret.type = 'password'; secret.autocomplete = 'new-password'; secretField.append(secret); form.append(secretField);
-      const buttons = document.createElement('div'); buttons.className = 'actions';
-      buttons.append(action('保存配置', async () => {
-        const body = {};
-        for (const [name, input] of Object.entries(fields)) body[name] = input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value;
-        if (secret.value) body.api_key = secret.value;
-        await kbApi(path, 'PUT', body); secret.value = ''; notice('配置已保存。'); await configs();
-      }), action('测试连接', async () => { if (!confirm('测试将使用已保存的配置发起模型请求，远程服务可能计费。继续？')) return; const result = await kbApi(path === 'knowledge/config' ? 'knowledge/test' : 'knowledge/cleaner/test', 'POST', {}); notice(result.message || (result.status === 'lexical_only' ? '使用关键词检索，无需模型。' : '测试已完成')); }));
-      if (path === 'knowledge/cleaner/config') buttons.append(action('清除已保存密钥', async () => {
-        if (!confirm('清除此模型已保存的 API Key？')) return;
-        const body = Object.fromEntries(Object.keys(CONFIG_LABELS).filter(name => name in cfg).map(name => [name, cfg[name]]));
-        await kbApi(path, 'PUT', {...body, clear_secret: true}); secret.value = ''; await configs();
-      })); form.append(buttons); details.append(form); host.append(details);
+    renderIndex(cfg);
+    const host = $('knowledge-configs');
+    const expanded = new Set([...host.querySelectorAll('details[open]')].map(el => el.dataset.config));
+    host.replaceChildren();
+    const details = document.createElement('details'); details.className = 'input-editor';
+    details.dataset.config = path; details.open = expanded.has(path); text(details, 'summary', '语义检索 · Embedding');
+    const form = document.createElement('form'); form.className = 'card stack'; const fields = {};
+    form.onsubmit = event => event.preventDefault();
+    const grid = document.createElement('div'); grid.className = 'grid-2';
+    for (const [name, label] of Object.entries(CONFIG_LABELS)) {
+      if (!(name in cfg)) continue;
+      const field = document.createElement('label'); field.className = 'field'; text(field, 'span', label);
+      let input;
+      if (name === 'provider') {
+        input = document.createElement('select');
+        for (const [value, label] of [['none', '仅关键词检索'], ['ollama', 'Ollama'], ['openai_compatible', '外部 API（OpenAI 兼容）']]) {
+          input.add(new Option(label, value));
+        }
+        input.value = cfg[name];
+      } else { input = document.createElement('input'); input.type = typeof cfg[name] === 'boolean' ? 'checkbox' : typeof cfg[name] === 'number' ? 'number' : 'text'; if (input.type === 'checkbox') input.checked = cfg[name]; else input.value = cfg[name]; if (input.type === 'number') input.step = 'any'; }
+      fields[name] = input; field.append(input); grid.append(field);
     }
+    form.append(grid);
+    const secretField = document.createElement('label'); secretField.className = 'field'; text(secretField, 'span', `API Key · ${cfg.has_secret ? '已保存，留空保留' : '尚未设置'}`);
+    const secret = document.createElement('input'); secret.type = 'password'; secret.autocomplete = 'new-password'; secretField.append(secret); form.append(secretField);
+    const hint = text(form, 'p', '', 'hint');
+    fields.base_url.type = 'url';
+    fields.allow_external.closest('label').classList.add('check');
+    const showProvider = () => {
+      const provider = fields.provider.value, compatible = provider === 'openai_compatible';
+      fields.base_url.placeholder = compatible ? 'https://服务商地址/v1' : 'http://127.0.0.1:11434';
+      fields.model.placeholder = compatible ? '服务商提供的 Embedding 模型名' : 'embeddinggemma';
+      hint.textContent = compatible
+        ? '填写服务商给出的 HTTPS API 地址和模型名。可粘贴完整 /embeddings 地址。远程接入需勾选外发授权。'
+        : provider === 'ollama' ? '可使用本机 Ollama，服务端须已安装填写的模型。'
+          : '选择模型服务后，先保存配置并测试连接，再重建索引。';
+    };
+    fields.provider.onchange = showProvider;
+    showProvider();
+    const feedback = text(form, 'p', '', 'hint'); feedback.setAttribute('role', 'status');
+    const buttons = document.createElement('div'); buttons.className = 'actions';
+    if (cfg.provider === 'none') {
+      buttons.append(action('填写本地 Ollama 示例', () => {
+        fields.provider.value = 'ollama'; fields.base_url.value = 'http://127.0.0.1:11434';
+        fields.model.value = 'embeddinggemma'; fields.allow_external.checked = false;
+        fields.provider.dispatchEvent(new Event('change'));
+        fields.model.focus();
+      }));
+    }
+    buttons.append(action('保存配置', async () => {
+      const body = {};
+      for (const [name, input] of Object.entries(fields)) body[name] = input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value;
+      if (secret.value) body.api_key = secret.value;
+      if (!form.reportValidity()) return;
+      await kbApi(path, 'PUT', body);
+      if (key !== identity()) return;
+      secret.value = '';
+      await configs();
+      const status = $('knowledge-configs').querySelector(`[data-config="${path}"] [role="status"]`);
+      if (key === identity() && status) status.textContent = '配置已保存。测试连接后可重建索引。';
+    }), action('测试连接', async () => {
+      if (!confirm('测试会使用已保存的配置。向量连接测试仅发送两条固定测试文本，远程服务可能计费。继续？')) return;
+      try {
+        const result = await kbApi('knowledge/test', 'POST', {});
+        if (key !== identity()) return;
+        feedback.textContent = result.message || (result.status === 'lexical_only' ? '当前使用关键词检索。'
+          : `测试成功 · ${result.model} · ${result.dimension} 维。可以重建索引。`);
+      } catch (error) {
+        if (key === identity()) feedback.textContent = `测试失败 · ${error.message}`;
+      }
+    }));
+    form.append(buttons); details.append(form); host.append(details);
     const target = $('knowledge-indexes'); target.replaceChildren();
     const generations = Array.isArray(indexes) ? indexes : indexes.items || indexes.generations || [];
     if (!generations.length) text(target, 'p', '尚无向量索引；规则检索仍可使用。', 'hint');
@@ -978,16 +1042,20 @@ window.KnowledgeUI = (() => {
       if ($('knowledge-valid').value) metadata.valid_to = $('knowledge-valid').value;
       for (const [key, id] of TAGS) { const values = tagValues(id); if (values.length) metadata[key] = values; }
       await uploadDocumentFile(file, {logical: $('knowledge-logical').value || file.name, metadata});
-      $('knowledge-file').value = ''; notice('资料已排队，等待独立清洗进程处理。'); await load(); goCatalog();
+      $('knowledge-file').value = ''; notice('资料已排队，等待独立入库进程处理。'); await load(); goCatalog();
     } finally { button.disabled = false; }
   });
   const retrievalMode = () => $('knowledge-query-mode').value || profile?.retrieval || LIBRARY_DEFAULTS.retrieval;
   const searchForm = $('knowledge-search');
   const searchButton = searchForm.querySelector('[type="submit"]');
   function updateRecallLabels() {
+    const stock = $('knowledge-preset').value === 'stock';
+    const stockField = $('knowledge-stock');
+    stockField.disabled = stockField.closest('label').hidden = !stock;
+    $('knowledge-entity-label').textContent = stock ? '主体名称' : '名称或术语';
     $('knowledge-query-count').textContent = `${$('knowledge-query').value.length} / ${$('knowledge-query').maxLength}`;
     $('knowledge-limit-label').textContent = `Top K ${$('knowledge-limit').value || '—'}`;
-    $('knowledge-retrieval-label').textContent = retrievalMode() === 'auto' && activeModel ? '混合检索' : '关键词与关系';
+    $('knowledge-retrieval-label').textContent = retrievalMode() === 'auto' && activeModel ? '混合检索' : stock ? '关键词与关系' : '关键词检索';
   }
   function searchStatus(message) {
     const node = $('knowledge-search-status');
@@ -1002,16 +1070,19 @@ window.KnowledgeUI = (() => {
   }
   function clearRecall() {
     searchForm.reset();
+    $('knowledge-rag-options').open = false;
     $('knowledge-asof').value = localInput(new Date()).slice(0, 10);
     $('knowledge-history').replaceChildren();
     $('knowledge-history-table').hidden = $('knowledge-history-pages').hidden = true;
     $('knowledge-history-status').textContent = '正在读取记录…';
+    updateRecallLabels();
     searchStatus('');
     clearResults();
   }
   function restoreRecall(filters) {
     ++searchRequest;
     $('knowledge-query-mode').value = filters.retrieval || '';
+    $('knowledge-preset').value = filters.preset || 'stock';
     $('knowledge-query').value = filters.query;
     $('knowledge-limit').value = filters.limit;
     for (const [name, id] of Object.entries(FILTER_FIELDS)) $(id).value = filters[name] || '';
@@ -1085,7 +1156,7 @@ window.KnowledgeUI = (() => {
   function renderRecall(data, current) {
     const host = $('knowledge-results');
     const found = data.results || [];
-    const mode = data.retrieval_mode === 'hybrid' ? '混合检索' : '关键词与关系';
+    const mode = data.retrieval_mode === 'hybrid' ? '混合检索' : data.preset === 'stock' ? '关键词与关系' : '关键词检索';
     clearResults(`${mode} · Top K ${data.limit} · 截止 ${data.as_of}`);
     $('knowledge-results-title').textContent = `${found.length} 个召回片段`;
     aliasHint(host, data);
@@ -1106,9 +1177,10 @@ window.KnowledgeUI = (() => {
       card.append(heading);
       const excerpt = document.createElement('details');
       text(excerpt, 'summary', item.text.slice(0, 260) + (item.text.length > 260 ? '…' : ''), 'source-text');
+      if (item.heading && item.heading !== item.text) text(excerpt, 'p', item.heading, 'hint');
       text(excerpt, 'p', item.text, 'source-text');
       const date = item.metadata?.document_date || '未知';
-      text(excerpt, 'p', `文档日期 ${date} · 来源定位 ${JSON.stringify(item.location || {})}`, 'hint');
+      text(excerpt, 'p', `文档日期 ${date} · ${sourceLocation(item.location)}`, 'hint');
       card.append(excerpt);
       const tags = [...new Set(TAGS.flatMap(([name]) => item.metadata?.[name] || []))].slice(0, 5);
       if (tags.length) text(card, 'p', tags.join(' · '), 'hint');
@@ -1122,34 +1194,83 @@ window.KnowledgeUI = (() => {
     window.DesktopLibrary?.searchRendered(host, data);
   }
   function searchFilters() {
-    const body = {query: $('knowledge-query').value.trim(), limit: Number($('knowledge-limit').value)};
-    for (const [name, id] of Object.entries(FILTER_FIELDS)) if ($(id).value.trim()) body[name] = $(id).value.trim();
+    const body = {query: $('knowledge-query').value.trim(), limit: Number($('knowledge-limit').value), preset: $('knowledge-preset').value};
+    for (const [name, id] of Object.entries(FILTER_FIELDS)) if (!$(id).disabled && $(id).value.trim()) body[name] = $(id).value.trim();
     if (profile) body.retrieval = retrievalMode();
     return body;
   }
-  async function runRecall(answer) {
+  const ragButton = $('knowledge-rag-answer'), ragModel = $('knowledge-rag-model');
+  function populateRagModels() {
+    const previous = ragModel.value, enabled = profiles.filter(item => item.enabled);
+    ragModel.replaceChildren(...enabled.map(item => new Option(item.name, item.id)));
+    const preferred = enabled.find(item => item.id === previous) || enabled.find(item => item.id === settings?.default_model_id);
+    if (preferred) ragModel.value = preferred.id;
+    if (!enabled.length) ragModel.add(new Option('请先在模型服务中启用模型', ''));
+  }
+  $('knowledge-rag-options').ontoggle = event => { if (event.currentTarget.open) populateRagModels(); };
+  function renderGenerated(data) {
+    const result = data.rag, host = $('knowledge-answer-result');
+    const scope = identity();
+    text(host, 'h3', '基于资料的回答');
+    if (result.status !== 'answered') {
+      text(host, 'p', result.status === 'failed' ? `生成失败（${result.code}）。可查看召回片段，检查模型后重试。`
+        : result.message || '现有证据不足以回答。', 'note warn');
+      return;
+    }
+    text(host, 'p', result.simulated ? `${result.model} · 模拟回答` : `${result.model} · 模型生成`, 'hint');
+    const references = new Map(data.results.map(hit => [hit.citation_id, hit]));
+    for (const section of result.sections) {
+      const block = text(host, 'div', '', 'answer-edge');
+      text(block, 'p', section.text, 'source-text');
+      const links = text(block, 'div', '', 'actions');
+      for (const id of section.citation_ids) {
+        const source = references.get(id);
+        if (!source) continue;
+        const excerpt = document.createElement('div'); excerpt.className = 'citation-pop'; excerpt.hidden = true;
+        const control = action(source.filename + ' · 片段 ' + (Number(id.split(':').at(-1)) + 1), async () => {
+          if (!excerpt.childElementCount) {
+            const citation = await kbApi('knowledge/citations/' + id);
+            if (scope !== identity() || !excerpt.isConnected) return;
+            chunkText(excerpt, [citation.chunk]);
+          }
+          excerpt.hidden = !excerpt.hidden;
+          control.setAttribute('aria-expanded', String(!excerpt.hidden));
+        });
+        control.setAttribute('aria-expanded', 'false');
+        links.append(control); block.append(excerpt);
+      }
+    }
+  }
+  async function runRecall(kind = 'search') {
     if (!searchForm.reportValidity() || !$('knowledge-query').value.trim()) {
       $('knowledge-query').focus();
       return;
     }
-    const answerButton = $('knowledge-answer');
+    const answer = kind === 'answer', generated = kind === 'rag', answerButton = $('knowledge-answer');
     if (searchButton.disabled) return;
-    searchButton.disabled = answerButton.disabled = true;
+    const model = generated && profiles.find(item => item.enabled && item.id === ragModel.value);
+    if (generated && !model) { searchStatus('请先在模型服务中启用回答模型。'); return; }
+    if (generated && !confirm(`本轮可向「${model.name}」发送问题与命中的资料片段。继续生成回答？`)) return;
+    searchButton.disabled = answerButton.disabled = ragButton.disabled = true;
     const key = identity(), request = ++searchRequest, filters = searchFilters(), signature = JSON.stringify(filters);
     const current = () => key === identity() && request === searchRequest;
-    const label = answer ? '汇总证据' : '检索';
+    const label = answer ? '汇总证据' : generated ? '检索并生成回答' : '检索';
     searchStatus(`正在${label}…`);
     window.DesktopLibrary?.searchLoading(label);
     try {
-      const record = Boolean(profile) && !answer;
-      const data = await kbApi(answer ? 'knowledge/answer' : 'knowledge/search', 'POST', record ? {...filters, record} : filters);
+      const record = Boolean(profile) && kind === 'search';
+      const body = generated ? {...filters, model_id: model.id, send_to_model: true} : record ? {...filters, record} : filters;
+      const data = await kbApi('knowledge/' + kind, 'POST', body);
       if (current()) {
         if (signature === JSON.stringify(searchFilters())) {
           searchStatus('');
           if (answer) {
             clearResults('已汇总当前查询的证据。');
             renderAnswer($('knowledge-answer-result'), data);
-          } else renderRecall(data, () => current() && signature === JSON.stringify(searchFilters()));
+          } else {
+            renderRecall(data, () => current() && signature === JSON.stringify(searchFilters()));
+            if (generated && ragModel.value === model.id) renderGenerated(data);
+          }
         } else window.DesktopLibrary?.searchDiscarded();
       }
       if (record && key === identity()) await loadHistory(1);
@@ -1158,13 +1279,14 @@ window.KnowledgeUI = (() => {
         searchStatus(`读取失败 · ${error.message}`);
         window.DesktopLibrary?.searchError(error.message);
       }
-    } finally { searchButton.disabled = answerButton.disabled = false; }
+    } finally { searchButton.disabled = answerButton.disabled = ragButton.disabled = false; }
   }
   searchForm.onsubmit = safe(event => {
     event.preventDefault();
-    return runRecall(false);
+    return runRecall();
   });
-  $('knowledge-answer').onclick = safe(() => runRecall(true));
+  $('knowledge-answer').onclick = safe(() => runRecall('answer'));
+  ragButton.onclick = safe(() => runRecall('rag'));
   $('knowledge-rebuild').onclick = safe(async () => {
     if (!confirm('按已保存的配置重建索引？启用远程 Embedding 时会发送资料并可能计费，失败时保留旧索引。')) return;
     const button = $('knowledge-rebuild'); button.disabled = true;

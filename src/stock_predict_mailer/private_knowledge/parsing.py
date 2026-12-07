@@ -11,8 +11,9 @@ from datetime import date
 from xml.etree import ElementTree as ET
 
 from ..agent_service.contracts import ServiceError
+from .document_formats import DocumentHTML, slides
 
-FORMATS = (".txt", ".md", ".csv", ".json", ".docx", ".xlsx", ".pdf")
+FORMATS = (".txt", ".md", ".csv", ".tsv", ".json", ".docx", ".xlsx", ".pptx", ".pdf", ".html", ".htm")
 # 版式提取把列间距留成空格串，这是纯文本里唯一残留的结构信息。
 PDF_CELL = re.compile(r"\s{2,}")
 PDF_SENTENCE = re.compile(r"[。！？；，、：]")
@@ -81,23 +82,31 @@ def parse(filename, raw):
     suffix = "." + filename.rsplit(".", 1)[-1].lower()
     pieces, warnings = [], []
 
-    def add(text, location, fields=None):
+    def add(text, location, fields=None, *, heading=None):
         if str(text).strip():
             pieces.append({"original": str(text), "location": location, "fields": fields or {}})
+            if heading is not None:
+                pieces[-1]["heading"] = heading
 
     if suffix in (".txt", ".md"):
         for index, line in enumerate(raw.decode("utf-8-sig").splitlines(), 1):
             add(line, {"line": index})
-    elif suffix == ".csv":
-        reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+    elif suffix in (".html", ".htm"):
+        parser = DocumentHTML(add)
+        parser.feed(raw.decode("utf-8-sig"))
+        parser.close()
+    elif suffix in (".csv", ".tsv"):
+        label = suffix[1:].upper()
+        delimiter = "\t" if suffix == ".tsv" else ","
+        reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")), delimiter=delimiter)
         if not reader.fieldnames or any(not field for field in reader.fieldnames):
-            raise ServiceError("PARSE_INVALID", "CSV 需要非空字段名")
+            raise ServiceError("PARSE_INVALID", f"{label} 需要非空字段名")
         if len(set(reader.fieldnames)) != len(reader.fieldnames):
             warnings.append("重复字段名：需要原表复核")
-            raise ServiceError("REVIEW_REQUIRED", "CSV 字段名重复，无法可靠映射列")
+            raise ServiceError("REVIEW_REQUIRED", f"{label} 字段名重复，无法可靠映射列")
         for row in reader:
             if None in row or any(v is None for v in row.values()):
-                raise ServiceError("REVIEW_REQUIRED", "CSV 行列数不一致")
+                raise ServiceError("REVIEW_REQUIRED", f"{label} 行列数不一致")
             add("；".join(f"{key}: {value}" for key, value in row.items()), {"row": reader.line_num}, row)
     elif suffix == ".json":
         def unique(pairs):
@@ -112,11 +121,13 @@ def parse(filename, raw):
         for index, row in enumerate(rows):
             add(json.dumps(row, ensure_ascii=False), {"json_pointer": f"/{index}" if isinstance(value, list) else ""},
                 row if isinstance(row, dict) else None)
-    elif suffix in (".docx", ".xlsx"):
+    elif suffix in (".docx", ".xlsx", ".pptx"):
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             if sum(item.file_size for item in archive.infolist()) > 50 * 1024 * 1024 or len(archive.infolist()) > 10000:
                 raise ServiceError("FILE_LIMIT", "压缩文档展开后超出限制")
-            if suffix == ".docx":
+            if suffix == ".pptx":
+                slides(archive, add)
+            elif suffix == ".docx":
                 ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
                 root = ET.fromstring(archive.read("word/document.xml"))
                 for index, element in enumerate(root.findall(".//w:body/*", ns), 1):
@@ -201,7 +212,9 @@ def parse(filename, raw):
         finally:
             book.close()
     if not pieces:
-        raise ServiceError("REVIEW_REQUIRED", "没有可提取文本；扫描件需要 OCR")
+        if suffix == ".pdf":
+            raise ServiceError("OCR_REQUIRED", "PDF 没有可提取文本，请先做 OCR 并导入带文本层的版本")
+        raise ServiceError("REVIEW_REQUIRED", "没有可提取文本")
     if len(pieces) > 50000 or sum(len(p["original"]) for p in pieces) > 10_000_000:
         raise ServiceError("FILE_LIMIT", "解析内容超出本机处理限制")
     return {"pieces": pieces, "warnings": sorted(set(warnings))}
@@ -215,9 +228,11 @@ def clean(parsed, chunk_size=1600):
         text = unicodedata.normalize("NFC", original).replace("\x00", "").strip()
         if not text:
             continue
-        if text.startswith("#"):
+        if "heading" in piece:
+            heading = piece["heading"]
+        elif text.startswith("#"):
             heading = text.lstrip("# ")[:240]
-        key = (text, json.dumps(piece["fields"], sort_keys=True, ensure_ascii=False))
+        key = (text, json.dumps(piece["fields"], sort_keys=True, ensure_ascii=False), piece.get("heading", ""))
         if key in seen:
             for chunk in seen[key]:
                 chunk["occurrences"].append(piece["location"])

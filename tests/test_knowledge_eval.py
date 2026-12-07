@@ -71,6 +71,31 @@ class ScoringTests(unittest.TestCase):
         self.assertFalse(item["checks"]["domain"])
         self.assertEqual(item["mrr"], 0.0)
 
+    def test_no_hit_cases_report_false_positives_without_lowering_mrr(self):
+        self.f.add("manual", "Escalation uses the recovery key.")
+        settings = {"preset": "general", "retrieval": "auto"}
+        report = self.f.run([
+            {**case("positive", "recovery key", logical=["manual"]), **settings},
+            {**case("clean-miss", "Jupiter", no_hits=True), **settings},
+            {**case("false-match", "recovery key", no_hits=True), **settings, "critical": True},
+        ], retrieval="lexical")
+        first, miss, false_match = report["results"]
+        self.assertEqual(report["retrieval_override"], "lexical")
+        self.assertEqual((first["preset"], first["retrieval_mode"]), ("general", "lexical"))
+        self.assertEqual(first["top"][0]["ranking"]["keyword_rank"], 1)
+        self.assertEqual((miss["checks"], false_match["checks"]), ({"no_hits": True}, {"no_hits": False}))
+        self.assertIsNone(miss["mrr"])
+        self.assertEqual(report["metrics"]["mrr"], 1.0)
+        self.assertEqual((report["metrics"]["no_hit_cases"], report["metrics"]["false_positives"],
+                          report["metrics"]["false_positive_rate"]), (2, 1, 0.5))
+        self.assertEqual(report["critical_failed"], ["false-match"])
+
+    def test_no_hit_case_requires_a_published_corpus(self):
+        self.f.add("manual", "Escalation uses the recovery key.", process=False)
+        report = self.f.run([case("miss", "Jupiter", no_hits=True)])
+        self.assertEqual(report["blocked"][0]["gold_missing"][0]["status"], "no_searchable_documents")
+        self.assertEqual((report["metrics"]["no_hit_cases"], report["verdict"]), (0, "empty"))
+
     def test_missing_slot_is_blocked_not_counted_as_a_miss(self):
         report = self.f.run([case("c1", "不存在的资料", logical=["公告/不存在/某公告"])])
         self.assertEqual((report["totals"]["evaluated"], report["totals"]["blocked"]), (0, 1))
@@ -198,6 +223,13 @@ class CaseFileTests(unittest.TestCase):
     def test_a_case_must_name_something_to_hit(self):
         with self.assertRaises(ServiceError):
             evaluation._case(1, {"id": "c1", "query": "q", "expect": {"keywords": ["x"]}}, "2026-11-01")
+
+    def test_validation_rejects_contradictory_no_hit_cases_and_unknown_modes(self):
+        sample = case("miss", "Jupiter", no_hits=True)
+        for override in ({"preset": "unsupported"}, {"retrieval": "vector"},
+                         {"expect": {"no_hits": 1}}, {"expect": {"no_hits": True, "logical": ["report"]}}):
+            with self.subTest(override=override), self.assertRaises(ServiceError):
+                evaluation._case(1, {**sample, **override}, "2026-11-01")
 
     def test_dates_and_numbers_are_validated(self):
         with self.assertRaises(ServiceError):

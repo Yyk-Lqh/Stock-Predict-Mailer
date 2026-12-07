@@ -1,0 +1,32 @@
+{
+  "documents": {
+    "封装": {"text": "松衡电子披露：珠海工厂新建功率器件封装线，设备十月进场，满产后预计年增四十五万片。", "companies": ["松衡电子"]},
+    "冷链": {"text": "北岬食品的华北仓配中心引入恒温分拣，降低冷藏乳制品到店途中的温度波动。", "companies": ["北岬食品"]},
+    "派息": {"text": "嘉禾纺织年度董事会通过现金分红方案，每十股派息三元，股权登记日在六月下旬。", "companies": ["嘉禾纺织"]},
+    "营收": {"text": "澄航精工第二季度实现营业收入十二亿元，较去年同期增加百分之八，出口占比过半。", "companies": ["澄航精工"]},
+    "回滚": {"text": "服务错误率超过百分之五时启动回滚，恢复上一个已签名镜像，再核对健康检查。"},
+    "雨水": {"text": "屋顶积水通过滤网进入蓄水桶，晴天用来浇灌。首次降雨径流应先排放。"},
+    "声学": {"text": "在半圆穹顶下安置声学扩散板，可以减少回声并改善讲演清晰度。"},
+    "账号": {"text": "管理员要使用短期通行凭证，临时授权在工单关闭后自动撤回，操作应留痕。"},
+    "养分": {"text": "磷是作物生长的重要养分，土壤测试用于判断施肥量。"}
+  },
+  "cases": [
+    {"id": "pos-pack", "query": "松衡电子投产后一年能多生产多少片？", "preset": "general", "expect": {"logical": ["封装"]}},
+    {"id": "pos-fridge", "query": "低温物流用了什么办法来维持产品状态？", "preset": "general", "expect": {"logical": ["冷链"]}},
+    {"id": "pos-dividend", "query": "嘉禾纺织每十股派多少现金？", "preset": "general", "expect": {"logical": ["派息"]}},
+    {"id": "pos-stock", "query": "澄航精工 Q2 营收", "preset": "stock", "expect": {"logical": ["营收"]}},
+    {"id": "pos-rollback", "query": "把故障版本换回之前验证通过的部署", "preset": "general", "expect": {"logical": ["回滚"]}},
+    {"id": "pos-cross", "query": "What happens to temporary admin credentials when a work ticket closes?", "preset": "general", "expect": {"logical": ["账号"]}},
+    {"id": "pos-garden", "query": "雨停以后还能拿什么水浇花？", "preset": "general", "expect": {"logical": ["雨水"]}},
+    {"id": "pos-acoustic", "query": "How can auditorium echoes be minimized?", "preset": "general", "expect": {"logical": ["声学"]}},
+    {"id": "pos-one-char", "query": "磷", "preset": "general", "expect": {"logical": ["养分"]}},
+    {"id": "neg-jupiter", "query": "木星的大红斑主要由什么气体组成？", "preset": "general", "expect": {"no_hits": true}},
+    {"id": "neg-flying", "query": "企鹅是一种会飞的鸟吗？", "preset": "general", "expect": {"no_hits": true}},
+    {"id": "neg-cold", "query": "香蕉能治感冒吗？", "preset": "general", "expect": {"no_hits": true}},
+    {"id": "neg-wrong-dividend", "query": "松衡电子拟怎样派发现金红利？", "preset": "general", "expect": {"no_hits": true}},
+    {"id": "neg-wrong-factory", "query": "北岬食品的智慧工厂扩产能增加多少？", "preset": "general", "expect": {"no_hits": true}},
+    {"id": "neg-wrong-board", "query": "澄航精工的聘任董事是谁？", "preset": "general", "expect": {"no_hits": true}},
+    {"id": "neg-station", "query": "How far is the International Space Station from Earth’s surface?", "preset": "general", "expect": {"no_hits": true}},
+    {"id": "neg-change-phone", "query": "证券账户换绑手机号需要哪些材料？", "preset": "general", "expect": {"no_hits": true}}
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "note": "合成资料召回基线。误召回用例用于量化当前问题。",
+  "cases": [
+    {
+      "id": "exact-revenue",
+      "query": "星河精密第三季度营业收入为多少？",
+      "preset": "general",
+      "expect": {"logical": ["业绩"], "keywords": ["24亿元"]}
+    },
+    {
+      "id": "stock-alias",
+      "query": "星河精密 Q3 营收",
+      "preset": "stock",
+      "expect": {"logical": ["业绩"]}
+    },
+    {
+      "id": "chinese-paraphrase",
+      "query": "餐桌上的开销增加后，同样的钱能买多少东西？",
+      "preset": "general",
+      "expect": {"logical": ["物价"]}
+    },
+    {
+      "id": "cross-language",
+      "query": "How do increasing grocery prices affect purchasing power?",
+      "preset": "general",
+      "expect": {"logical": ["物价"]}
+    },
+    {
+      "id": "related-logistics",
+      "query": "华东配送的保鲜物流采取了什么措施？",
+      "preset": "general",
+      "expect": {"logical": ["仓储"]}
+    },
+    {
+      "id": "related-account-security",
+      "query": "怎样提高登录账号的身份认证强度？",
+      "preset": "general",
+      "expect": {"logical": ["安全"]}
+    },
+    {
+      "id": "unrelated-chinese",
+      "query": "长颈鹿的妊娠期有多长？",
+      "preset": "general",
+      "expect": {"no_hits": true}
+    },
+    {
+      "id": "unrelated-english",
+      "query": "What is the orbital period of Jupiter?",
+      "preset": "general",
+      "expect": {"no_hits": true}
+    },
+    {
+      "id": "missing-board-election",
+      "query": "星河精密的董事会换届日期是什么？",
+      "preset": "general",
+      "expect": {"no_hits": true}
+    },
+    {
+      "id": "missing-dividend-plan",
+      "query": "晨光科技公布的年度分红计划是什么？",
+      "preset": "general",
+      "expect": {"no_hits": true}
+    },
+    {
+      "id": "unrelated-weather",
+      "query": "天气怎么样？",
+      "preset": "general",
+      "expect": {"no_hits": true}
+    }
+  ]
+}

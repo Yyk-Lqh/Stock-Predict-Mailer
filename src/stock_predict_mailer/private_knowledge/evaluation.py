@@ -28,11 +28,11 @@ from pathlib import Path
 
 from ..agent_service.contracts import ServiceError, utcnow
 from ..knowledge_api import open_store
-from .service import day, domain, stock_codes
+from .service import RETRIEVAL_MODES, day, domain, stock_codes
 
-CASE_KEYS = {"id", "query", "as_of", "start_date", "stock_code", "entity", "expect", "note", "critical"}
-EXPECT_KEYS = {"logical", "domains", "keywords", "min_results", "min_recall", "relation", "inference", "conflict"}
-FILTERS = ("as_of", "start_date", "stock_code", "entity")
+CASE_KEYS = {"id", "query", "as_of", "start_date", "stock_code", "entity", "preset", "retrieval", "expect", "note", "critical"}
+EXPECT_KEYS = {"logical", "domains", "keywords", "min_results", "min_recall", "relation", "inference", "conflict", "no_hits"}
+FILTERS = ("as_of", "start_date", "stock_code", "entity", "retrieval")
 MAX_CASES = 500
 TOP_SHOWN = 3
 
@@ -83,14 +83,17 @@ def _case(number, raw, default_as_of):
         raise ServiceError("INVALID_INPUT", f"第 {number} 条用例缺少 id")
     if not isinstance(query, str) or not query.strip():
         raise ServiceError("INVALID_INPUT", f"用例 {ident} 缺少 query")
-    expect = raw.get("expect") or {}
+    expect = raw.get("expect", {})
     if not isinstance(expect, dict):
         raise ServiceError("INVALID_INPUT", f"用例 {ident} 的 expect 须为对象")
     unknown = set(expect) - EXPECT_KEYS
     if unknown:
         raise ServiceError("INVALID_INPUT", f"用例 {ident} 的 expect 含未知字段：{'、'.join(sorted(unknown))}")
+    no_hits = expect.get("no_hits", False)
+    if type(no_hits) is not bool or (no_hits and set(expect) != {"no_hits"}):
+        raise ServiceError("INVALID_INPUT", f"用例 {ident} 的 no_hits 须为布尔值，设为 true 时不能混用其他期望")
     logical, domains = _strings(expect.get("logical"), f"用例 {ident} 的 logical"), _strings(expect.get("domains"), f"用例 {ident} 的 domains")
-    if not logical and not domains:
+    if not (no_hits or logical or domains):
         raise ServiceError("INVALID_INPUT", f"用例 {ident} 的 expect 至少要有 logical 或 domains，否则任何结果都算命中")
     minimum = expect.get("min_results", 1)
     if type(minimum) is not int or minimum < 0:
@@ -101,9 +104,14 @@ def _case(number, raw, default_as_of):
     for key in ("relation", "inference", "conflict"):
         if expect.get(key) is not None and not isinstance(expect[key], bool):
             raise ServiceError("INVALID_INPUT", f"用例 {ident} 的 {key} 须为布尔值")
-    case = {"id": ident.strip(), "query": query.strip(), "note": (raw.get("note") or "").strip(),
+    preset = raw.get("preset", "stock")
+    if preset not in ("general", "stock"):
+        raise ServiceError("INVALID_INPUT", f"用例 {ident} 的 preset 须为 general 或 stock")
+    if "retrieval" in raw and raw["retrieval"] not in RETRIEVAL_MODES:
+        raise ServiceError("INVALID_INPUT", f"用例 {ident} 的 retrieval 须为 auto 或 lexical")
+    case = {"id": ident.strip(), "query": query.strip(), "note": (raw.get("note") or "").strip(), "preset": preset,
             "critical": bool(raw.get("critical")),
-            "expect": {"logical": logical, "domains": domains, "keywords": _strings(expect.get("keywords"), f"用例 {ident} 的 keywords"),
+            "expect": {"no_hits": no_hits, "logical": logical, "domains": domains, "keywords": _strings(expect.get("keywords"), f"用例 {ident} 的 keywords"),
                        "min_results": minimum, "min_recall": float(recall), "relation": bool(expect.get("relation")),
                        "inference": bool(expect.get("inference")), "conflict": bool(expect.get("conflict"))}}
     for key in FILTERS:
@@ -113,8 +121,8 @@ def _case(number, raw, default_as_of):
             value = raw[key].strip()
             # Validated here rather than inside search(): one malformed case should not
             # abort a run that is otherwise fine, and the message should name the case.
-            if key == "stock_code" and not stock_codes(value, explicit=True):
-                raise ServiceError("INVALID_INPUT", f"用例 {ident} 的 stock_code 无效：{value}")
+            if key == "stock_code" and (preset != "stock" or not stock_codes(value, explicit=True)):
+                raise ServiceError("INVALID_INPUT", f"用例 {ident} 的 stock_code 仅适用于股票研究且须为有效代码：{value}")
             if key == "entity" and len(value) > 200:
                 raise ServiceError("INVALID_INPUT", f"用例 {ident} 的 entity 超过 200 字符")
             case[key] = day(value) if key in ("as_of", "start_date") else value
@@ -132,7 +140,7 @@ def _match(logical, expected):
 def _corpus(kb, owner):
     """Slot -> the version that decides whether the corpus can answer at all."""
     with kb.db() as con:
-        rows = con.execute("SELECT logical,status,active FROM documents WHERE owner=? ORDER BY uploaded,id", (owner,)).fetchall()
+        rows = con.execute("SELECT logical,status,active FROM documents WHERE owner=? AND step!='attachment' ORDER BY uploaded,id", (owner,)).fetchall()
     found = {}
     for row in rows:
         current = found.get(row["logical"])
@@ -147,6 +155,10 @@ def _corpus(kb, owner):
 def _resolution(case, corpus):
     """Why the expected slot cannot be retrieved, or None when the corpus has it."""
     expect = case["expect"]
+    if expect["no_hits"]:
+        if any(state["active"] and state["status"] == "ready" for state in corpus.values()):
+            return None
+        return [{"logical": None, "status": "no_searchable_documents", "detail": "零命中用例需要已发布的对照语料"}]
     if not expect["logical"]:
         # A domain-only case still has a factual precondition: that domain must hold
         # something searchable. Without this check an empty workspace would score as
@@ -191,7 +203,7 @@ def _acceptable(item, expect):
 
 
 def _score(kb, owner, case, *, limit, answer):
-    filters = {key: case[key] for key in FILTERS if case.get(key)}
+    filters = {"preset": case["preset"], **{key: case[key] for key in FILTERS if case.get(key)}}
     found = kb.answer(owner, case["query"], limit=limit, **filters) if answer else kb.search(owner, case["query"], limit=limit, **filters)
     items, expect = found["results"], case["expect"]
     text = " ".join(squash(item["text"]) for item in items)
@@ -201,7 +213,7 @@ def _score(kb, owner, case, *, limit, answer):
     # Only the expectations the case actually declares are reported: a "mode: true"
     # row in a search-mode run would read as a check that passed rather than one that
     # never applied.
-    checks = {"results": len(items) >= expect["min_results"]}
+    checks = {"no_hits": not items} if expect["no_hits"] else {"results": len(items) >= expect["min_results"]}
     if expect["logical"]:
         checks["recall"] = recall >= expect["min_recall"]
     if expect["domains"]:
@@ -217,22 +229,26 @@ def _score(kb, owner, case, *, limit, answer):
     if expect["conflict"]:
         checks["conflict"] = bool(found.get("conflicts"))
     return {"id": case["id"], "query": case["query"], "as_of": found["as_of"], "critical": case["critical"],
+            "preset": found["preset"], "retrieval_mode": found["retrieval_mode"],
             "status": "pass" if all(checks.values()) else "fail", "checks": checks,
-            "mrr": 1 / (rank + 1) if rank is not None else 0.0, "recall": recall,
+            "mrr": None if expect["no_hits"] else 1 / (rank + 1) if rank is not None else 0.0, "recall": recall,
             "hit_slots": hit_slots, "missing_keywords": [word for word in expect["keywords"] if squash(word) not in text],
             "leaks": _leaks(items, found["as_of"]),
-            "top": [{"logical": item["logical"], "citation_id": item["citation_id"], "score": round(item["score"], 6)} for item in items[:TOP_SHOWN]]}
+            "top": [{"logical": item["logical"], "citation_id": item["citation_id"], "score": round(item["score"], 6),
+                     "ranking": item["ranking"]} for item in items[:TOP_SHOWN]]}
 
 
 def _rate(results):
     return round(sum(1 for item in results if item["status"] == "pass") / len(results), 3) if results else 0.0
 
 
-def run(workspace, cases, *, principal="owner", limit=8, answer=False, threshold=0.7, as_of=None, progress=True):
+def run(workspace, cases, *, principal="owner", limit=8, answer=False, threshold=0.7, as_of=None, retrieval=None, progress=True):
     if type(limit) is not int or not 1 <= limit <= 20:
         raise ServiceError("INVALID_INPUT", "limit 须为 1–20")
     if type(threshold) not in (int, float) or not 0 <= threshold <= 1:
         raise ServiceError("INVALID_INPUT", "threshold 须在 0 到 1 之间")
+    if retrieval is not None and retrieval not in RETRIEVAL_MODES:
+        raise ServiceError("INVALID_INPUT", "retrieval 须为 auto 或 lexical")
     default_as_of = day(as_of) if as_of else utcnow().date().isoformat()
     raw = _load(cases)
     seen, prepared = set(), []
@@ -241,6 +257,8 @@ def run(workspace, cases, *, principal="owner", limit=8, answer=False, threshold
         if case["id"] in seen:
             raise ServiceError("INVALID_INPUT", f"用例 id 重复：{case['id']}")
         seen.add(case["id"])
+        if retrieval is not None:
+            case["retrieval"] = retrieval
         prepared.append(case)
 
     kb, owner = open_store(workspace, principal)
@@ -262,14 +280,19 @@ def run(workspace, cases, *, principal="owner", limit=8, answer=False, threshold
     leaks = [{"id": item["id"], "leak": leak} for item in results for leak in item["leaks"]]
     critical_failed = [item["id"] for item in results if item["critical"] and item["status"] != "pass"]
     rate = _rate(results)
+    mrr = [item["mrr"] for item in results if item["mrr"] is not None]
+    no_hit_results = [item for item in results if "no_hits" in item["checks"]]
+    false_positives = sum(not item["checks"]["no_hits"] for item in no_hit_results)
     summary = {"cases_file": str(cases), "principal": principal, "owner": owner, "as_of_default": default_as_of,
-               "limit": limit, "answer": bool(answer), "threshold": threshold,
+               "limit": limit, "answer": bool(answer), "threshold": threshold, "retrieval_override": retrieval,
                "corpus": {"slots": len(corpus), "ready": sum(1 for state in corpus.values() if state["active"] and state["status"] == "ready"),
                           "domains": sorted({domain(slot) for slot in corpus})},
                "totals": {"cases": len(prepared), "evaluated": len(results), "passed": sum(1 for item in results if item["status"] == "pass"),
                           "failed": sum(1 for item in results if item["status"] == "fail"), "blocked": len(blocked),
                           "pass_rate": rate},
-               "metrics": {"mrr": round(sum(item["mrr"] for item in results) / len(results), 3) if results else 0.0,
+               "metrics": {"mrr": round(sum(mrr) / max(1, len(mrr)), 3),
+                           "no_hit_cases": len(no_hit_results), "false_positives": false_positives,
+                           "false_positive_rate": round(false_positives / len(no_hit_results), 3) if no_hit_results else None,
                            "mean_recall": round(sum(item["recall"] for item in results if item["recall"] is not None) /
                                                 max(1, len([item for item in results if item["recall"] is not None])), 3)},
                "by_domain": {}, "gates": {"leaks": leaks, "safe": not leaks},

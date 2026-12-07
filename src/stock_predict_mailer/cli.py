@@ -125,6 +125,7 @@ def main(argv=None):
     evaluate.add_argument("--principal", default="owner", help="读取身份；与控制台一致时用 KB_KEY 环境变量")
     evaluate.add_argument("--limit", type=int, default=8, help="每条用例取回几段，1–20")
     evaluate.add_argument("--threshold", type=float, default=0.7, help="通过率下限，低于它整体判 fail")
+    evaluate.add_argument("--retrieval", choices=("auto", "lexical"), help="覆盖全部用例的检索方式，便于对照评测")
     evaluate.add_argument("--as-of", help="用例未写 as_of 时的默认截止日期 YYYY-MM-DD")
     evaluate.add_argument("--answer", action="store_true", help="改评汇总回答：额外校验推断与冲突字段")
     evaluate.add_argument("--quiet", action="store_true", help="不打印逐条进度")
@@ -383,7 +384,7 @@ def main(argv=None):
         if args.command == "knowledge-eval":
             from .private_knowledge.evaluation import run as evaluate_knowledge
             report = evaluate_knowledge(cfg["workspace"], args.cases, principal=args.principal, limit=args.limit,
-                                        answer=args.answer, threshold=args.threshold, as_of=args.as_of,
+                                        answer=args.answer, threshold=args.threshold, as_of=args.as_of, retrieval=args.retrieval,
                                         progress=not args.quiet)
             print(json.dumps(report, ensure_ascii=False, indent=2))
             return 0 if report["verdict"] == "pass" else 2

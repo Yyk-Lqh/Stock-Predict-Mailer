@@ -11,7 +11,7 @@ window.KnowledgeUI = (() => {
   const kbApi = (path, method, body, signal, context=capture()) => api(path,method,body,signal,context);
   const documentName = item => item.metadata?.origin?.title || item.logical || item.filename;
   sessionStorage.setItem(scopeKey, scope);
-  let desktopStatus = '', detailRequest = 0, searchRequest = 0;
+  let detailRequest = 0, searchRequest = 0;
   const LIBRARY_DEFAULTS = {name: '通用资料库', description: '', icon: 'library', top_k: 8, retrieval: 'auto'};
   const LIBRARY_ICONS = {library: '▣', reports: '▤', notes: '✎', research: '◎'};
   const FILTER_FIELDS = {as_of: 'knowledge-asof', start_date: 'knowledge-start', stock_code: 'knowledge-stock',
@@ -20,37 +20,14 @@ window.KnowledgeUI = (() => {
   const STATE = {pending: '已排队', processing: '处理中', ready: '已发布', review: '待审阅', failed: '处理失败', rejected: '已拒绝', deleting: '等待删除'};
   const STEP = {received: '已接收', parsed: '已解析', chunked: '已切分', indexing: '建立索引', indexed: '已发布', published: '已发布',
     extracting: '历史提取', extracted: '历史提取完成', reviewed: '历史审阅完成', attachment: '视觉附件'};
-  const TAGS = [['companies', 'knowledge-companies'], ['industries', 'knowledge-industries'], ['topics', 'knowledge-topics'], ['stock_codes', 'knowledge-codes']];
   const TAG_LABEL = {companies: '主体', industries: '行业', topics: '主题', stock_codes: '代码'};
-  function tagValues(id) {
-    const values = [...new Set(String($(id).value || '').split(/[,，、;；]/).map(value => value.trim()).filter(Boolean))];
-    if (values.length > 40) throw new Error('单类标签最多 40 个');
-    const long = values.find(value => value.length > 100);
-    if (long) throw new Error(`标签「${long.slice(0, 12)}」超过 100 字符`);
-    return values;
-  }
   const safe = fn => async event => { try { await fn(event); } catch (error) { notice(error.message, true); } };
   const section = document.createElement('section');
   section.className = 'view knowledge-shell'; section.dataset.viewPane = 'knowledge'; section.hidden = true;
   section.innerHTML = `
-    <label class="field"><span>资料库</span><select id="knowledge-scope"><option value="local">本机资料库</option><option value="private">旧版私有资料</option></select></label>
-    <div id="knowledge-access" class="note" hidden><p>暂时无法打开旧版私有资料。请打开记忆页面重试，或切换到本机资料库。</p><button type="button" data-goto="memory" class="btn">打开记忆</button></div>
+    <label class="field"><span>访问范围</span><select id="knowledge-scope"><option value="local">本机工作区</option><option value="private">当前私有空间</option></select></label>
+    <div id="knowledge-access" class="note" hidden><p>暂时无法打开私有空间。请打开记忆页面恢复身份，或切换到本机工作区。</p><button type="button" data-goto="memory" class="btn">打开记忆</button></div>
     <div id="knowledge-body" hidden>
-      <div class="subnav"><button type="button" data-kb-tab="documents" class="active">资料与版本</button><button type="button" data-kb-tab="search">检索证据</button><button type="button" data-kb-tab="processing">处理与索引设置</button></div>
-      <div data-kb-pane="documents">
-        <div class="section-head"><h2>资料</h2><span id="knowledge-count" class="hint"></span><button type="button" id="knowledge-refresh" class="btn tiny">刷新</button></div>
-        <details class="input-editor"><summary>上传资料 / 更新版本</summary><form id="knowledge-upload" class="card stack">
-          <label class="field"><span>文件 · 图像附件最大 1.5 MB，文档最大 10 MiB</span><input id="knowledge-file" type="file" accept=".pdf,.docx,.pptx,.txt,.md,.html,.htm,.csv,.tsv,.xlsx,.json,.png,.jpg,.jpeg,.webp" required></label>
-          <label class="field"><span>资料名称 <em>更新时使用相同名称</em></span><input id="knowledge-logical" maxlength="200" placeholder="留空时使用文件名"></label>
-          <div class="grid-4"><label class="field"><span>来源</span><input id="knowledge-source" value="用户上传" maxlength="200"></label><label class="field"><span>文档日期</span><input type="date" id="knowledge-date"></label><label class="field"><span>实际可用日期</span><input type="date" id="knowledge-available" required></label><label class="field"><span>失效日期 <em>选填</em></span><input type="date" id="knowledge-valid"></label></div>
-          <div class="grid-3"><label class="field"><span>主体名称 <em>逗号分隔</em></span><input id="knowledge-companies" maxlength="400" placeholder="例如：甲公司, 乙公司"></label><label class="field"><span>行业 <em>逗号分隔</em></span><input id="knowledge-industries" maxlength="400" placeholder="例如：汽车零部件"></label><label class="field"><span>主题 <em>逗号分隔</em></span><input id="knowledge-topics" maxlength="400" placeholder="例如：产能扩张, 供应链"></label></div>
-          <label class="field"><span>股票代码 <em>逗号分隔，可写 600000.SH 或 600000</em></span><input id="knowledge-codes" maxlength="400" placeholder="例如：600000.SH, 000001.SZ"></label>
-          <p class="hint">文档、演示文稿、网页和表格由独立入库进程处理。扫描 PDF 请先做 OCR。标签单类最多 40 个，每个不超过 100 字符。</p>
-          <div><button type="submit" class="btn primary">上传并排队</button></div>
-        </form></details>
-        <div id="knowledge-queue" class="queue-bar"></div>
-        <div id="knowledge-list"></div>
-      </div>
       <section data-kb-pane="search" hidden aria-labelledby="knowledge-recall-title">
         <div class="kb-recall-grid">
           <div class="kb-query-column">
@@ -101,7 +78,7 @@ window.KnowledgeUI = (() => {
           </section>
         </div>
       </section>
-      <div data-kb-pane="pipeline" hidden><div class="knowledge-pipeline-card"><div><h2>RAG 入库流程</h2><p class="lede">入库进程会解析资料并保留原文定位，建立索引后自动发布。启用向量索引后，新片段也会按当前索引配置向量化。</p><p class="hint">发布后可在「召回测试」中查看命中文本，或选择回答模型，生成带来源引用的回答。</p></div><div class="knowledge-pipeline-preview"><div class="pipeline-node">上传排队</div><span aria-hidden="true">→</span><div class="pipeline-node">解析与分段</div><span aria-hidden="true">→</span><div class="pipeline-node">建立索引</div><span aria-hidden="true">→</span><div class="pipeline-node">发布与召回</div></div></div></div>
+      <div data-kb-pane="pipeline" hidden><div class="knowledge-pipeline-card"><div><h2>RAG 入库流程</h2><p class="lede">入库进程会解析资料并保留原文定位。分段完成向量化后，关键词索引与向量索引随版本一同发布。</p><p class="hint">发布后可在「召回测试」中查看命中文本，或选择回答模型，生成带来源引用的回答。</p></div><div class="knowledge-pipeline-preview"><div class="pipeline-node">上传排队</div><span aria-hidden="true">→</span><div class="pipeline-node">解析与分段</div><span aria-hidden="true">→</span><div class="pipeline-node">向量化与索引</div><span aria-hidden="true">→</span><div class="pipeline-node">发布与召回</div></div></div></div>
       <section data-kb-pane="processing" hidden aria-labelledby="knowledge-settings-title">
         <header class="kb-pane-head"><h1 id="knowledge-settings-title">知识库设置</h1><p>管理资料库信息、索引和召回测试默认值。</p></header>
         <div class="kb-settings">
@@ -151,23 +128,16 @@ window.KnowledgeUI = (() => {
   const knowledgeContent = document.createElement('div');
   knowledgeContent.className = 'knowledge-dify-main knowledge-tools-main';
   while (section.firstChild) knowledgeContent.append(section.firstChild);
-  let surface = 'catalog';
+  let surface = 'catalog', documentsSearchTimer = null;
   const knowledgeLanding = document.createElement('div');
   knowledgeLanding.className = 'knowledge-dify-main knowledge-landing-main';
   knowledgeLanding.innerHTML = `
     <div class="knowledge-catalog-toolbar">
       <div class="knowledge-header-actions">
         <button type="button" class="btn primary" id="knowledge-create-landing">＋ 创建知识库</button>
-        <button type="button" class="btn" id="knowledge-connect-landing">⚙ 连接外部知识库</button>
       </div>
     </div>
     <div class="knowledge-catalog-grid">
-      <aside class="knowledge-create-panel">
-        <button type="button" id="knowledge-create-panel">＋ 创建知识库</button>
-        <button type="button" id="knowledge-pipeline-panel">▦ 通过知识流水线创建知识库</button>
-        <div class="knowledge-create-divider"></div>
-        <button type="button" id="knowledge-external-panel">⚙ 连接外部知识库</button>
-      </aside>
       <button type="button" class="knowledge-base-card" id="knowledge-open-card">
         <span class="knowledge-base-icon" aria-hidden="true">▣</span>
         <span class="knowledge-base-copy">
@@ -177,36 +147,31 @@ window.KnowledgeUI = (() => {
         </span>
       </button>
       <div id="knowledge-library-cards"></div>
-      <div id="knowledge-document-catalog-list"></div>
     </div>`;
   const knowledgeCreate = document.createElement('div');
   knowledgeCreate.className = 'knowledge-dify-main knowledge-create-main'; knowledgeCreate.hidden = true;
-  const knowledgeConnect = document.createElement('div');
-  knowledgeConnect.className = 'knowledge-dify-main knowledge-connect-main'; knowledgeConnect.hidden = true;
-  knowledgeConnect.innerHTML = '<button type="button" class="btn" data-knowledge-back>← 返回知识库</button><h1>连接外部知识库</h1><p>此入口暂未开放。可在「添加资料」中导入文件、Notion 页面和公开网页。</p>';
   const knowledgeDocuments = document.createElement('div');
   knowledgeDocuments.className = 'knowledge-dify-main knowledge-documents-main'; knowledgeDocuments.hidden = true;
   knowledgeDocuments.innerHTML = `
     <div class="knowledge-documents-head">
       <h1>文档</h1>
-      <button type="button" class="btn primary" id="knowledge-documents-add">＋ 添加文件</button>
+      <button type="button" class="btn primary" id="knowledge-documents-add">＋ 添加资料</button>
     </div>
     <div class="knowledge-documents-toolbar">
       <select id="knowledge-documents-filter" aria-label="按状态筛选"><option value="">全部状态</option></select>
-      <input type="search" id="knowledge-documents-search" aria-label="搜索已载入的文档" placeholder="搜索文档">
+      <input type="search" id="knowledge-documents-search" aria-label="搜索知识库文档" maxlength="200" placeholder="搜索文档">
       <button type="button" class="btn tiny" id="knowledge-documents-sort">上传时间 ↓</button>
       <button type="button" class="btn tiny" id="knowledge-documents-refresh">刷新</button>
     </div>
     <div id="knowledge-documents-list" class="knowledge-documents-list"></div>
+    <p id="knowledge-documents-status" class="hint" role="status"></p>
+    <details><summary>入库进度</summary><div id="knowledge-queue" class="queue-bar"></div></details>
     <section id="knowledge-detail" class="knowledge-detail" hidden></section>`;
   for (const [value, label] of Object.entries(STATE)) {
     knowledgeDocuments.querySelector('select').append(new Option(label, value));
   }
   knowledgeLanding.querySelector('.knowledge-catalog-toolbar').prepend(knowledgeContent.querySelector('#knowledge-scope').closest('label'));
   knowledgeLanding.querySelector('.knowledge-catalog-grid').before(knowledgeContent.querySelector('#knowledge-access'));
-  const knowledgeHeader = document.createElement('header');
-  knowledgeHeader.className = 'knowledge-dify-header';
-  knowledgeHeader.innerHTML = '<div class="knowledge-brand"><span class="knowledge-brand-mark">▣</span><span>知识库</span><span class="knowledge-brand-sep">/</span><strong>通用资料库</strong></div><div class="knowledge-header-actions"><button type="button" class="btn quiet" id="knowledge-api">◉ 服务 API</button><button type="button" class="btn quiet" id="knowledge-external">⚙ 外部知识库 API</button></div>';
   const knowledgeSidebar = document.createElement('aside');
   knowledgeSidebar.className = 'knowledge-dify-sidebar';
   knowledgeSidebar.innerHTML = `
@@ -223,19 +188,17 @@ window.KnowledgeUI = (() => {
     <div class="knowledge-sidebar-foot"><span id="knowledge-sidebar-count"></span><small>文档版本</small></div>`;
   const knowledgeLayout = document.createElement('div');
   knowledgeLayout.className = 'knowledge-dify-layout';
-  knowledgeLayout.append(knowledgeSidebar, knowledgeLanding, knowledgeCreate, knowledgeConnect, knowledgeDocuments, knowledgeContent);
-  section.append(knowledgeHeader, knowledgeLayout);
+  knowledgeLayout.append(knowledgeSidebar, knowledgeLanding, knowledgeCreate, knowledgeDocuments, knowledgeContent);
+  section.append(knowledgeLayout);
   document.querySelector('main').append(section);
   function renderLanding() {
     const library = profile || LIBRARY_DEFAULTS;
-    const primary = libraryId === 'default' ? {...library, ...catalog} :
-      libraryCards.find(item => item.id === 'default') || LIBRARY_DEFAULTS;
+    const primary = {...(libraryCards.find(item => item.id === 'default') || LIBRARY_DEFAULTS),
+      ...(libraryId === 'default' ? profile : {})};
     section.querySelector('.knowledge-base-copy strong').textContent = primary.name;
     section.querySelector('.knowledge-base-icon').textContent = LIBRARY_ICONS[primary.icon];
-    for (const selector of ['.knowledge-sidebar-card strong', '.knowledge-brand strong'])
-      section.querySelector(selector).textContent = library.name;
-    for (const selector of ['.knowledge-sidebar-icon', '.knowledge-brand-mark'])
-      section.querySelector(selector).textContent = LIBRARY_ICONS[library.icon];
+    section.querySelector('.knowledge-sidebar-card strong').textContent = library.name;
+    section.querySelector('.knowledge-sidebar-icon').textContent = LIBRARY_ICONS[library.icon];
     $('knowledge-card-description').textContent = primary.description;
     $('knowledge-card-description').hidden = !primary.description;
     $('knowledge-card-count').textContent = `${primary.total || 0} 个资料版本 · ${primary.review || 0} 待审阅`;
@@ -247,26 +210,13 @@ window.KnowledgeUI = (() => {
       button.replaceChildren();
       text(button,'span',LIBRARY_ICONS[item.icon],'knowledge-base-icon').setAttribute('aria-hidden','true');
       const copy = text(button,'span','','knowledge-base-copy');
-      const card = item.id === libraryId ? {...item, ...catalog, ...profile} : item;
+      const card = item.id === libraryId ? {...item, ...profile} : item;
       text(copy,'strong',card.name);
       if(card.description)text(copy,'small',card.description,'hint');
       text(copy,'small',`${card.total || 0} 个资料版本 · ${card.review || 0} 待审阅`,'hint');
       cards.append(button);
     }
-    $('knowledge-sidebar-count').textContent = catalog.total;
-    const host = $('knowledge-document-catalog-list'); host.replaceChildren();
-    for (const item of documents) {
-      const card = document.createElement('button'); card.type = 'button'; card.className = 'knowledge-document-catalog-card';
-      text(card, 'span', '▤', 'knowledge-document-icon').setAttribute('aria-hidden', 'true');
-      const copy = document.createElement('span');
-      text(copy, 'strong', documentName(item));
-      if (item.filename !== item.logical) text(copy, 'small', item.filename, 'hint');
-      text(copy, 'small', `${STATE[item.status] || item.status} · ${fmt(item.uploaded)}`, 'hint');
-      card.append(copy);
-      card.onclick = safe(() => openDocuments(item.id));
-      host.append(card);
-    }
-    if (documents.length < catalog.total) host.append(action('加载更多文档', () => load(true)));
+    $('knowledge-sidebar-count').textContent = libraryCards.find(item => item.id === libraryId)?.total ?? catalog.total;
   }
   function showSurface(name) {
     if (surface === 'documents' && name !== 'documents') closeDetail();
@@ -274,10 +224,8 @@ window.KnowledgeUI = (() => {
     surface = name;
     section.classList.toggle('knowledge-catalog-mode', name === 'catalog');
     section.classList.toggle('knowledge-create-mode', name === 'create');
-    section.classList.toggle('knowledge-connect-mode', name === 'connect');
     knowledgeLanding.hidden = name !== 'catalog';
     knowledgeCreate.hidden = name !== 'create';
-    knowledgeConnect.hidden = name !== 'connect';
     knowledgeDocuments.hidden = name !== 'documents';
     knowledgeContent.hidden = name !== 'tools';
     if (name === 'documents') renderDifyDocuments();
@@ -307,12 +255,7 @@ window.KnowledgeUI = (() => {
       refresh:async id => { await loadLibraries();if (id===libraryId)await load(); },
     });
   };
-  const goConnect = () => showSurface('connect');
   $('knowledge-create-landing').onclick = () => goCreate();
-  $('knowledge-create-panel').onclick = () => goCreate();
-  $('knowledge-pipeline-panel').onclick = () => goCreate();
-  $('knowledge-connect-landing').onclick = goConnect;
-  $('knowledge-external-panel').onclick = goConnect;
   $('knowledge-open-card').onclick = safe(() => chooseLibrary('default'));
   async function chooseLibrary(id, did='') {
     if (id !== libraryId) {
@@ -333,29 +276,59 @@ window.KnowledgeUI = (() => {
   }
   section.querySelectorAll('[data-knowledge-back]').forEach(button => { button.onclick = goCatalog; });
   $('knowledge-documents-add').onclick = () => goCreate(true);
-  $('knowledge-documents-search').oninput = () => renderDifyDocuments();
-  $('knowledge-documents-filter').onchange = () => renderDifyDocuments();
+  function updateDocumentFilters() {
+    clearTimeout(documentsSearchTimer); clearTimeout(timer); ++epoch;
+    closeDetail();
+    $('knowledge-documents-list').replaceChildren();
+    $('knowledge-documents-status').textContent = '正在查询文档…';
+    documentsSearchTimer = setTimeout(() => load(), 180);
+  }
+  $('knowledge-documents-search').oninput = updateDocumentFilters;
+  $('knowledge-documents-filter').onchange = updateDocumentFilters;
   $('knowledge-documents-refresh').onclick = safe(() => load());
   let newestFirst = true;
   $('knowledge-documents-sort').onclick = () => {
     newestFirst = !newestFirst;
     $('knowledge-documents-sort').textContent = `上传时间 ${newestFirst ? '↓' : '↑'}`;
-    renderDifyDocuments();
+    updateDocumentFilters();
   };
   showSurface('catalog');
-  $('knowledge-api').onclick = () => notice('服务 API 入口将在当前资料库作用域内使用现有接口。');
-  $('knowledge-external').onclick = goConnect;
   const selectionEditor = document.createElement('details'); selectionEditor.className = 'input-editor';
   selectionEditor.innerHTML = `<summary>知识资料 · 为本轮检索证据</summary><div class="card stack"><label class="field"><span>检索问题</span><input id="task-knowledge-query" maxlength="4000" placeholder="留空时不使用知识库"></label><label class="check"><input type="checkbox" id="task-knowledge-consent"> 允许将本轮检索资料发送给已配置的分析模型</label><p class="hint">从当前选择的资料库检索已发布资料，截止时间采用预测生成日期。只有明确勾选后，证据才会进入模型输入。</p><button type="button" class="btn tiny" data-goto="knowledge">管理资料与版本</button></div>`;
   $('facts-editor').after(selectionEditor);
   const taskScopeField = document.createElement('select');
   taskScopeField.id = 'task-knowledge-scope';
   taskScopeField.setAttribute('aria-label', '本轮资料库');
-  taskScopeField.append(new Option('本机资料', 'local'), new Option('旧版私有资料', 'private'));
+  taskScopeField.append(new Option('本机工作区', 'local'), new Option('当前私有空间', 'private'));
   taskScopeField.value = scope;
   const taskScopeLabel = document.createElement('label'); taskScopeLabel.className = 'field';
-  text(taskScopeLabel, 'span', '本轮资料库'); taskScopeLabel.append(taskScopeField);
+  text(taskScopeLabel, 'span', '访问范围'); taskScopeLabel.append(taskScopeField);
   $('task-knowledge-query').closest('label').before(taskScopeLabel);
+  const taskLibraryLabel = document.createElement('label'); taskLibraryLabel.className = 'field';
+  text(taskLibraryLabel, 'span', '本轮知识库');
+  const taskLibraryField = document.createElement('select');
+  taskLibraryField.id = 'task-knowledge-library';
+  taskLibraryField.append(new Option(LIBRARY_DEFAULTS.name, 'default'));
+  taskLibraryLabel.append(taskLibraryField); taskScopeLabel.after(taskLibraryLabel);
+  let taskLibraryRequest = 0;
+  async function loadTaskLibraries() {
+    const request = ++taskLibraryRequest;
+    const context = {...AnalysisMode.capture(), knowledgeScope:taskScopeField.value};
+    const data = await kbApi('knowledge/libraries', 'GET', undefined, undefined, context);
+    if (request !== taskLibraryRequest || !AnalysisMode.current(context) || context.knowledgeScope !== taskScopeField.value) return;
+    const selected = taskLibraryField.value;
+    taskLibraryField.replaceChildren(...data.items.map(item => new Option(item.name, item.id)));
+    if (!data.items.some(item => item.id === selected))
+      taskLibraryField.append(new Option('所选知识库当前不可访问', selected));
+    taskLibraryField.value = selected;
+  }
+  taskScopeField.onchange = safe(async () => {
+    taskLibraryField.replaceChildren(new Option(LIBRARY_DEFAULTS.name, 'default'));
+    await loadTaskLibraries();
+  });
+  selectionEditor.addEventListener('toggle', safe(async () => {
+    if (selectionEditor.open) await loadTaskLibraries();
+  }));
   $('knowledge-scope').value = scope;
   $('knowledge-scope').onchange = safe(async event => {
     scope = event.currentTarget.value;
@@ -365,9 +338,8 @@ window.KnowledgeUI = (() => {
   });
   function selectTab(name) {
     section.querySelectorAll('[data-kb-pane]').forEach(el => {
-      el.hidden = name === 'documents' || el.dataset.kbPane !== name;
+      el.hidden = el.dataset.kbPane !== name;
     });
-    section.querySelectorAll('[data-kb-tab]').forEach(el => el.classList.toggle('active', el.dataset.kbTab === name));
     for (const button of section.querySelectorAll('[data-dify-kb-tab]')) {
       const active = button.dataset.difyKbTab === name;
       button.classList.toggle('active', active);
@@ -377,14 +349,14 @@ window.KnowledgeUI = (() => {
     showSurface(name === 'documents' ? 'documents' : 'tools');
   }
   async function openTab(name) {
-    if (name === 'documents') return openDocuments();
+    if (name === 'documents') { await openDocuments(); return load(); }
     selectTab(name);
     if (!identity()) return;
     if (name === 'processing') await Promise.all([loadProfile(), configs()]);
     if (name === 'search') await Promise.all([loadProfile(), loadHistory(historyPage), loadActiveIndex()]);
   }
-  section.querySelectorAll('[data-kb-tab], [data-dify-kb-tab]').forEach(el => {
-    el.onclick = safe(() => openTab(el.dataset.kbTab || el.dataset.difyKbTab));
+  section.querySelectorAll('[data-dify-kb-tab]').forEach(el => {
+    el.onclick = safe(() => openTab(el.dataset.difyKbTab));
   });
   function closeDetail() {
     ++detailRequest;
@@ -394,14 +366,21 @@ window.KnowledgeUI = (() => {
     $('task-knowledge-query').value = '';
     $('task-knowledge-consent').checked = false;
     taskScopeField.value = 'local';
+    ++taskLibraryRequest;
+    taskLibraryField.replaceChildren(new Option(LIBRARY_DEFAULTS.name, 'default'));
   }
   function identityReset(resetLibrary=true) {
-    if(resetLibrary){libraryId='default';libraryCards=[];if(surface==='create')goCatalog();}
-    ++detailRequest; ++searchRequest; ++historyRequest; desktopStatus = ''; window.DesktopLibrary?.resetKnowledge();
-    ++epoch; clearTimeout(timer); clearTimeout(queueTimer); waiting = null;
+    if (resetLibrary) {
+      libraryId = 'default'; libraryCards = [];
+      $('knowledge-documents-search').value = '';
+      $('knowledge-documents-filter').value = '';
+      if (surface === 'create') goCatalog();
+    }
+    ++detailRequest; ++searchRequest; ++historyRequest; window.DesktopLibrary?.resetKnowledge();
+    ++epoch; clearTimeout(timer); clearTimeout(queueTimer); clearTimeout(documentsSearchTimer); waiting = null;
     documents = []; catalog = {total: 0, review: 0};
     profile = profileRequest = null; activeModel = ''; historyPage = 1;
-    for (const id of ['knowledge-list', 'knowledge-configs', 'knowledge-indexes', 'knowledge-detail', 'knowledge-queue']) $(id).replaceChildren();
+    for (const id of ['knowledge-configs', 'knowledge-indexes', 'knowledge-detail', 'knowledge-queue']) $(id).replaceChildren();
     clearRecall();
     $('knowledge-profile').reset();
     $('knowledge-profile').querySelector('[type="submit"]').disabled = true;
@@ -409,31 +388,28 @@ window.KnowledgeUI = (() => {
     applyProfile();
     closeDetail(); renderLanding(); renderDifyDocuments();
   }
-  function selection() { return {knowledge_query: $('task-knowledge-query').value.trim(), knowledge_to_model: $('task-knowledge-consent').checked}; }
+  function selection() {
+    const library = taskLibraryField.value;
+    return {knowledge_query: $('task-knowledge-query').value.trim(), knowledge_to_model: $('task-knowledge-consent').checked,
+      ...(library !== 'default' ? {knowledge_library:library} : {})};
+  }
   function restore(value) {
     $('task-knowledge-query').value = value.knowledge_query || '';
     $('task-knowledge-consent').checked = Boolean(value.knowledge_to_model);
     taskScopeField.value = value.scope === 'private' && memoryKey ? 'private' : 'local';
-  }
-  function documentRow(item) {
-    const row = document.createElement('article'); row.className = 'document-row';
-    row.dataset.documentId = item.id; row.dataset.documentState = item.status;
-    const name = document.createElement('div');
-    text(name, 'h3', documentName(item));
-    text(name, 'p', `${item.filename} · ${fmt(item.uploaded)} · ${item.id.slice(0, 8)}`, 'hint');
-    row.append(name);
-    const status = document.createElement('div');
-    text(status, 'p', `${STATE[item.status] || item.status}${item.active ? ' · 活动版本' : ''}`);
-    text(status, 'p', item.error_message || STEP[item.step] || item.step, item.error ? 'error-text' : 'hint');
-    row.append(status, action(item.status === 'review' ? '审阅候选' : '查看资料', () => detail(item.id)));
-    return row;
+    taskLibraryField.replaceChildren(new Option(LIBRARY_DEFAULTS.name,'default'));
+    if (/^[a-f0-9]{32}$/.test(value.knowledge_library || '')) {
+      taskLibraryField.append(new Option('已保存的知识库', value.knowledge_library));
+      taskLibraryField.value = value.knowledge_library;
+    }
+    if (selectionEditor.open) loadTaskLibraries().catch(error => notice(error.message, true));
   }
   function renderDifyDocuments() {
     const host = $('knowledge-documents-list'); host.replaceChildren();
-    const query = $('knowledge-documents-search').value.trim().toLowerCase(), status = $('knowledge-documents-filter').value;
-    const items = documents.filter(item => (!status || item.status === status) && (!query || `${documentName(item)} ${item.filename}`.toLowerCase().includes(query)));
-    if (items.length) renderDocumentsTable(host, newestFirst ? items : items.reverse());
-    else text(host, 'p', documents.length ? '已载入的文档中没有匹配项。' : '尚未上传文档。', 'empty');
+    const filtering = $('knowledge-documents-search').value.trim() || $('knowledge-documents-filter').value;
+    if (documents.length) renderDocumentsTable(host, documents);
+    else text(host, 'p', filtering ? '没有符合筛选条件的文档。' : '尚未上传文档。', 'empty');
+    $('knowledge-documents-status').textContent = catalog.total ? `已显示 ${documents.length} / ${catalog.total} 个版本` : '';
     if (documents.length < catalog.total) host.append(action('加载更多文档', () => load(true)));
   }
   function renderDocumentsTable(host, items) {
@@ -449,25 +425,15 @@ window.KnowledgeUI = (() => {
       row.append(name);
       text(row, 'td', item.metadata?.source || '用户上传');
       text(row, 'td', fmt(item.uploaded));
-      text(row, 'td', STATE[item.status] || item.status);
+      const state = text(row, 'td', item.status === 'ready' && item.step !== 'attachment' && !item.active
+        ? '非活动版本' : STATE[item.status] || item.status);
+      if (item.error_message || item.status === 'processing')
+        text(state, 'small', item.error_message || STEP[item.step], 'hint');
       const operations = document.createElement('td');
       operations.append(action('查看详情', () => detail(item.id)));
       row.append(operations); body.append(row);
     }
     table.append(body); host.append(table);
-  }
-  function renderDocuments(items) {
-    const host = $('knowledge-list');
-    for (const item of items) host.append(documentRow(item));
-    $('knowledge-count').textContent = `${catalog.total} 个版本 · ${catalog.review} 待审阅${documents.length < catalog.total ? ` · 已显示 ${documents.length}` : ''}`;
-    const more = $('knowledge-more'); if (more) more.remove();
-    if (documents.length < catalog.total) {
-      const button = action(`加载更多 · 已显示 ${documents.length} / ${catalog.total}`, () => load(true));
-      button.id = 'knowledge-more'; host.append(button);
-    }
-    if (!documents.length) text(host, 'p', desktopStatus && matchMedia('(min-width: 761px)').matches ? '这个状态暂无资料，可切换状态或上传资料。' : '上传第一份资料，建立可追溯的证据库。', 'empty');
-    renderLanding(); renderDifyDocuments();
-    window.DesktopLibrary?.knowledge({items:documents, catalog, status:desktopStatus});
   }
   function shortAge(seconds) {
     if (seconds === null || seconds === undefined) return '未知';
@@ -502,7 +468,6 @@ window.KnowledgeUI = (() => {
       row.append(action('查看', () => detail(item.id)));
       host.append(row);
     }
-    window.DesktopLibrary?.queue(data);
   }
   async function queueStatus(reload = true) {
     clearTimeout(queueTimer);
@@ -518,7 +483,12 @@ window.KnowledgeUI = (() => {
       // 调用本函数，避免两边互相触发。
       if (reload && waiting !== null && waiting > 0 && busy === 0) await load();
       waiting = busy;
-    } catch (error) { window.DesktopLibrary?.queueError(); /* Keep the previous queue display. */ }
+    } catch (error) {
+      if (key !== identity()) return;
+      const host = $('knowledge-queue');
+      host.replaceChildren();
+      text(host, 'p', '入库进度读取失败，可刷新重试。', 'hint');
+    }
     queueTimer = setTimeout(() => queueStatus(), busy ? 4000 : 8000);
   }
   async function load(append = false) {
@@ -537,12 +507,11 @@ window.KnowledgeUI = (() => {
     $('knowledge-access').hidden = Boolean(key); $('knowledge-body').hidden = !key;
     if (!key) {
       documents = []; catalog = {total: 0, review: 0};
-      $('knowledge-list').replaceChildren(); $('knowledge-queue').replaceChildren();
+      $('knowledge-queue').replaceChildren();
       closeDetail(); clearTimeout(queueTimer); waiting = null;
       renderLanding(); renderDifyDocuments(); window.DesktopLibrary?.resetKnowledge();
       return;
     }
-    window.DesktopLibrary?.knowledgeLoading(desktopStatus);
     if (!libraryCards.length) loadLibraries().catch(error => {if(key===identity())notice(error.message,true);});
     queueStatus(false);
     if (surface === 'tools') {
@@ -552,19 +521,25 @@ window.KnowledgeUI = (() => {
     try {
       const offset = extend ? documents.length : 0;
       const limit = extend ? PAGE : Math.min(500, Math.max(PAGE, documents.length));
-      const status = matchMedia('(min-width: 761px)').matches ? desktopStatus : '';
-      const data = await kbApi(`knowledge/documents?limit=${limit}&offset=${offset}${status ? '&status=' + status : ''}`);
+      const params = new URLSearchParams({limit, offset});
+      const listing = surface === 'documents';
+      const status = listing ? $('knowledge-documents-filter').value : '';
+      if (status) params.set('status', status);
+      if (listing) {
+        params.set('q', $('knowledge-documents-search').value.trim());
+        params.set('order', newestFirst ? 'desc' : 'asc');
+      }
+      const data = await kbApi(`knowledge/documents?${params}`);
       if (requestEpoch !== epoch || key !== identity()) return;
-      if (!extend) { documents = []; $('knowledge-list').replaceChildren(); }
-      documents = documents.concat(data.items); catalog = data;
-      renderDocuments(data.items);
+      documents = extend ? documents.concat(data.items) : data.items; catalog = data;
+      renderLanding(); renderDifyDocuments();
       if (!section.hidden && data.items.some(item => ['pending', 'processing'].includes(item.status))) timer = setTimeout(() => load(), 4000);
-    } catch (error) { if (requestEpoch === epoch) { notice(error.message, true); window.DesktopLibrary?.knowledgeError(error.message); } }
-  }
-  async function filterStatus(status = '') {
-    desktopStatus = Object.hasOwn(STATE, status) ? status : '';
-    documents = []; $('knowledge-list').replaceChildren();
-    return load();
+    } catch (error) {
+      if (requestEpoch === epoch) {
+        $('knowledge-documents-status').textContent = '文档读取失败。可用「刷新」重试。';
+        notice(error.message, true);
+      }
+    }
   }
   function sourceLocation(location = {}) {
     const {page, slide, paragraph, line, sheet, cells, row, table_block, json_pointer, extracted_text_offset} = location;
@@ -579,6 +554,7 @@ window.KnowledgeUI = (() => {
       text(article, 'span', sourceLocation(chunk.location || chunk.locator || chunk.loc), 'hint');
       if (chunk.heading && chunk.heading !== chunk.text) text(article, 'p', chunk.heading, 'hint');
       text(article, 'p', chunk.text || chunk.original || '', 'source-text');
+      parentContext(article, chunk);
       if (chunk.original && chunk.original !== chunk.text) {
         const original = document.createElement('details');
         text(original, 'summary', '对照原文'); text(original, 'p', chunk.original, 'source-text'); article.append(original);
@@ -590,8 +566,14 @@ window.KnowledgeUI = (() => {
       host.append(article);
     }
   }
+  function parentContext(host, chunk) {
+    if (!chunk.parent_context) return;
+    const details = text(host, 'details', '', 'knowledge-parent-context');
+    text(details, 'summary', '父块上下文');
+    text(details, 'p', chunk.parent_context, 'source-text');
+  }
   function renderOrigin(host,origin) {
-    if (!origin) return;
+    if (!origin?.title) return;
     text(host,'p',origin.title+' · 获取于 '+fmt(origin.fetched_at),'hint');
     if (/^https?:\/\//i.test(origin.url)) {
       const link=text(host,'a','打开原始来源','btn tiny');link.href=origin.url;
@@ -621,8 +603,8 @@ window.KnowledgeUI = (() => {
     if (item.review) text(host, 'p', `历史候选审阅 · ${item.review.decision === 'approve' ? '已批准' : '已拒绝'} · ${fmt(item.review.at)}`, 'hint');
     text(host, 'p', `来源：${item.metadata.source} · 文档日期 ${item.metadata.document_date || '未知'} · 可用日期 ${item.metadata.available_date} · 失效日期 ${item.metadata.valid_to || '未声明'}`, 'hint');
     renderOrigin(host,item.metadata?.origin);
-    const tags = TAGS.filter(([key]) => (item.metadata[key] || []).length);
-    if (tags.length) text(host, 'p', tags.map(([key]) => `${TAG_LABEL[key]}：${item.metadata[key].join('、')}`).join(' · '), 'hint');
+    const tags = Object.keys(TAG_LABEL).filter(key => item.metadata[key]?.length);
+    if (tags.length) text(host, 'p', tags.map(key => `${TAG_LABEL[key]}：${item.metadata[key].join('、')}`).join(' · '), 'hint');
     if (versions.length > 1) {
       const history = document.createElement('details'); history.className = 'knowledge-version-history'; text(history, 'summary', `版本历史 · ${versions.length} 个版本`);
       for (const version of versions) {
@@ -635,7 +617,7 @@ window.KnowledgeUI = (() => {
     for (const warning of item.warnings || []) text(host, 'p', typeof warning === 'string' ? warning : JSON.stringify(warning), 'note warn');
     const actions = document.createElement('div'); actions.className = 'actions mt-16';
     const close = action('关闭详情', closeDetail); close.classList.add('knowledge-detail-close'); actions.append(close);
-    actions.append(action('下载原件', async () => {
+    if (!item.metadata.legacy) actions.append(action('下载原件', async () => {
       const original = await kbApi(`knowledge/documents/${id}/original`);
       const raw = Uint8Array.from(atob(original.data), char => char.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([raw], {type: 'application/octet-stream'}));
@@ -721,7 +703,8 @@ window.KnowledgeUI = (() => {
         text(article, 'p', `文档日期 ${item.metadata?.document_date || '未知'} · ${sourceLocation(item.location)}`, 'hint');
         for (const warning of item.warnings || []) text(article, 'p', warning, 'note warn');
         article.append(action('查看来源定位', async () => {
-          const cite = await kbApi('knowledge/citations/' + item.citation_id,'GET',undefined,undefined,referenceContext);
+          const context = referenceContext && {...referenceContext, knowledgeLibrary:item.library_id || referenceContext.knowledgeLibrary};
+          const cite = await kbApi('knowledge/citations/' + item.citation_id,'GET',undefined,undefined,context);
           const source = document.createElement('div');
           text(source, 'p', `${cite.document.filename} · 版本 ${cite.document.id}`, 'hint');
           chunkText(source, [cite.chunk]); renderOrigin(source,cite.document.metadata?.origin);
@@ -849,18 +832,19 @@ window.KnowledgeUI = (() => {
   function evidence(data, context = AnalysisMode.capture()) {
     let host = $('knowledge-report-evidence');
     if (!host) { host = document.createElement('section'); host.id = 'knowledge-report-evidence'; ($('analysis-pane-report') || $('inspector-content')).append(host); }
-    renderEvidence(host, data, {...context,knowledgeLibrary:'default'}); host.scrollIntoView({block: 'start'});
+    renderEvidence(host, data, {...context,knowledgeLibrary:data.library_id || context.knowledgeLibrary || 'default'});
+    host.scrollIntoView({block: 'start'});
   }
   const CONFIG_LABELS = {provider: '服务类型', base_url: '服务地址', model: '模型名称', version: '模型版本', timeout_seconds: '单次超时（秒）', allow_external: '允许向远程服务发送资料与查询'};
   function renderIndex(embedding) {
     activeModel = embedding.dimension ? embedding.active_model : '';
     const state = embedding.index_state || (activeModel ? 'ready' : 'disabled');
     $('knowledge-active-mode').textContent = {
-      disabled: '关键词检索', unbuilt: '向量配置已保存，待重建索引',
+      disabled: '关键词检索', unbuilt: '向量索引待建立',
       config_changed: '向量配置已变更，待重建索引', ready: '混合检索可用'
     }[state];
     $('knowledge-active-model').textContent = activeModel ? `活动索引 ${activeModel} · ${embedding.dimension} 维`
-      : state === 'unbuilt' ? `已配置 ${embedding.model}，重建后生效。` : '全文索引和资料关系可用。';
+      : state === 'unbuilt' ? `模型 ${embedding.model}。可重建索引，为已有资料补齐向量。` : '全文索引和资料关系可用。';
     updateRecallLabels();
   }
   async function loadActiveIndex() {
@@ -956,6 +940,7 @@ window.KnowledgeUI = (() => {
       if (name === 'provider') {
         input = document.createElement('select');
         for (const [value, label] of [['none', '仅关键词检索'], ['ollama', 'Ollama'], ['openai_compatible', '外部 API（OpenAI 兼容）']]) {
+          if (cfg.embeddings_required && value === 'none') continue;
           input.add(new Option(label, value));
         }
         input.value = cfg[name];
@@ -1018,33 +1003,17 @@ window.KnowledgeUI = (() => {
     for (const item of generations) text(target, 'p', `${item.status} · ${item.model || '规则检索'} · 维度 ${item.dimension ?? '—'} · ${item.id}`, 'source-excerpt');
   }
   function init() {
-    const today = localInput(new Date()).slice(0, 10);
-    $('knowledge-available').value = today; $('knowledge-asof').value = today;
+    $('knowledge-asof').value = localInput(new Date()).slice(0, 10);
   }
   async function uploadDocumentFile(file, options = {}) {
     if (!file || !file.size || file.size > 10 * 1024 * 1024) throw new Error('请选择 1 字节至 10 MiB 的受支持文件');
     const key = identity(), context = options.context || capture();
-    const bytes = new Uint8Array(await file.arrayBuffer()); let binary = '';
-    for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    const data = await window.KnowledgeImport.fileData(file);
     const metadata = {source: '用户上传', available_date: localInput(new Date()).slice(0, 10), ...(options.metadata || {})};
     if (!options.context && (!key || key !== identity())) throw new Error('资料库已切换，请重新上传');
-    return kbApi('knowledge/documents', 'POST', {filename:file.name, data:btoa(binary), logical:options.logical||file.name,
-      metadata, chunk_size:options.chunkSize ?? 1600},undefined,context);
+    return kbApi('knowledge/documents', 'POST', {filename:file.name, data, logical:options.logical||file.name,
+      metadata, chunk_size:options.chunkSize ?? 1600, segmentation:options.segmentation},undefined,context);
   }
-  $('knowledge-refresh').onclick = safe(() => load());
-  $('knowledge-upload').onsubmit = safe(async event => {
-    event.preventDefault();
-    const button = event.currentTarget.querySelector('[type=submit]'); button.disabled = true;
-    try {
-      const file = $('knowledge-file').files[0];
-      const metadata = {source: $('knowledge-source').value || '用户上传', available_date: $('knowledge-available').value};
-      if ($('knowledge-date').value) metadata.document_date = $('knowledge-date').value;
-      if ($('knowledge-valid').value) metadata.valid_to = $('knowledge-valid').value;
-      for (const [key, id] of TAGS) { const values = tagValues(id); if (values.length) metadata[key] = values; }
-      await uploadDocumentFile(file, {logical: $('knowledge-logical').value || file.name, metadata});
-      $('knowledge-file').value = ''; notice('资料已排队，等待独立入库进程处理。'); await load(); goCatalog();
-    } finally { button.disabled = false; }
-  });
   const retrievalMode = () => $('knowledge-query-mode').value || profile?.retrieval || LIBRARY_DEFAULTS.retrieval;
   const searchForm = $('knowledge-search');
   const searchButton = searchForm.querySelector('[type="submit"]');
@@ -1179,10 +1148,11 @@ window.KnowledgeUI = (() => {
       text(excerpt, 'summary', item.text.slice(0, 260) + (item.text.length > 260 ? '…' : ''), 'source-text');
       if (item.heading && item.heading !== item.text) text(excerpt, 'p', item.heading, 'hint');
       text(excerpt, 'p', item.text, 'source-text');
+      parentContext(excerpt, item);
       const date = item.metadata?.document_date || '未知';
       text(excerpt, 'p', `文档日期 ${date} · ${sourceLocation(item.location)}`, 'hint');
       card.append(excerpt);
-      const tags = [...new Set(TAGS.flatMap(([name]) => item.metadata?.[name] || []))].slice(0, 5);
+      const tags = [...new Set(Object.keys(TAG_LABEL).flatMap(name => item.metadata?.[name] || []))].slice(0, 5);
       if (tags.length) text(card, 'p', tags.join(' · '), 'hint');
       for (const warning of item.warnings || []) text(card, 'p', warning, 'hint');
       const source = document.createElement('footer');
@@ -1293,6 +1263,5 @@ window.KnowledgeUI = (() => {
     try { await kbApi('knowledge/rebuild', 'POST', {}); notice('索引重建完成。'); await configs(); } finally { button.disabled = false; }
   });
   return {init, load, reset, identityReset, scope: () => scope, taskScope: () => taskScopeField.value,
-    restore, selection, evidence, open:openDocuments, close:closeDetail, filter:filterStatus,
-    filterStatus:() => desktopStatus, processing: safe(() => openTab('processing'))};
+    restore, selection, evidence, sourceLocation, open:openDocuments, close:closeDetail, add:() => goCreate(true), processing: safe(() => openTab('processing'))};
 })();

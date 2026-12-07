@@ -2,7 +2,7 @@
 window.DesktopLibrary = (() => {
   const desktop = matchMedia('(min-width: 761px)');
   const states = {pending:'排队', processing:'处理中', review:'待审阅', failed:'失败', ready:'已发布', rejected:'已拒绝', deleting:'等待删除'};
-  let knowledgeView = null, queueView = null, queueStale = false, listing = null, currentDocument = null;
+  let currentDocument = null;
   let forecastView = null, forecastItem = null, previewView = null, searchView = null, searchBusy = false;
   const openDetails = new Map();
   const make = (tag, value, cls) => { const node = document.createElement(tag); if (value != null) node.textContent = value; if (cls) node.className = cls; return node; };
@@ -15,31 +15,6 @@ window.DesktopLibrary = (() => {
     } else { for (const [node, previous] of openDetails) node.open = previous; openDetails.clear(); }
     host.classList.toggle('desktop-source-compare', desktop.matches && open);
     host.querySelector('.desktop-compare-toggle')?.setAttribute('aria-pressed', String(open));
-  }
-  function applyName() {
-    if (!knowledgeView || !desktop.matches) return;
-    if ($('desktop-knowledge-scope').dataset.loading === 'true') return;
-    const query = $('desktop-knowledge-query').value.trim().toLowerCase(); let count = 0;
-    for (const row of $('knowledge-list').querySelectorAll('.document-row')) {
-      const item = listing?.items.find(value => value.id === row.dataset.documentId);
-      row.hidden = Boolean(query && !`${item?.logical || ''} ${item?.filename || ''}`.toLowerCase().includes(query));
-      if (!row.hidden) ++count;
-    }
-    const total = listing?.catalog.total;
-    $('desktop-knowledge-scope').textContent = `名称筛选仅作用于已载入版本：显示 ${count} / ${listing?.items.length || 0}${total == null ? '' : `；当前状态共 ${total} 个版本`}。`;
-    $('desktop-knowledge-no-match').hidden = !(query && count === 0 && listing?.items.length);
-  }
-  function paintKnowledge() {
-    if (!knowledgeView || !desktop.matches) return;
-    for (const node of knowledgeView.querySelectorAll('[data-knowledge-status]')) {
-      const status = node.dataset.knowledgeStatus;
-      const count = status ? queueView?.counts?.[status] : queueView?.total;
-      node.textContent = `${states[status] || '全部'}${count == null ? '' : ' ' + count}`;
-      node.setAttribute('aria-pressed', String(status === window.KnowledgeUI.filterStatus()));
-    }
-    const worker = queueView?.worker;
-    $('desktop-knowledge-worker').textContent = queueStale ? '队列暂未更新，以下计数为上次读取结果。' : !worker ? '正在读取当前私有空间的队列状态…' : worker.online ? `入库进程在线${worker.state === 'busy' ? ' · 正在处理' : ' · 空闲'}` : '入库进程未在线，排队资料将在进程启动后处理。';
-    applyName();
   }
   function reviewCount() {
     const group = $('knowledge-detail').querySelector('.review-group'), status = $('desktop-review-selection');
@@ -167,11 +142,9 @@ window.DesktopLibrary = (() => {
     }
   }
   function resetKnowledge() {
-    listing = null; queueView = null; queueStale = false; currentDocument = null; searchBusy = false; compare(false);
+    currentDocument = null; searchBusy = false; compare(false);
     $('knowledge-detail').querySelectorAll('.desktop-document-added').forEach(node => node.remove());
-    if (knowledgeView) { $('desktop-knowledge-query').value = ''; $('desktop-knowledge-scope').textContent = ''; }
     if (searchView) searchView.textContent = '';
-    paintKnowledge();
   }
   function forecastClosed() {
     if (forecastItem) { delete forecastItem.view; delete forecastItem.tid; }
@@ -180,25 +153,13 @@ window.DesktopLibrary = (() => {
   function install() {
     if (!desktop.matches) {
       document.body.classList.remove('desktop-library'); compare(false);
-      if (knowledgeView) knowledgeView.hidden = true;
       if (forecastView) forecastView.hidden = true;
       if (searchView) searchView.hidden = true;
       $('knowledge-detail').querySelectorAll('.desktop-document-added').forEach(node => node.remove());
-      $('knowledge-list').querySelectorAll('.document-row').forEach(node => { node.hidden = false; });
       $('forecast-detail').querySelectorAll('.desktop-forecast-added,.desktop-observation-check').forEach(node => node.remove());
-      if (window.KnowledgeUI.filterStatus()) window.KnowledgeUI.filter('').catch(error => notice(error.message,true));
       records(); return;
     }
-    if (!knowledgeView) {
-      knowledgeView = make('section',null,'desktop-knowledge-worklist'); knowledgeView.setAttribute('aria-label','知识库处理清单');
-      const actions = make('div',null,'section-head'); actions.append(make('h2','处理清单'),button('上传资料',() => { const form=$('knowledge-upload'); form.closest('details').open=true; $('knowledge-file').focus(); form.scrollIntoView({block:'start'}); },'btn primary'));
-      const filters = make('div',null,'desktop-library-filters'); filters.setAttribute('role','group'); filters.setAttribute('aria-label','资料处理状态');
-      for (const status of ['', 'review','pending','processing','failed','ready']) { const node = button(states[status] || '全部',safe(() => window.KnowledgeUI.filter(status))); node.dataset.knowledgeStatus=status; filters.append(node); }
-      const worker = make('p',null,'hint'); worker.id='desktop-knowledge-worker'; worker.setAttribute('role','status');
-      const field = make('label',null,'field'); field.append(make('span','按已载入资料名称筛选')); const input=make('input'); input.id='desktop-knowledge-query'; input.type='search'; input.placeholder='资料名称或文件名'; input.oninput=applyName; field.append(input);
-      const scope=make('p',null,'hint'); scope.id='desktop-knowledge-scope'; scope.setAttribute('role','status');
-      const empty=make('p','已载入版本中没有匹配名称；可清空名称或继续加载。','hint'); empty.id='desktop-knowledge-no-match'; empty.hidden=true;
-      knowledgeView.append(actions,filters,worker,field,scope,empty); document.querySelector('[data-kb-pane="documents"]').prepend(knowledgeView);
+    if (!forecastView) {
       searchView=make('p','修改条件后重新检索，可核对截止日期与来源版本。','hint desktop-search-state'); searchView.setAttribute('role','status'); $('knowledge-search').after(searchView);
       $('knowledge-search').addEventListener('input',dirtySearch); $('knowledge-detail').addEventListener('change',reviewCount);
       forecastView=make('section',null,'desktop-forecast-worklist'); forecastView.setAttribute('aria-label','预测跟踪清单');
@@ -207,15 +168,12 @@ window.DesktopLibrary = (() => {
       const caption=make('p',null,'hint'); caption.id='desktop-forecast-scope'; const next=button('',null,'btn'); next.id='desktop-forecast-next';
       forecastView.append(forecastFilters,caption,next); document.querySelector('.forecast-filter').before(forecastView);
     }
-    document.body.classList.add('desktop-library'); knowledgeView.hidden=forecastView.hidden=searchView.hidden=false;
-    paintKnowledge(); paintForecasts(); renderDocument(); renderForecastDetail(); renderPreview(); records();
+    document.body.classList.add('desktop-library'); forecastView.hidden=searchView.hidden=false;
+    paintForecasts(); renderDocument(); renderForecastDetail(); renderPreview(); records();
   }
   desktop.addEventListener('change',install); install();
   return {
-    knowledge(value) { listing=value; if (desktop.matches) { $('desktop-knowledge-scope').dataset.loading='false'; paintKnowledge(); } },
-    knowledgeLoading() { if (desktop.matches && knowledgeView) { $('desktop-knowledge-scope').textContent='正在读取资料状态…'; $('desktop-knowledge-scope').dataset.loading='true'; paintKnowledge(); } },
-    knowledgeError(message) { if (desktop.matches && knowledgeView) { $('desktop-knowledge-scope').textContent='资料读取失败：'+message+'。可使用原刷新按钮重试。'; $('desktop-knowledge-scope').dataset.loading='false'; } },
-    queue(value) { queueView=value; queueStale=false; paintKnowledge(); }, queueError() { queueStale=true; paintKnowledge(); }, resetKnowledge,
+    resetKnowledge,
     document(item,versions) { currentDocument={item,versions}; renderDocument(); },
     searchLoading(label) { searchBusy=true; if (desktop.matches && searchView) searchView.textContent=`正在${label}；下方如有内容仍为上次结果。`; },
     searchDiscarded() { searchBusy=false; dirtySearch(); },

@@ -17,6 +17,7 @@ from cryptography.fernet import InvalidToken
 from ..agent_service.contracts import ServiceError, utcnow
 from ..core import atomic_write
 from .aliases import expand
+from .companies import company_key, company_labels, company_pattern, label_text
 from .embedding import LOCAL_EMBEDDING, EmbeddingAdapter, configuration, endpoint_base, index_identity, local_endpoint
 from .parsing import FORMATS, clean, parse, segment_options
 
@@ -423,7 +424,8 @@ class Knowledge:
             raise ServiceError("INVALID_INPUT", "有效期结束早于文档日期")
         if not isinstance(value["source"], str) or not 1 <= len(value["source"]) <= 1000:
             raise ServiceError("INVALID_INPUT", "来源须非空")
-        for key in ("companies", "industries", "topics", "stock_codes"):
+        value["companies"] = company_labels(value["companies"])
+        for key in ("industries", "topics", "stock_codes"):
             if not isinstance(value[key], list) or len(value[key]) > 40 or any(not isinstance(v, str) or not 1 <= len(v) <= 100 for v in value[key]):
                 raise ServiceError("INVALID_INPUT", "元数据标签无效")
         if any(not stock_codes(code, explicit=True) for code in value["stock_codes"]):
@@ -473,6 +475,7 @@ class Knowledge:
         with self.db() as con:
             con.execute("BEGIN IMMEDIATE")
             row = None
+            companies = {company_key(name) for name in meta["companies"]}
             if origin and "fetched_at" in origin:
                 latest = con.execute(
                     "SELECT id,hash,metadata FROM documents WHERE owner=? AND logical=? ORDER BY uploaded DESC,id DESC LIMIT 1",
@@ -480,7 +483,8 @@ class Knowledge:
                 if latest and latest["hash"] == fingerprint:
                     previous = json.loads(latest["metadata"])
                     if (previous.get("chunk_size", 1600) == chunk_size and previous.get("segmentation") == options
-                            and set(previous.get("topics", [])) == set(meta["topics"])):
+                            and set(previous.get("topics", [])) == set(meta["topics"])
+                            and {company_key(name) for name in previous.get("companies", [])} == companies):
                         row = latest
             if row is None:
                 row = con.execute("SELECT id FROM documents WHERE owner=? AND logical=? AND hash=? AND metadata=?",

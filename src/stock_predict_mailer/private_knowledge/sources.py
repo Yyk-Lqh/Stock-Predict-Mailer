@@ -327,7 +327,7 @@ class KnowledgeSources:
 
     def import_preview(self, owner, library, raw, *, segments=False):
         key, size = raw.get("id"), raw.get("chunk_size", 1600)
-        allowed = {"id", "chunk_size", "segmentation"} | ({"detailed"} if segments else {"topics"})
+        allowed = {"id", "chunk_size", "segmentation"} | ({"detailed"} if segments else {"topics", "companies"})
         if set(raw) - allowed or type(raw.get("detailed", False)) is not bool:
             raise ServiceError("INVALID_INPUT", "导入选项无效")
         options = segment_options(size, raw.get("segmentation"))
@@ -341,5 +341,5 @@ class KnowledgeSources:
         filename = re.sub(r'[/\\<>:"|?*\x00-\x1f]', "_", snapshot["title"])[:180].rstrip(". ") + ".md"
         return self.kb.upload(scope, filename, content,
                               {"source": PROVIDERS[snapshot["provider"]], "available_date": snapshot["fetched_at"][:10],
-                               "topics": raw.get("topics", [])},
+                               "topics": raw.get("topics", []), "companies": raw.get("companies", [])},
                               identity, chunk_size=size, origin=origin, segmentation=options)

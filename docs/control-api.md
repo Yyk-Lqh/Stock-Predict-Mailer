@@ -16,6 +16,12 @@
 
 普通分析的可选字段 `knowledge_library` 接受当前访问范围内的库 ID，省略时使用 `default`。请求的 `X-Knowledge-Scope` 和私有身份凭据决定可访问范围。任务回执保存 `metadata.request.knowledge_library` 与 `knowledge_scope`。历史任务缺少库 ID 时仍可按默认库查引用。
 
+普通分析的 `knowledge.status` 取值为 `matched`、`no_hits` 或 `unavailable`。最后一种表示已提交的运行无法继续访问所选库，分析报告记录降级原因。提交时发现所选库无权访问会直接返回错误。专业变量流程的知识检索配置可选 `preset: "general" | "stock"`，省略时沿用 `stock`。检索事件记录实际场景、状态、库 ID 和版本引用，模型上下文事件记录实际保留的引用及排除数量。
+
+`POST /api/knowledge/documents` 接受 `metadata.companies`，`POST /api/knowledge/import/submit` 接受 `companies`。每份资料最多 40 个公司标签，每个最多 100 个字符。`POST /api/knowledge/companies/preview` 是同库只读预检，接受 `companies`、`limit` 和 `offset`，候选名单留空时使用本库已有标签。返回 `items`、`total` 和分页信息。`items[].status` 区分单一候选、多公司或名称重叠、未匹配、只检查部分分段、无候选和无分段。`items[].matches` 给出公司名称、摘录和 `citation_id`。该入口沿用库 ID、身份与会话校验。
+
+`POST /api/knowledge/documents/{id}/company-labels` 接受 `{"companies":["公司全称"]}`，将人工确认的标签提交为一个版本化处理任务。`{id}` 指预检时选中的已发布版本。待处理返回 `202`，已处理的同一确认可返回 `200` 和原任务回执。源版本变化或同一资料已有处理中版本时返回 `409`。预检列表通过 `label_version` 返回已提交版本的状态，文档详情的 `metadata.company_labels_from` 指向补标前版本。
+
 ### 专业模式的流程对话
 
 `GET /api/workflows/definitions` 返回当前所有者的命名流程、系统模板、开始节点的参数定义和可运行状态。`POST /api/workflows/definitions` 保存流程，`PUT /api/workflows/definitions/{id}` 使用 `base_revision` 更新，并保留以前的版本。提交 `draft: true` 可保存未通过执行校验的图，`draft_edits` 可保存尚未提交的节点表单。运行前会重新校验所提交的流程快照。

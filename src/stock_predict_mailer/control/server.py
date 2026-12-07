@@ -23,6 +23,7 @@ from ..agent_service.reporting import render
 from ..naming import env
 from ..operations.components import Component
 from ..plugins.errors import PluginError
+from ..private_knowledge.companies import preview_company_labels
 from ..private_knowledge.parsing import FORMATS as KNOWLEDGE_FORMATS
 from ..private_knowledge.sources import MAX_CONTENT, KnowledgeSources, segment_preview
 from . import account_profile
@@ -53,6 +54,8 @@ CONSOLE_ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/memory.js": ("memory.js", "text/javascript; charset=utf-8"),
+    "/knowledge-import.js": ("modules/knowledge-import.js", "text/javascript; charset=utf-8"),
+    "/knowledge-company-preview.mjs": ("knowledge-company-preview.mjs", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     **{f"/theme-{name}.png": (f"theme-{name}.png", "image/png")
        for name in ("blue-gradient", "lavender-grid", "yellow-glow", "purple-grid", "candy-stripes", "mist-type",
@@ -513,6 +516,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         return
                     if route == ["queue"] and method == "GET":
                         self.output(kb.queue(owner))
+                    elif route == ["companies", "preview"] and method == "POST":
+                        self.output(preview_company_labels(kb, owner, self.body()))
                     elif route == ["documents"] and method == "GET":
                         filters = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                         if set(filters) - {"limit", "offset", "status", "q", "order"} or any(len(values) != 1 for values in filters.values()):
@@ -583,6 +588,12 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             self.output(kb.delete(owner, did))
                         elif route[2:] == ["review"] and method == "GET":
                             self.output(kb.review(owner, did))
+                        elif route[2:] == ["company-labels"] and method == "POST":
+                            raw = self.body()
+                            if set(raw) != {"companies"}:
+                                raise ServiceError("INVALID_INPUT", "请提交已确认的公司标签")
+                            version = kb.stage_company_labels(owner, did, raw["companies"])
+                            self.output(version, 202 if version["status"] in ("pending", "processing") else 200)
                         elif route[2:] == ["review"] and method == "POST":
                             body = self.body()
                             if set(body) != {"decision", "digest", "approved_ids"}:
@@ -911,7 +922,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     raise ServiceError("NOT_FOUND", "配置接口不存在")
             except ServiceError as exc:
                 statuses = {"FORBIDDEN": 403, "PERMISSION_DENIED": 403, "NOT_FOUND": 404,
-                            "TASK_CONFLICT": 409, "MEMORY_CONFLICT": 409}
+                            "TASK_CONFLICT": 409, "MEMORY_CONFLICT": 409,
+                            "LABEL_SOURCE_CHANGED": 409, "LABEL_VERSION_PENDING": 409}
                 self.output(exc.as_dict(), statuses.get(exc.code, 400))
             except PluginError as exc:
                 self.output(exc.as_dict(), 404 if exc.code == "PLUGIN_NOT_FOUND" else 400)

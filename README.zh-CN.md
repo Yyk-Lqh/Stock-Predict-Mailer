@@ -4,9 +4,9 @@
 
 [English](README.md) · 简体中文
 
-[![主分支 CI](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/actions/workflows/ci.yml)
+[![主分支 CI](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml)
 [![源码版本 0.6.0](https://img.shields.io/badge/source-0.6.0-2563eb)](src/stock_predict_mailer/__init__.py)
-[![最新 Git 标签](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Predict-Mailer?label=latest%20tag)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/tags)
+[![最新 Git 标签](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Research-Workbench?label=latest%20tag)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/tags)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![Linux 与 Windows CI](https://img.shields.io/badge/CI%20platforms-Linux%20%7C%20Windows-475569)](.github/workflows/ci.yml)
 [![MIT 许可证](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
@@ -20,7 +20,7 @@
 准备 Git、Python 3.11 或更高版本，以及 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
 
 ```shell
-git clone https://github.com/Yyk-Lqh/Stock-Predict-Mailer.git
+git clone https://github.com/Yyk-Lqh/Stock-Research-Workbench.git
 cd Stock-Predict-Mailer
 uv sync --locked
 uv run stock-predict-mailer --config config/agent-example.toml console --port 8767
@@ -83,6 +83,6 @@ CI 的完整依赖矩阵覆盖 Linux 和 Windows 上的 Python 3.11 与 3.13。�
 - [文档索引](docs/README.md#chinese) · [输入契约](docs/interfaces.md) · [控制台 API](docs/control-api.md)
 - [工作流手册](docs/professional-workflow.md) · [知识库手册](docs/private-knowledge.md) · [对话记忆](docs/conversation-memory.md)
 - [运行状态与组件启停](docs/runtime-lifecycle.md) · [备份与恢复](docs/workspace-backup.md) · [安全策略](SECURITY.md#chinese)
-- [贡献指南](CONTRIBUTING.md#chinese) · [行为准则](CODE_OF_CONDUCT.md#chinese) · [问题反馈](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/issues) · [MIT 许可证](LICENSE)
+- [贡献指南](CONTRIBUTING.md#chinese) · [行为准则](CODE_OF_CONDUCT.md#chinese) · [问题反馈](https://github.com/Yyk-Lqh/Stock-Research-Workbench/issues) · [MIT 许可证](LICENSE)
 
 控制台面向本机单用户工作区。知识库原件和服务凭据加密保存，索引和文本片段依赖本机文件权限保护。真实行情、模型回答和邮件投递取决于已配置的服务。 [真实服务联调记录](docs/real-integration-validation.md)

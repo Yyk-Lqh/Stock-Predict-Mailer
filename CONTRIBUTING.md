@@ -7,7 +7,7 @@ Contributions are welcome through issues and pull requests. Start with a reprodu
 ## Set up a development environment
 
 ```shell
-git clone https://github.com/Yyk-Lqh/Stock-Predict-Mailer.git
+git clone https://github.com/Yyk-Lqh/Stock-Research-Workbench.git
 cd Stock-Predict-Mailer
 uv sync --all-extras --locked
 git switch -c codex/describe-your-change

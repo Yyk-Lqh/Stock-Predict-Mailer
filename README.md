@@ -4,9 +4,9 @@
 
 English · [简体中文](README.zh-CN.md)
 
-[![CI on main](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/actions/workflows/ci.yml)
+[![CI on main](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml)
 [![Source version 0.6.0](https://img.shields.io/badge/source-0.6.0-2563eb)](src/stock_predict_mailer/__init__.py)
-[![Latest tagged version](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Predict-Mailer?label=latest%20tag)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/tags)
+[![Latest tagged version](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Research-Workbench?label=latest%20tag)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/tags)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![CI on Linux and Windows](https://img.shields.io/badge/CI%20platforms-Linux%20%7C%20Windows-475569)](.github/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
@@ -20,7 +20,7 @@ Open the loopback console to analyze an upstream stock prediction, run a researc
 Install Git, Python 3.11 or later, and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```shell
-git clone https://github.com/Yyk-Lqh/Stock-Predict-Mailer.git
+git clone https://github.com/Yyk-Lqh/Stock-Research-Workbench.git
 cd Stock-Predict-Mailer
 uv sync --locked
 uv run stock-predict-mailer --config config/agent-example.toml console --port 8767
@@ -83,6 +83,6 @@ CI covers Linux and Windows, with Python 3.11 and 3.13 in the full matrix. Regen
 - [Documentation index](docs/README.md) · [Input contracts](docs/interfaces.md) · [Console API](docs/control-api.md)
 - [Workflow guide](docs/professional-workflow.md) · [Knowledge guide](docs/private-knowledge.md) · [Conversation memory](docs/conversation-memory.md)
 - [Runtime and service status](docs/runtime-lifecycle.md) · [Backup and restore](docs/workspace-backup.md) · [Security policy](SECURITY.md)
-- [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Issues](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/issues) · [MIT license](LICENSE)
+- [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Issues](https://github.com/Yyk-Lqh/Stock-Research-Workbench/issues) · [MIT license](LICENSE)
 
 The console is designed for a single local workspace. Original knowledge files and service credentials use encryption. Local file permissions protect indexes and text excerpts. Real market data, model calls, and mail delivery require the corresponding configured services. [Live integration record](docs/real-integration-validation.md)

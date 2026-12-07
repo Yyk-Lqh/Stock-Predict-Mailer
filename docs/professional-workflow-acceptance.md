@@ -95,3 +95,17 @@ git diff --check
 - gstack 共通过 25 个场景，包括 29 个节点类型与 3 种触发的目录比对、20 个通用下游节点的画布插入、12 个预测节点设置、执行和回放。旧 `browser_workflow_execution.js` 的概览页示例和旧画布按钮流程未通过。当前画布模板、分支、版本和预测产物分别由 `browser_workflow_lifecycle.js`、`browser_workflow_validation.js` 和预测运行用例验证。[目录截图](../.tmp/workflow-audit-20261201/catalog/passed.png)
 - `test_control.py` 全组运行时，GitHub 插件路由用例遇到 Windows `WinError 10053`。该用例在基线与当前代码的独立运行中均通过。完整插件组有 2 项因缺少 Parquet 插件的 `pyarrow` 依赖失败，受影响的 7 项图表和报告渲染测试单独通过。
 - CI 范围的 Ruff、JavaScript 语法检查、控制台构建一致性及资源预算和 Git 差异检查通过。仓库全目录 Ruff 还报告了历史数据面脚本的已有问题。
+
+## 普通模式和专业模式知识库联调
+
+- 普通模式用本机 Mock 选择指定的非默认库并生成报告。分析页和任务记录均打开了同一个文档版本。导出的 HTML 和任务记录的原报告内容一致。[历史来源](assets/knowledge-standard-history.png)
+- 专业模式从画布导入并保存[知识库问答样例](../examples/workflows/knowledge-rag.json)。合成资料的向量覆盖为 2/2 段，维度为 768。正例产生混合检索命中，LLM 事件保存同一条引用，历史运行能打开原文。未命中用例的来源数组为空。模型回答环节使用本机 Mock。[历史流程与原文](assets/knowledge-workflow-example.png)
+- gstack 单库及多库场景通过，覆盖本机与私有范围隔离、已有节点配置、单节点调试、模型上下文和刷新后回放。后端知识库及工作流回归 68 项通过，模式隔离单独运行 9 项通过。索引使用真实本机模型，权限变更用合成样本验证。
+
+```powershell
+$env:PYTHONPATH = 'tests'
+python -m unittest -q test_knowledge_cutover test_workflow_nodes test_workflow_llm test_workflow_agent_node test_workflow_chat
+python -m unittest -q test_mode_isolation
+python scripts/run_workflow_browser.py --case knowledge-multi --case knowledge-single
+python scripts/build_console.py --check --check-budget
+```

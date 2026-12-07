@@ -1,8 +1,8 @@
 (function () {
   "use strict";
 
-  var R = window.StockPredictMailerRender;
-  var M = window.StockPredictMailerMock;
+  var R = window.StockResearchWorkbenchRender;
+  var M = window.StockResearchWorkbenchMock;
   var $ = function (id) { return document.getElementById(id); };
   var pad = function (n) { return String(n).padStart(2, "0"); };
 
@@ -543,10 +543,10 @@
     if (window.Office) {
       var office = window.Office;
       office.mount();
-      window.StockPredictMailerApp.on("start", function (run) { office.begin(run); });
-      window.StockPredictMailerApp.on("item", function (item) { office.apply(item); });
-      window.StockPredictMailerApp.on("finish", function (info) { office.finish(info); });
-      window.StockPredictMailerApp.on("reset", function () { office.reset(); });
+      window.StockResearchWorkbenchApp.on("start", function (run) { office.begin(run); });
+      window.StockResearchWorkbenchApp.on("item", function (item) { office.apply(item); });
+      window.StockResearchWorkbenchApp.on("finish", function (info) { office.finish(info); });
+      window.StockResearchWorkbenchApp.on("reset", function () { office.reset(); });
     }
 
     $("task-form").addEventListener("submit", function (event) {
@@ -627,7 +627,7 @@
   }
 
   /* 对外的最小接口：办公区从这里订阅运行事件，不重新实现一遍流程 */
-  window.StockPredictMailerApp = {
+  window.StockResearchWorkbenchApp = {
     on: function (name, fn) {
       (listeners[name] = listeners[name] || []).push(fn);
       return fn;

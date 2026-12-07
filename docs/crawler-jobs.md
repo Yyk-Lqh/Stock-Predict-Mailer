@@ -7,8 +7,8 @@
 ```powershell
 # 保留知识库/研究等全部可选功能；仅需采集时也可选择 --extra crawler。
 uv sync --all-extras --locked
-$env:STOCK_PREDICT_MAILER_CRAWLER_WORKSPACE = 'D:\python\Stock-Predict-Mailer\data\crawler'
-$crawlerCommand = '.\.venv\Scripts\stock-predict-mailer-crawler.exe'
+$env:STOCK_PREDICT_MAILER_CRAWLER_WORKSPACE = 'D:\python\Stock-Research-Workbench\data\crawler'
+$crawlerCommand = '.\.venv\Scripts\stock-research-workbench-crawler.exe'
 
 # 股票池需要事先生成并校验；本条只入队，不调用来源。
 $submitted = & $crawlerCommand jobs submit --kind fundamental --parameters '{"max_stocks":1}' --request-key fundamental-first | ConvertFrom-Json

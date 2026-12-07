@@ -20,7 +20,7 @@ text {font-family:Inter,"Segoe UI",system-ui,"Microsoft YaHei",Arial,sans-serif}
 <rect width="1600" height="1360" rx="24" fill="#0b1220"/>
 <rect x="0.5" y="0.5" width="1599" height="1359" rx="24" fill="none" stroke="#1e293b"/>
 <text x="40" y="66" class="title">工作台运行流程</text>
-<text x="40" y="104" class="sub">Stock-Predict-Mailer / 预测分析、统一知识库和可视化流程</text>
+<text x="40" y="104" class="sub">Stock-Research-Workbench / 预测分析、统一知识库和可视化流程</text>
 <path d="M1156 54H1198" stroke="#94a3b8" class="edge"/>
 <text x="1208" y="59" class="hint">默认路径</text>
 <path d="M1332 54H1374" stroke="#94a3b8" class="edge optional"/>

@@ -10,9 +10,9 @@
 
 ```powershell
 uv sync --extra crawler
-uv run --extra crawler stock-predict-mailer-crawler
+uv run --extra crawler stock-research-workbench-crawler
 # HTTP，本机端点 http://127.0.0.1:8000/mcp
-uv run --extra crawler stock-predict-mailer-crawler --http --port 8000
+uv run --extra crawler stock-research-workbench-crawler --http --port 8000
 ```
 
 已有知识库/研究环境可使用 `uv sync --all-extras --locked` 保留全部可选功能。`uv sync` 会将环境同步到选定的依赖组，未选择的可选依赖可能被移除。
@@ -26,8 +26,8 @@ uv run --extra crawler stock-predict-mailer-crawler --http --port 8000
 默认目录是服务进程当前工作目录下的 `data/crawler`。推荐在启动前指定绝对路径：
 
 ```powershell
-$env:STOCK_PREDICT_MAILER_CRAWLER_WORKSPACE = 'D:\python\Stock-Predict-Mailer\data\crawler'
-uv run --extra crawler stock-predict-mailer-crawler --http --port 8000
+$env:STOCK_PREDICT_MAILER_CRAWLER_WORKSPACE = 'D:\python\Stock-Research-Workbench\data\crawler'
+uv run --extra crawler stock-research-workbench-crawler --http --port 8000
 ```
 
 工作区结构：
@@ -81,11 +81,11 @@ CSV 与 sidecar 通过 SHA256 绑定，每个文件以原子替换写入；两�
 ## 离线验证
 
 ```powershell
-uv run --extra crawler stock-predict-mailer-crawler-verify
+uv run --extra crawler stock-research-workbench-crawler-verify
 uv run --extra crawler python -m unittest discover -s tests -p test_crawler_service.py -v
 uv run --extra crawler python -m unittest discover -s tests -p test_crawler_quality.py -v
 ```
 
 验证使用临时合成缓存，不读取或改写业务 CSV，不发起行情请求。测试使用本机回环网络验证实际 stdio/HTTP 工具发现及状态调用，未调用真实采集工具。
 
-`stock-predict-mailer-crawler-verify --online` 会另行执行一次 baostock 登录及预检查询并退出登录，可能创建本地日志；它不是全市场采集，也不能证明来源长期可用。本轮未执行该选项。
+`stock-research-workbench-crawler-verify --online` 会另行执行一次 baostock 登录及预检查询并退出登录，可能创建本地日志；它不是全市场采集，也不能证明来源长期可用。本轮未执行该选项。

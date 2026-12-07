@@ -1,4 +1,4 @@
-# Stock-Predict-Mailer
+# Stock-Research-Workbench
 
 **Local stock research, forecast analysis, and visual workflows with traceable evidence.**
 
@@ -21,17 +21,19 @@ Install Git, Python 3.11 or later, and [uv](https://docs.astral.sh/uv/getting-st
 
 ```shell
 git clone https://github.com/Yyk-Lqh/Stock-Research-Workbench.git
-cd Stock-Predict-Mailer
+cd Stock-Research-Workbench
 uv sync --locked
-uv run stock-predict-mailer --config config/agent-example.toml console --port 8767
+uv run stock-research-workbench --config config/agent-example.toml console --port 8767
 ```
+
+Existing installations can keep using the `stock-predict-mailer` command. The Python distribution, import package, and environment variables retain their established identifiers.
 
 Open [127.0.0.1:8767](http://127.0.0.1:8767) and choose **准备离线示例** (Prepare offline example) to load a synthetic forecast and a Mock model. For a real model, configure a model profile in Settings and select it for the task or workflow. The console without `STOCK_PREDICT_MAILER_MASTER_KEY` uses a development database and key. Reopening an existing encrypted workspace requires its original path and key. [Console guide](docs/control-console.md)
 
 The standalone CLI demo generates a report and a simulated email without network services after installation.
 
 ```shell
-uv run stock-predict-mailer --config config/agent-example.toml run --send
+uv run stock-research-workbench --config config/agent-example.toml run --send
 ```
 
 The command prints the report path and mail receipt. A `simulated` receipt points to a local `.eml` under the configured workspace. [Mail guide](docs/mail-and-running.md)
@@ -52,7 +54,7 @@ Open **知识库** (Knowledge) from the sidebar. Create or select a library, add
 ```shell
 uv sync --locked --extra knowledge
 ollama pull embeddinggemma:latest
-uv run stock-predict-mailer --config config/agent-example.toml knowledge-worker --poll 2
+uv run stock-research-workbench --config config/agent-example.toml knowledge-worker --poll 2
 ```
 
 Start Ollama locally and run the worker alongside the console using the same configuration and key. Published libraries support keyword and hybrid retrieval, with separate **General** and **Stock research** presets. With parent-child chunking, child chunks match the query and parent chunks provide context. The console's retrieval test can open the exact cited source. [Embedding setup and retrieval](docs/private-knowledge.md) · [Upgrade and rollback](docs/knowledge-cutover-runbook.md)

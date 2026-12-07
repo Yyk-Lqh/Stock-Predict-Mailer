@@ -153,7 +153,7 @@
         row.meta.textContent = note || (status === "running" ? "运行中" : "完成");
       },
       addEvent: function (text, status, at) {
-        var li = h("li", null, (at || StockPredictMailerMock.stamp(new Date())) + "  " + text);
+        var li = h("li", null, (at || StockResearchWorkbenchMock.stamp(new Date())) + "  " + text);
         if (status) li.dataset.status = status;
         log.appendChild(li);
         events.scrollTop = events.scrollHeight;
@@ -628,7 +628,7 @@
     return wrap;
   }
 
-  window.StockPredictMailerRender = {
+  window.StockResearchWorkbenchRender = {
     h: h,
     emptyState: emptyState,
     runBlock: runBlock,

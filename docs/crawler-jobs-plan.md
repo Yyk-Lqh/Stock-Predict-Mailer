@@ -18,7 +18,7 @@
 - 不引入外部消息队列、服务框架或后台系统服务；独立 Worker 隔离 baostock 全局 socket 配置与采集日志，不让新任务路径在 MCP 线程内执行采集。旧同步入口仍保留其原依赖行为，但加入互斥。
 - OS 锁取得后才执行 SQLite 领取/恢复，随机 ownership token 防止旧执行者写回新尝试。状态查询不杀进程；取消不会根据可复用的 PID 终止其他程序。
 - 原始质量、出处、路由和 run_complete 限制继续生效；部分结果不能被任务状态包装成完整成功。无真实采集/模型调用/SMTP 验收。
-- CLI 复用 stock-predict-mailer-crawler 的 jobs/worker 子命令，不新增发行名或脚本别名。工作区仍由 STOCK_PREDICT_MAILER_CRAWLER_WORKSPACE 指定。
+- CLI 复用 stock-research-workbench-crawler 的 jobs/worker 子命令，不新增发行名或脚本别名。工作区仍由 STOCK_PREDICT_MAILER_CRAWLER_WORKSPACE 指定。
 
 ## 验证记录
 

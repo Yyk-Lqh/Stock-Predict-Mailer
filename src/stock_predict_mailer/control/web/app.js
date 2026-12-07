@@ -1,4 +1,4 @@
-/* Stock-Predict-Mailer · 预测分析控制台 */
+/* Stock-Research-Workbench · 预测分析控制台 */
 /* ---------- theme ---------- */
 /* The settings store a preference. The button and stylesheet use its resolved theme. */
 const THEME_KEY = 'stock_predict_mailer.console.theme';

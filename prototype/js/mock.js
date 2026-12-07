@@ -397,7 +397,7 @@
     };
   }
 
-  window.StockPredictMailerMock = {
+  window.StockResearchWorkbenchMock = {
     scenarios: SCENARIOS,
     factDefaults: function () { return factSet(3); },
     buildRun: buildRun,

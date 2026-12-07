@@ -1,4 +1,4 @@
-# Contributing to Stock-Predict-Mailer
+# Contributing to Stock-Research-Workbench
 
 English · [简体中文](#chinese) · [README](README.md)
 
@@ -8,7 +8,7 @@ Contributions are welcome through issues and pull requests. Start with a reprodu
 
 ```shell
 git clone https://github.com/Yyk-Lqh/Stock-Research-Workbench.git
-cd Stock-Predict-Mailer
+cd Stock-Research-Workbench
 uv sync --all-extras --locked
 git switch -c codex/describe-your-change
 ```
@@ -44,7 +44,7 @@ Run the relevant `tests/test_*.cjs` scripts when changing their browser modules.
 
 ## Naming and documentation
 
-Use **Stock-Predict-Mailer** in prose, `stock-predict-mailer` for distribution/CLI, and `stock_predict_mailer` for imports. Environment variables begin with `STOCK_PREDICT_MAILER_`. The source of truth is [naming.py](src/stock_predict_mailer/naming.py).
+Use **Stock-Research-Workbench** in prose, `stock-research-workbench` for the preferred CLI, `stock-predict-mailer` for the distribution and compatibility CLI, and `stock_predict_mailer` for imports. Environment variables begin with `STOCK_PREDICT_MAILER_`. The source of truth is [naming.py](src/stock_predict_mailer/naming.py).
 
 Keep [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md) aligned. Link detailed behavior to its manual. Update changelog/acceptance records when behavior changes; do not rewrite historical validation as if it described the present. For workflow assets, update both language diagrams and [their explanation](docs/runtime-flow.md).
 
@@ -81,7 +81,7 @@ By contributing, you agree to make your contribution available under the project
 
 ### 命名、文档与合并
 
-正文使用 **Stock-Predict-Mailer**，发行/CLI 为 `stock-predict-mailer`，导入为 `stock_predict_mailer`，环境变量以 `STOCK_PREDICT_MAILER_` 开头；以 naming.py 为准。同步中英文 README、相关手册和适用的变更/验收记录；历史记录保留当时语义，流程图需同步两种语言。
+正文使用 **Stock-Research-Workbench**，推荐命令为 `stock-research-workbench`，发行与兼容命令为 `stock-predict-mailer`，导入为 `stock_predict_mailer`，环境变量以 `STOCK_PREDICT_MAILER_` 开头；以 naming.py 为准。同步中英文 README、相关手册和适用的变更/验收记录；历史记录保留当时语义，流程图需同步两种语言。
 
 从最新 main 建分支，按有效范围提交，在 PR 说明问题、结果和实际验证。中文提交摘要沿用仓库习惯，也接受简洁英文。适用检查通过后由维护者审查合并，不绕过平台保护、不强推共享历史，不把本地通过等同于跨平台通过。
 

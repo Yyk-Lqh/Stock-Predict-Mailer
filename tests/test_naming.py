@@ -13,24 +13,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class NamingTest(unittest.TestCase):
-    def test_the_three_forms_follow_their_own_rule(self):
-        # Prose is hyphenated title case; index names are lowercase-hyphen; imports are snake_case.
-        self.assertEqual(naming.PROJECT_NAME, "Stock-Predict-Mailer")
+    def test_brand_and_existing_integration_identifiers(self):
+        self.assertEqual(naming.PROJECT_NAME, "Stock-Research-Workbench")
         self.assertEqual(naming.DISTRIBUTION_NAME, "stock-predict-mailer")
         self.assertEqual(naming.PACKAGE_NAME, "stock_predict_mailer")
-        self.assertEqual(naming.COMMAND, naming.DISTRIBUTION_NAME)
-        self.assertEqual(naming.PROJECT_NAME.lower(), naming.DISTRIBUTION_NAME)
+        self.assertEqual(naming.COMMAND, naming.PROJECT_NAME.lower())
+        self.assertEqual(naming.LEGACY_COMMAND, naming.DISTRIBUTION_NAME)
         self.assertEqual(naming.DISTRIBUTION_NAME.replace("-", "_"), naming.PACKAGE_NAME)
 
     def test_pyproject_matches_the_naming_module(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
         self.assertEqual(project["name"], naming.DISTRIBUTION_NAME)
-        self.assertEqual(project["scripts"], {
+        commands = {
             naming.DATAMART_COMMAND: "mcp_server.datamart_servers:main",
             naming.COMMAND: f"{naming.PACKAGE_NAME}.cli:main",
             naming.CRAWLER_COMMAND: "mcp_server.server:main",
             naming.CRAWLER_VERIFY_COMMAND: "mcp_server.verify:main",
-        })
+        }
+        aliases = {name.replace(naming.COMMAND, naming.LEGACY_COMMAND, 1): target
+                   for name, target in commands.items()}
+        self.assertEqual(project["scripts"], commands | aliases)
         # Version lives in the package, not in two places that can disagree.
         self.assertNotIn("version", project)
         self.assertIn("version", project["dynamic"])
@@ -63,8 +65,9 @@ class NamingTest(unittest.TestCase):
         self.assertIn(f'<span class="brand">{naming.PROJECT_NAME}</span>', upload)
 
     def test_readme_opens_with_the_proper_name(self):
-        first = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()[0]
-        self.assertEqual(first, f"# {naming.PROJECT_NAME}")
+        for filename in ("README.md", "README.zh-CN.md"):
+            first = (ROOT / filename).read_text(encoding="utf-8").splitlines()[0]
+            self.assertEqual(first, f"# {naming.PROJECT_NAME}")
 
     def test_a2a_card_names_the_project(self):
         from stock_predict_mailer.control.a2a import card

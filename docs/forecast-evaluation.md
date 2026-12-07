@@ -5,11 +5,11 @@
 ## 使用顺序
 
 ```powershell
-uv run stock-predict-mailer --config config/local.toml forecast register --prediction prediction.json --definition definition.json
-uv run stock-predict-mailer --config config/local.toml forecast list --limit 50 --offset 0
-uv run stock-predict-mailer --config config/local.toml forecast show <forecast_id>
-uv run stock-predict-mailer --config config/local.toml forecast evaluate <forecast_id> --observation observation.json --dry-run
-uv run stock-predict-mailer --config config/local.toml forecast evaluate <forecast_id> --observation observation.json
+uv run stock-research-workbench --config config/local.toml forecast register --prediction prediction.json --definition definition.json
+uv run stock-research-workbench --config config/local.toml forecast list --limit 50 --offset 0
+uv run stock-research-workbench --config config/local.toml forecast show <forecast_id>
+uv run stock-research-workbench --config config/local.toml forecast evaluate <forecast_id> --observation observation.json --dry-run
+uv run stock-research-workbench --config config/local.toml forecast evaluate <forecast_id> --observation observation.json
 ```
 
 `prediction.json` 使用现有严格 v1 预测合同，可来自上游预测文件。注册仍采用默认 24 小时新鲜度校验；注册后读取旧记录以实际 registered_at 校验，不会因当前时间已过有效期而无法到期评估。过期预测不能事后补注册；已有记录到期后请用 show，不重复 register。

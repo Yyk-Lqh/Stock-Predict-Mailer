@@ -5,7 +5,7 @@
 
 ## 启动与凭据保存
 
-开发期间可直接运行 `uv run stock-predict-mailer console --port 8767`，无需设置 `STOCK_PREDICT_MAILER_MASTER_KEY`。后端会在 workspace 中自动生成 `control-development.key`，并使用独立的 `control-development.sqlite3`。两者均被 Git 忽略；开发密钥与开发数据库应一起保留，否则无法读取开发期间保存的凭据。
+开发期间可直接运行 `uv run stock-research-workbench console --port 8767`，无需设置 `STOCK_PREDICT_MAILER_MASTER_KEY`。后端会在 workspace 中自动生成 `control-development.key`，并使用独立的 `control-development.sqlite3`。两者均被 Git 忽略；开发密钥与开发数据库应一起保留，否则无法读取开发期间保存的凭据。
 
 以后重新设置该环境变量时，服务恢复使用 `control.sqlite3`；开发配置不会自动迁入正式配置库。已有正式配置及其校验标记保持原样，仍需原主密钥解密。下面的外部主密钥说明适用于正式配置模式。
 
@@ -13,7 +13,7 @@
 
 ```powershell
 $env:STOCK_PREDICT_MAILER_MASTER_KEY = (uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())").Trim()
-uv run stock-predict-mailer --config config/agent-example.toml console --port 8767
+uv run stock-research-workbench --config config/agent-example.toml console --port 8767
 ```
 
 然后打开 `http://127.0.0.1:8767`。上面的赋值只在当前进程环境有效，不能作为持久保管方案；**已有配置时不要每次生成新 key**。重启需由同一外部秘密存储注入原 key；遗失后无法解密已有 API Key。缺少/错误主密钥会明确报错，不会回退明文存储。不修改现有 SMTP 环境变量或签名私钥。

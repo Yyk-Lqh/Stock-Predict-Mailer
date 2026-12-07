@@ -19,8 +19,8 @@
 2. 将旧 `state.sqlite3` 的停写副本交给预检查。默认只读取现场副本，可在测试配置下执行。运行前确保当前环境的 `KB_KEY` 对应该旧身份。历史数据与当前共享本机范围之间的任何权限扩大都需要另行确认。
 
    ```powershell
-   uv run stock-predict-mailer --config config/cutover-copy.toml knowledge-migrate 'D:\copies\state.sqlite3' --principal owner
-   uv run stock-predict-mailer --config config/cutover-copy.toml knowledge-migrate 'D:\copies\state.sqlite3' --principal owner --expected-source '<source_id>'
+   uv run stock-research-workbench --config config/cutover-copy.toml knowledge-migrate 'D:\copies\state.sqlite3' --principal owner
+   uv run stock-research-workbench --config config/cutover-copy.toml knowledge-migrate 'D:\copies\state.sqlite3' --principal owner --expected-source '<source_id>'
    ```
 
 3. 报告列出历史文档、ACL、分段总数、所选身份授权文档数和每条记录的状态。返回码 2 表示有记录失败。已完成版本会显示 `unchanged`。被中断的记录会显示 `resumed`，失去进程占用的任务先由正常 worker 启动恢复。修复损坏副本后重新预检查，检查新报告和原始哈希。

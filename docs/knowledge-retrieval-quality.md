@@ -29,9 +29,9 @@ $work = New-Item -ItemType Directory (Join-Path ([System.IO.Path]::GetTempPath()
 $config = Join-Path $work.FullName 'config.toml'
 'workspace = "workspace"' | Set-Content -LiteralPath $config -Encoding utf8NoBOM
 $cases = 'examples/knowledge-eval/general-rag'
-uv run stock-predict-mailer --config $config knowledge-import "$cases/documents" --available 2026-01-01 --process
-uv run stock-predict-mailer --config $config knowledge-eval "$cases/cases.json" --limit 3 --as-of 2026-11-30 --retrieval auto
-uv run stock-predict-mailer --config $config knowledge-eval "$cases/cases.json" --limit 3 --as-of 2026-11-30 --retrieval lexical
+uv run stock-research-workbench --config $config knowledge-import "$cases/documents" --available 2026-01-01 --process
+uv run stock-research-workbench --config $config knowledge-eval "$cases/cases.json" --limit 3 --as-of 2026-11-30 --retrieval auto
+uv run stock-research-workbench --config $config knowledge-eval "$cases/cases.json" --limit 3 --as-of 2026-11-30 --retrieval lexical
 ```
 
 基线的两种模式均返回 `2`、`verdict=fail`，如实反映表中的漏召回和误召回。评测输出的 `metrics.false_positive_rate` 只统计已评估的零命中用例。`metrics.mrr` 和 `metrics.mean_recall` 统计正例。`results[].top[].ranking` 可核对实际参与排序的信号。向量相似度适合在同一模型和同一索引下作诊断。

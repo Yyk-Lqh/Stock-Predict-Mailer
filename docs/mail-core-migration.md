@@ -5,9 +5,9 @@ MailService 的公共入口仍可使用，内部由 mail_core.MailCore 实现。
 ## 默认只读预演
 
 ```powershell
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml mail-migrate
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml mail-migrate
 # 或指定来源工作区及旧 outbox 的 principal：
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml mail-migrate --source-workspace 'D:\path\to\source' --principal owner
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml mail-migrate --source-workspace 'D:\path\to\source' --principal owner
 ```
 
 预演只输出 JSON，不构造凭据库、不读取 profiles/secrets，也不创建目标数据库、业务锁或发送消息。按来源库的只读事务分别扫描四处邮件表：agent-mail.sqlite3/mail、state.sqlite3/outbox、control.sqlite3/mcp_mail、control-development.sqlite3/mcp_mail。输出 plan_id、来源命名空间、原 ID、拟归档状态、EML 摘要、数量及阻断项。
@@ -24,8 +24,8 @@ Message-ID、收发信息、原始 EML 哈希和 agent 分析内容绑定均检�
 
 ```powershell
 # 将 <plan_id> 替换为刚审阅的摘要；本命令只归档，不进入待发队列。
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml mail-migrate --apply --target-workspace 'D:\path\to\mail-archive' --expected-plan '<plan_id>'
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml mail-archive --target-workspace 'D:\path\to\mail-archive'
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml mail-migrate --apply --target-workspace 'D:\path\to\mail-archive' --expected-plan '<plan_id>'
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml mail-archive --target-workspace 'D:\path\to\mail-archive'
 ```
 
 来源与预演不符报 MIGRATION_PLAN_CHANGED；有阻断项报 MIGRATION_BLOCKED；源目标相同报 MIGRATION_TARGET。参数必须与预演相同，包括 source-workspace/principal/limit。分库读取不等于跨库事务，切换旧写入口前仍须静止写入并单独验收。
@@ -43,8 +43,8 @@ Message-ID、收发信息、原始 EML 哈希和 agent 分析内容绑定均检�
 端点漂移报 MAIL_ENDPOINT_CHANGED。已有尝试但无绑定的历史分析邮件报 MAIL_BINDING_REQUIRED；未尝试且缺主机的旧/新消息允许在显式首次 send 前初始化。更改配置后，先审阅再确认，两个命令均不发送：
 
 ```powershell
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml mail-binding-plan '<core_message_id>'
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml mail-bind '<core_message_id>' --expected-plan '<plan_id>'
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml mail-binding-plan '<core_message_id>'
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml mail-bind '<core_message_id>' --expected-plan '<plan_id>'
 ```
 
 计划包含正文摘要、状态、尝试次数及新旧端点，变化后旧 plan_id 失效。bind 保留 attempts、uncertain 与退避，不自动重试；sending 转为 uncertain。submitted/simulated 禁止重新绑定。更改绑定后仍需按原授权入口显式投递，取消授权随时有效。`mail-resolve` 记录人工确认，不能猜测 unknown 已送达。
@@ -54,8 +54,8 @@ legacy 新邮件仍由 `legacy ... send-mail` 投递，保留合成报告/过期
 历史旧 outbox 的 pending/retry 不能直接发送，先核对原始 EML、principal 和当前 SMTP 环境配置，再显式绑定：
 
 ```powershell
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml legacy-binding-plan '<old_outbox_id>' --principal owner
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml legacy-bind '<old_outbox_id>' --principal owner --expected-plan '<plan_id>'
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml legacy-binding-plan '<old_outbox_id>' --principal owner
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml legacy-bind '<old_outbox_id>' --principal owner --expected-plan '<plan_id>'
 ```
 
 这里使用 SMTP_HOST/PORT/MODE 的进程环境设置，而非分析邮件的 TOML 端点。绑定保留原始字节、Message-ID、旧 ID、报告关联、状态及尝试次数；原表不变，sending 变 uncertain。已完成/终止记录不能激活；旧 uncertain 绑定后仍为 uncertain。之后的端点变更使用 core_id 和 mail-binding-plan/mail-bind，附同一 principal。
@@ -67,9 +67,9 @@ legacy 新邮件仍由 `legacy ... send-mail` 投递，保留合成报告/过期
 匹配旧 endpoint-dependent key 的回执只读返回，sending 显示 uncertain。其他历史 marker 无法反推出收发地址/正文，因此默认报 MAIL_HISTORY_REVIEW_REQUIRED；修改端点不会绕过防重放。停止旧写入者后，管理员审阅 marker 快照并选择切换时间界限：
 
 ```powershell
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml mail-history-plan
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml mail-history-plan
 # 时间必须含时区、不在未来；替换为实际切换界限，不能用任意早期时间绕过旧预测隔离。
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml mail-history-ack --expected-plan '<plan_id>' --not-before '<ISO8601_cutover_time>'
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml mail-history-ack --expected-plan '<plan_id>' --not-before '<ISO8601_cutover_time>'
 ```
 
 ack 只记录审阅，不迁移或发送。仅 generated_at 不早于界限的新预测可进入新 MCP 队列；旧 marker 后续变化会使审阅失效。原预测时间缺失时不猜测，也不能证明跨外部系统 exactly-once。

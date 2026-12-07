@@ -3773,7 +3773,7 @@ window.KnowledgeUI = (() => {
     text(host, 'p', `排队 ${counts.pending || 0} · 处理中 ${counts.processing || 0} · 待审阅 ${counts.review || 0} · 失败 ${counts.failed || 0} · 已发布 ${counts.ready || 0}`, 'hint');
     if (!worker.online && data.waiting) {
       const note = document.createElement('p'); note.className = 'note warn';
-      note.textContent = `有 ${data.waiting} 份资料在排队，但没有进程在处理。在本机运行 uv run stock-predict-mailer knowledge-worker 常驻处理，或加 --once 处理完即退出。`;
+      note.textContent = `有 ${data.waiting} 份资料在排队，但没有进程在处理。在本机运行 uv run stock-research-workbench knowledge-worker 常驻处理，或加 --once 处理完即退出。`;
       host.append(note);
     }
     for (const item of data.attention || []) {
@@ -12522,7 +12522,7 @@ window.DesktopWorkbench = (() => {
   }
   function exportWorkflow() {
     const blob=new Blob([JSON.stringify(safeGraph(graph,true),null,2)],{type:'application/json'}), url=URL.createObjectURL(blob);
-    const link=document.createElement('a');link.href=url;link.download='stock-predict-mailer-workflow.json';link.click();URL.revokeObjectURL(url);
+    const link=document.createElement('a');link.href=url;link.download='stock-research-workbench-workflow.json';link.click();URL.revokeObjectURL(url);
     setMessage('工作流已导出');
   }
   async function importWorkflow(event) {

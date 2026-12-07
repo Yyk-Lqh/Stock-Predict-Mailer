@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 项目及 GitHub 仓库更名为 **Stock-Research-Workbench**，新增同名 CLI。已有脚本可继续使用旧命令，发行包、导入名和环境变量沿用原标识。
+
 ### 新增
 - 分析台新增「相对强弱名单」选择器：展开后读 `GET /api/relative`（`side=both&top=35`，只读），点选一只即回填标的、方向、模型版本、持有区间与有效期，并附带一条 `F-RS-01` 事实；`observed_at` 取点选时刻，避免 24 小时保鲜期把它判成过期。新增 `GET /api/relative/status`，只报告名单与预测缓存的存在性和落后情况。
 - 新增第四种插件用途 `exporter`（数据导出）与三个实现：`export_csv`、`export_jsonl`、`export_parquet`（后者声明 `requires=("pyarrow",)` 与 `extra="research"`）。新增 `legacy dataset-export <快照> --format csv|json|parquet --output <路径>`，按已声明的导出插件解析格式；列名与列序取自快照，导出器不得重命名、重排或改类型。

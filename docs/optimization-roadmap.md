@@ -32,7 +32,7 @@ D1 验收：新增 32 项与基础 wheel 32 项通过；完整 553 项中 552 �
 第四阶段拆为 A（持久化采集任务）和 B（MailCore 提取/迁移）。A 的范围与验证见[任务计划](crawler-jobs-plan.md)，使用见[Worker 手册](crawler-jobs.md)；B1 已实现内核、transport、只读预演和隔离归档接口，见[MailCore 阶段计划](mail-core-implementation.md)。B2 已统一新写入口并冻结端点，见[切换计划](mail-cutover-plan.md)，不自动发送或迁移历史邮件。
 
 - 保留 `mcp_server` 模块名及旧直接脚本启动方式，使用包内相对导入；发行包包含该模块。
-- `stock-predict-mailer-crawler` 启动 MCP，`stock-predict-mailer-crawler-verify` 执行临时数据验证；主应用无需 crawler 依赖。
+- `stock-research-workbench-crawler` 启动 MCP，`stock-research-workbench-crawler-verify` 执行临时数据验证；主应用无需 crawler 依赖。
 - 构造 FastMCP 时设置本机地址与端口，运行时只指定 transport。所有工具默认不访问外部服务，状态工具不导入采集依赖。
 - 采集依赖按工具延迟导入；缺失依赖返回明确的结构化错误。采集错误统一 JSON，避免调用方同时解析文本和 JSON。
 - 新数据默认位于工作目录的 `data/crawler`，可通过 `STOCK_PREDICT_MAILER_CRAWLER_WORKSPACE` 指定绝对目录；不向安装目录写入。旧 CSV/缓存不自动迁移，按文档显式复制。

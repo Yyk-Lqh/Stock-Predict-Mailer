@@ -5,13 +5,13 @@
 ## 使用
 
 ```powershell
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml doctor
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml doctor
 
 # 完全跳过套接字检查，指定另一个采集工作区：
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml doctor --skip-port-check --crawler-workspace 'D:\data\crawler'
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml doctor --skip-port-check --crawler-workspace 'D:\data\crawler'
 
 # 检查准备启动的新控制台实例是否能使用另一个端口：
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml doctor --port 8768
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml doctor --port 8768
 ```
 
 应用工作区来自 TOML；采集工作区优先使用 `--crawler-workspace`，否则沿用 `STOCK_PREDICT_MAILER_CRAWLER_WORKSPACE`，再否则使用**当前命令目录**下的 `data/crawler`，与现有采集入口一致。两个工作区可以不同。`--config` 放在子命令之前。

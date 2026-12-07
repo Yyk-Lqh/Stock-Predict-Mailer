@@ -4,7 +4,7 @@ English · [简体中文](#chinese)
 
 ## Our commitment
 
-Stock-Predict-Mailer welcomes people across backgrounds, identities, abilities, and levels of experience. Participants should be able to ask questions, contribute, and disagree without harassment or exposure of private information.
+Stock-Research-Workbench welcomes people across backgrounds, identities, abilities, and levels of experience. Participants should be able to ask questions, contribute, and disagree without harassment or exposure of private information.
 
 ## Expected conduct
 

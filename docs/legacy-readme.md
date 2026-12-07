@@ -1,4 +1,4 @@
-# Stock-Predict-Mailer
+# Stock-Research-Workbench · 历史研究流程
 
 > 历史归档：本文是 0.4 及更早版本 README 的原文。其中的命令名 `stock-mailer` 现已统一为
 > `stock-predict-mailer`，环境变量前缀 `SPM_` 已改为 `STOCK_PREDICT_MAILER_`（旧名仍可读取）。

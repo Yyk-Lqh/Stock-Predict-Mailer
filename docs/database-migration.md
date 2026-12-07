@@ -7,9 +7,9 @@
 先停止所有写入者，包括旧版本进程、训练脚本和外部导入工具。按[备份手册](workspace-backup.md)显式创建并验证当前完整工作区的加密备份，再生成结构计划和[就绪检查](migration-preflight.md)：
 
 ```powershell
-uv run stock-predict-mailer --config config/local.toml db plan --crawler-workspace data/crawler
-uv run stock-predict-mailer --config config/local.toml db preflight --crawler-workspace data/crawler --archive D:/backups/before.spmbak --expected-plan <结构plan_id>
-uv run stock-predict-mailer --config config/local.toml db migrate --store mail --crawler-workspace data/crawler --archive D:/backups/before.spmbak --expected-plan <结构plan_id> --expected-preflight <preflight_id>
+uv run stock-research-workbench --config config/local.toml db plan --crawler-workspace data/crawler
+uv run stock-research-workbench --config config/local.toml db preflight --crawler-workspace data/crawler --archive D:/backups/before.spmbak --expected-plan <结构plan_id>
+uv run stock-research-workbench --config config/local.toml db migrate --store mail --crawler-workspace data/crawler --archive D:/backups/before.spmbak --expected-plan <结构plan_id> --expected-preflight <preflight_id>
 ```
 
 参数中的配置、采集目录、端口、备份包及备份密钥引用必须与预检相同。可选 `--key-env` 指定备份密钥变量，`--port` 默认 8767。`--store` 必须且只能选择 mail/control/development/knowledge/legacy/crawler 之一；不支持 all，不初始化缺失库。

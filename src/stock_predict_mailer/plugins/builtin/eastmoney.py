@@ -15,6 +15,7 @@ import math
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+from ...naming import PROJECT_NAME
 from ..contract import declare
 
 SHANGHAI = timezone(timedelta(hours=8))
@@ -50,7 +51,7 @@ def _number(value, field, low=None, high=None):
 
 
 def _get(url, timeout):
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; Stock-Predict-Mailer/1)",
+    headers = {"User-Agent": f"Mozilla/5.0 (compatible; {PROJECT_NAME}/1)",
                "Accept": "*/*", "Referer": "https://quote.eastmoney.com/"}
     request = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(request, timeout=timeout) as response:

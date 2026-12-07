@@ -142,7 +142,7 @@
     },
     "knowledge.core": {
       "source": "stock_predict_mailer/private_knowledge/service.py",
-      "source_id": "ce27d1de9718de4f6929a971c9e49d7a8ef8f952a7bdeae3562480de3249cce5",
+      "source_id": "6d18b8b3378b1ed1ec2e0327555ce7a612018258ef356e0ce3fe0ebbf4cee840",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS owners (owner TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0, config BLOB);",
         "CREATE TABLE IF NOT EXISTS documents (\n                    id TEXT PRIMARY KEY, owner TEXT NOT NULL, logical TEXT NOT NULL, filename TEXT NOT NULL,\n                    hash TEXT NOT NULL, metadata TEXT NOT NULL, uploaded TEXT NOT NULL,\n                    status TEXT NOT NULL, step TEXT NOT NULL, error TEXT, parsed TEXT, draft TEXT,\n                    active INTEGER NOT NULL DEFAULT 0, UNIQUE(owner,logical,hash,metadata));",
@@ -218,7 +218,7 @@
     },
     "knowledge.workers": {
       "source": "stock_predict_mailer/private_knowledge/service.py",
-      "source_id": "ce27d1de9718de4f6929a971c9e49d7a8ef8f952a7bdeae3562480de3249cce5",
+      "source_id": "6d18b8b3378b1ed1ec2e0327555ce7a612018258ef356e0ce3fe0ebbf4cee840",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, host TEXT NOT NULL, pid INTEGER NOT NULL,\n                    started TEXT NOT NULL, beat TEXT NOT NULL, state TEXT NOT NULL, current TEXT,\n                    processed INTEGER NOT NULL DEFAULT 0);"
       ],
@@ -228,7 +228,7 @@
     },
     "knowledge.recall": {
       "source": "stock_predict_mailer/private_knowledge/service.py",
-      "source_id": "ce27d1de9718de4f6929a971c9e49d7a8ef8f952a7bdeae3562480de3249cce5",
+      "source_id": "6d18b8b3378b1ed1ec2e0327555ce7a612018258ef356e0ce3fe0ebbf4cee840",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS recall_history (id INTEGER PRIMARY KEY, owner TEXT NOT NULL,\n                    at TEXT NOT NULL, body BLOB NOT NULL);",
         "CREATE INDEX IF NOT EXISTS recall_owner ON recall_history(owner,id DESC);"
@@ -240,7 +240,7 @@
     },
     "knowledge.libraries": {
       "source": "stock_predict_mailer/private_knowledge/service.py",
-      "source_id": "ce27d1de9718de4f6929a971c9e49d7a8ef8f952a7bdeae3562480de3249cce5",
+      "source_id": "6d18b8b3378b1ed1ec2e0327555ce7a612018258ef356e0ce3fe0ebbf4cee840",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS libraries (\n                    id TEXT NOT NULL, parent TEXT NOT NULL, namespace TEXT NOT NULL UNIQUE,\n                    PRIMARY KEY(parent,id));"
       ],

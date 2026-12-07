@@ -67,6 +67,49 @@ class SearchGroupingTests(unittest.TestCase):
         self.assertEqual(self.kb.search(self.owner, '营收', preset='general')['aliases'], [])
         self.assertTrue(self.kb.search(self.owner, '营收', preset='stock')['aliases'])
 
+    def test_general_auto_requires_text_evidence_and_keeps_atomic_queries(self):
+        pdf_text = self.f.ready('文字资料.txt', '使用紧 急 回 滚方案。磷。'.encode())
+        code = self.f.ready('标识.txt', b'Manual for the plant ZX-42.')
+        self.f.ready('噪声.txt', '惊险但以往没回到原产线。'.encode())
+
+        def lexical(query):
+            return self.kb.search(self.owner, query, preset='general', retrieval='auto')['results']
+
+        self.assertEqual([item['document_id'] for item in lexical('紧急回滚')], [pdf_text])
+        self.assertEqual([item['document_id'] for item in lexical('磷')], [pdf_text])
+        self.assertEqual([item['document_id'] for item in lexical('ZX-42')], [code])
+        self.assertEqual(lexical('木星的轨道有多大？'), [])
+        self.assertEqual(lexical('What is the capital of Ecuador?'), [])
+        self.assertTrue(self.kb.search(self.owner, 'What is the capital of Ecuador?', preset='general', retrieval='lexical')['results'])
+
+    def test_general_auto_separates_a_known_company_from_the_topic(self):
+        focal = {**META, 'companies': ['松衡电子']}
+        issuer = self.f.ready('业务.txt', '新增封装产线后扩大生产规模。'.encode(), focal)
+        other = self.f.ready('派息.txt', '嘉禾纺织通过现金分红方案。'.encode(), {**META, 'companies': ['嘉禾纺织']})
+        kwargs = {'preset': 'general', 'retrieval': 'auto'}
+        values = self.kb.search(self.owner, '松衡电子的封装产线', **kwargs)
+        self.assertEqual([item['document_id'] for item in values['results']], [issuer])
+        self.assertTrue(any('松衡电子' in line for line in values['warnings']))
+        self.assertEqual(self.kb.search(self.owner, '松衡电子的现金分红', **kwargs)['results'], [])
+        comparison = self.kb.search(self.owner, '对比松衡电子和嘉禾纺织的现金分红', **kwargs)
+        self.assertIn(other, [item['document_id'] for item in comparison['results']])
+
+    def test_general_focus_cannot_come_from_out_of_scope_documents(self):
+        self.f.ready('业务.txt', '新建封装产线。'.encode(), {**META, 'companies': ['松衡电子']}, logical='私有/封装')
+        other = self.f.ready('派息.txt', '嘉禾纺织通过现金分红方案。'.encode(), logical='公开/派息')
+        result = self.kb.search(self.owner, '松衡电子的现金分红', domains=['公开'], preset='general', retrieval='auto')
+        self.assertEqual([item['document_id'] for item in result['results']], [other])
+        self.assertFalse(any('松衡电子' in line for line in result['warnings']))
+
+    def test_general_focus_checks_the_segment_in_multi_company_documents(self):
+        data = '松衡电子新建封装产线。\n嘉禾纺织实施现金分红。'.encode()
+        doc = self.f.ready('多家公司.txt', data, {**META, 'companies': ['松衡电子', '嘉禾纺织']})
+        options = {'preset': 'general'}
+        self.assertEqual(self.kb.search(self.owner, '松衡电子的现金分红', **options)['results'], [])
+        matches = self.kb.search(self.owner, '嘉禾纺织的现金分红', **options)['results']
+        self.assertEqual([item['document_id'] for item in matches], [doc])
+        self.assertIn('嘉禾纺织', matches[0]['text'])
+
     def test_general_formats_are_indexed_and_cite_original_positions(self):
         def find(query, file_format):
             return self.kb.search(self.owner, query, preset='general', document_format=file_format, retrieval='lexical')['results']

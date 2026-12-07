@@ -49,9 +49,17 @@
     fill($('knowledge-query'), 'RollbackSafety');
     $('knowledge-search').requestSubmit();
     const host = $('knowledge-results');
-    const result = await wait(() => host.querySelector('.kb-hit'), 'General source was not recalled');
-    if (host.querySelectorAll('.kb-hit').length !== 1 || !result.textContent.includes('操作手册.html')
-      || !result.textContent.includes('第 2 行')) throw Error('Format/topic filter or HTML source position is incorrect');
+    const result = await wait(() => [...host.querySelectorAll('.kb-hit')].find(node => node.textContent.includes('RollbackSafety')),
+      'General source was not recalled');
+    if (![...host.querySelectorAll('.kb-hit')].every(node => node.textContent.includes('操作手册.html'))
+      || !result.textContent.includes('第 2 行') || !result.textContent.includes('关键词第 1'))
+      throw Error('Scope, HTML source position, or keyword ranking is incorrect');
+    fill($('knowledge-query'), '海上救援快艇需要多少人员？');
+    $('knowledge-search').requestSubmit();
+    await wait(() => host.textContent.includes('没有匹配的片段'), 'An unrelated query returned an excerpt');
+    fill($('knowledge-query'), 'RollbackSafety');
+    $('knowledge-search').requestSubmit();
+    await wait(() => host.querySelector('.kb-hit')?.textContent.includes('RollbackSafety'), 'Exact term did not recover');
 
     const mock = await api('models', 'POST', {name: '通用知识问答 Mock', provider: 'mock'});
     await refresh();
@@ -68,7 +76,8 @@
     await wait(() => cite.getAttribute('aria-expanded') === 'true' && answer.textContent.includes('离线快照'),
       'Answer citation did not reveal original text');
     window.knowledgeGeneralQA = {state: 'passed', checks: [
-      'tagged HTML and TSV import', 'general and stock scene selection', 'type and topic scope', 'HTML location and cited mock answer'
+      'tagged HTML and TSV import', 'general and stock scene selection', 'type and topic scope',
+      'unrelated query returns no excerpts', 'keyword ranking, HTML location and cited mock answer'
     ]};
   })().catch(error => { window.knowledgeGeneralQA = {state: 'failed', error: error.message}; })
     .finally(() => { window.confirm = realConfirm; });

@@ -8,9 +8,13 @@ from cryptography.fernet import Fernet
 from stock_predict_mailer.control.store import Store
 from stock_predict_mailer.core import Config
 from stock_predict_mailer.knowledge_api import _available, _context, ingest_document, retrieve, revoke, validate_citations
+from stock_predict_mailer.private_knowledge.embedding import EmbeddingAdapter
 
 
 class KnowledgeFacadeTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(EmbeddingAdapter, "embed", side_effect=lambda cfg, texts: [[1.0, 0.0] for _ in texts]))
+
     def test_missing_master_key_does_not_create_a_development_vault(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

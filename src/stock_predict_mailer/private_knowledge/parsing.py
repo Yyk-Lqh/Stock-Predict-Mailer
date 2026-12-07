@@ -7,6 +7,7 @@ import json
 import re
 import unicodedata
 import zipfile
+from bisect import bisect_right
 from datetime import date
 from xml.etree import ElementTree as ET
 
@@ -19,6 +20,90 @@ PDF_CELL = re.compile(r"\s{2,}")
 PDF_SENTENCE = re.compile(r"[。！？；，、：]")
 PDF_NUMBER = re.compile(r"^[-\u2212+]?[\d,]*\.?\d+\s*(%|pct|PCT|个百分点|亿元|万元|元|Wh|GWh|MWh|吨|天|倍|股|户)?$")
 PDF_CELL_LIMIT = 24
+CONTACT = re.compile(r"https?://[^\s<>，。；、！？）]+|[\w.+-]+@[\w.-]+\.[a-z]{2,}", re.I)
+
+
+def valid_separator(value):
+    return isinstance(value, str) and len(value) <= 24 and all(char in "\n\t" or char.isprintable() for char in value)
+
+
+def segment_options(size, raw=None):
+    if type(size) is not int or not 400 <= size <= 4000:
+        raise ServiceError("INVALID_INPUT", "分段长度需要 400–4000 字符")
+    if raw is None:
+        return None
+    defaults = {"mode": "general", "separator": "", "overlap": min(160, size // 10),
+                "normalize_space": False, "remove_contacts": False, "parent_size": 3200,
+                "parent_separator": "\n\n"}
+    if not isinstance(raw, dict) or raw.keys() - defaults.keys():
+        raise ServiceError("INVALID_INPUT", "分段选项无效")
+    options = {**defaults, **raw}
+    if options["mode"] == "general":
+        options.update(parent_size=3200, parent_separator="\n\n")
+    if (options["mode"] not in ("general", "parent_child") or not valid_separator(options["separator"])
+            or not valid_separator(options["parent_separator"]) or type(options["overlap"]) is not int
+            or not 0 <= options["overlap"] <= min(400, size // 2)
+            or type(options["parent_size"]) is not int or not 400 <= options["parent_size"] <= 4000
+            or options["mode"] == "parent_child" and options["parent_size"] < size
+            or any(type(options[key]) is not bool for key in ("normalize_space", "remove_contacts"))):
+        raise ServiceError("INVALID_INPUT", "请检查分隔符、重叠长度与父块上限")
+    return None if options == defaults else options
+
+
+def segment_spans(text, size, separator, overlap):
+    start = 0
+    while start < len(text):
+        end = min(len(text), start + size)
+        if separator and end < len(text):
+            boundary = text.rfind(separator, start + max(overlap + 1, size // 2), end)
+            if boundary >= 0:
+                end = boundary + len(separator)
+        elif end < len(text):
+            boundary = max(text.rfind(mark, start + size // 2, end) for mark in ("。", "；", "\n", ". "))
+            if boundary >= 0:
+                end = boundary + 1
+        yield start, end
+        start = end if end == len(text) else max(start + 1, end - overlap)
+
+
+def segment_text(value, options):
+    value = unicodedata.normalize("NFC", value).replace("\x00", "")
+    if options and options["remove_contacts"]:
+        value = CONTACT.sub("", value)
+    if options and options["normalize_space"]:
+        value = re.sub(r"\s+", " ", value)
+    return value.strip()
+
+
+def parent_pieces(parsed):
+    """Join adjacent unstructured text while preserving individual source locations."""
+    group, previous_kind = [], None
+    for piece in parsed["pieces"]:
+        location = piece["location"]
+        kind = next(iter(location), None) if len(location) == 1 and not piece["fields"] else None
+        if kind not in ("line", "paragraph"):
+            kind = None
+        if group and (kind != previous_kind or location[kind] != group[-1]["location"][kind] + 1
+                      or piece.get("heading") != group[-1].get("heading") or piece["original"].lstrip().startswith("#")):
+            yield joined_pieces(group, previous_kind)
+            group = []
+        if kind:
+            group.append(piece)
+        else:
+            yield piece
+        previous_kind = kind
+    if group:
+        yield joined_pieces(group, previous_kind)
+
+
+def joined_pieces(pieces, kind):
+    separator = "\n" if kind == "line" else "\n\n"
+    locations, offset = [], 0
+    for piece in pieces:
+        locations.append((offset, piece["location"]))
+        offset += len(piece["original"]) + len(separator)
+    return {**pieces[0], "original": separator.join(piece["original"] for piece in pieces),
+            "source_locations": locations}
 
 
 def _pdf_cell(cell):
@@ -220,9 +305,11 @@ def parse(filename, raw):
     return {"pieces": pieces, "warnings": sorted(set(warnings))}
 
 
-def clean(parsed, chunk_size=1600):
+def clean(parsed, chunk_size=1600, segmentation=None):
     chunks, seen, heading = [], {}, ""
-    for piece in parsed["pieces"]:
+    parent_child = segmentation and segmentation["mode"] == "parent_child"
+    pieces = parent_pieces(parsed) if parent_child else parsed["pieces"]
+    for piece in pieces:
         original = piece["original"]
         # NFC preserves financial symbols and numeric units; no inferred values.
         text = unicodedata.normalize("NFC", original).replace("\x00", "").strip()
@@ -231,7 +318,7 @@ def clean(parsed, chunk_size=1600):
         if "heading" in piece:
             heading = piece["heading"]
         elif text.startswith("#"):
-            heading = text.lstrip("# ")[:240]
+            heading = text.split("\n", 1)[0].lstrip("# ")[:240]
         key = (text, json.dumps(piece["fields"], sort_keys=True, ensure_ascii=False), piece.get("heading", ""))
         if key in seen:
             for chunk in seen[key]:
@@ -240,15 +327,19 @@ def clean(parsed, chunk_size=1600):
         seen[key] = []
         if len(json.dumps(piece["fields"], ensure_ascii=False)) > 20000:
             raise ServiceError("REVIEW_REQUIRED", "单行表格内容过长，请先拆分字段并保留周期单位")
-        offset = 0
-        while offset < len(original):
-            end = min(len(original), offset + chunk_size)
-            if end < len(original):
-                boundary = max(original.rfind(mark, offset + chunk_size // 2, end) for mark in ("。", "；", "\n", ". "))
-                if boundary >= 0:
-                    end = boundary + 1
+        locations = piece.get("source_locations")
+        starts = [offset for offset, _ in locations] if locations else None
+        parents = segment_spans(original, segmentation["parent_size"], segmentation["parent_separator"], 0) if parent_child else [(0, len(original))]
+        spans = ((parent_start + start, parent_start + end, parent_start, parent_end)
+                 for parent_start, parent_end in parents
+                 for start, end in segment_spans(original[parent_start:parent_end], chunk_size,
+                     segmentation["separator"] if segmentation else "",
+                     segmentation["overlap"] if segmentation else min(160, chunk_size // 10)))
+        for offset, end, parent_start, parent_end in spans:
             excerpt = original[offset:end]
-            content = unicodedata.normalize("NFC", excerpt).replace("\x00", "").strip()
+            content = segment_text(excerpt, segmentation)
+            if segmentation and not content:
+                continue
             # Full structured fields accompany each table slice, retaining period/unit context.
             normalized = {}
             for field, value in piece["fields"].items():
@@ -270,7 +361,14 @@ def clean(parsed, chunk_size=1600):
             chunk = {"data_date": data_date, "text": content, "original": excerpt, "heading": heading, "normalized_fields": normalized,
                      "location": {**piece["location"], "extracted_text_offset": offset}, "fields": piece["fields"],
                      "occurrences": [piece["location"]]}
+            if starts:
+                first = offset + len(excerpt) - len(excerpt.lstrip())
+                source_offset, source = locations[bisect_right(starts, first) - 1]
+                chunk["location"] = {**source, "extracted_text_offset": first - source_offset}
+            if parent_child:
+                parent = segment_text(original[parent_start:parent_end], segmentation)
+                if parent != content:
+                    chunk["parent_context"] = parent
             chunks.append(chunk)
             seen[key].append(chunk)
-            offset = end if end == len(original) else max(offset + 1, end - min(160, chunk_size // 10))
     return {"chunks": chunks, "warnings": sorted(set(parsed["warnings"]))}

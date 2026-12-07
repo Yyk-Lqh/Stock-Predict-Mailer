@@ -25,6 +25,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.2
       - run: uv python install 3.11
       - run: uv sync --python 3.11 --locked
+      - name: Smoke test the installed wheel
+        run: uv run --locked python scripts/check_installed_wheel.py
       - run: uv run python -m unittest discover -s tests -p test_agent_service.py -v
       - run: uv run python -m unittest discover -s tests -p test_cli_encoding.py -v
       - run: uv run python -m unittest discover -s tests -p test_workflow_browser_runner.py -v

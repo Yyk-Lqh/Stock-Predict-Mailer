@@ -89,9 +89,9 @@ def live_mail_receipt(store, saved):
     return {**saved, "status": next(iter(states)) if len(states) == 1 else "partial", "deliveries": current}
 
 
-def make_server(root, port=8767, master_key=None, market=None):
+def make_server(root, port=8767, master_key=None, market=None, *, require_embeddings=False):
     store = Store(root, master_key)
-    engine = Orchestrator(store)
+    engine = Orchestrator(store, require_embeddings=require_embeddings)
     workflow_chat = WorkflowChat(engine)
     schedules = WorkflowSchedule(workflow_chat)
     webhooks = WorkflowWebhook(workflow_chat)
@@ -480,34 +480,50 @@ def make_server(root, port=8767, master_key=None, market=None):
                         return
                     if route in (["import", "segments"], ["import", "submit"]) and method == "POST":
                         raw = self.body()
-                        if route[-1] == "segments" and "text" in raw:
-                            filename, value, size = raw.get("filename"), raw["text"], raw.get("chunk_size")
-                            if (not isinstance(filename, str) or not filename.lower().endswith((".txt", ".md"))
-                                    or not isinstance(value, str) or not 1 <= len(value.encode()) <= MAX_CONTENT
-                                    or type(size) is not int or not 400 <= size <= 4000):
-                                raise ServiceError("INVALID_INPUT", "分段预览支持 512 KiB 以内的 TXT 或 Markdown")
-                            self.output(segment_preview(filename, value.encode(), size))
+                        if route[-1] == "segments" and ("text" in raw or "data" in raw):
+                            kb.library_owner(owner, library)
+                            filename, size = raw.get("filename"), raw.get("chunk_size")
+                            detailed = raw.get("detailed", False)
+                            if "text" in raw and "data" not in raw and isinstance(raw["text"], str):
+                                content, formats = raw["text"].encode(), (".txt", ".md")
+                            else:
+                                try:
+                                    content = base64.b64decode(raw.get("data"), validate=True)
+                                except (ValueError, TypeError, binascii.Error):
+                                    raise ServiceError("INVALID_INPUT", "需要有效的 base64 文件内容") from None
+                                formats = KNOWLEDGE_FORMATS
+                            if (not isinstance(filename, str) or len(filename) > 200 or not filename.lower().endswith(tuple(formats))
+                                    or "/" in filename or "\\" in filename or not 1 <= len(content) <= MAX_CONTENT
+                                    or type(detailed) is not bool):
+                                raise ServiceError("INVALID_INPUT", "可预览 512 KiB 以内的受支持文档")
+                            self.output(segment_preview(filename, content, size, raw.get("segmentation"), detailed=detailed))
                         else:
                             self.output(knowledge_sources.import_preview(owner, library, raw, segments=route[-1] == "segments"))
                         return
                     owner = kb.library_owner(owner, library)
                     if route == ["import", "options"] and method == "GET":
+                        index = kb.config(owner)
+                        profile = kb.profile(owner)
                         self.output({"formats": sorted(KNOWLEDGE_FORMATS), "max_file_bytes": 10 * 1024 * 1024,
                                      "max_files": 5, "chunk_size": 1600, "preview_max_bytes": MAX_CONTENT,
-                                     "pipeline": "rag", "cleaner": "none"})
+                                     "pipeline": "rag", "cleaner": "none", "index_state": index["index_state"],
+                                     "index_model": index["active_model"], "embedding_model": index["model"],
+                                     "embeddings_required": index["embeddings_required"], "retrieval": profile["retrieval"],
+                                     "top_k": profile["top_k"]})
                         return
                     if route == ["queue"] and method == "GET":
                         self.output(kb.queue(owner))
                     elif route == ["documents"] and method == "GET":
                         filters = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-                        if set(filters) - {"limit", "offset", "status"} or any(len(values) != 1 for values in filters.values()):
-                            raise ServiceError("INVALID_INPUT", "分页仅接受单个 limit、offset 与 status")
+                        if set(filters) - {"limit", "offset", "status", "q", "order"} or any(len(values) != 1 for values in filters.values()):
+                            raise ServiceError("INVALID_INPUT", "文档筛选参数无效或重复")
                         try:
                             limit = int(filters.get("limit", ["50"])[0])
                             offset = int(filters.get("offset", ["0"])[0])
                         except ValueError:
                             raise ServiceError("INVALID_INPUT", "分页参数须为整数") from None
-                        self.output(kb.catalog(owner, limit=limit, offset=offset, status=filters.get("status", [None])[0]))
+                        self.output(kb.catalog(owner, limit=limit, offset=offset, status=filters.get("status", [None])[0],
+                                               q=filters.get("q", [""])[0], order=filters.get("order", ["desc"])[0]))
                     elif route == ["documents"] and method == "POST":
                         data = self.body()
                         try:
@@ -515,7 +531,7 @@ def make_server(root, port=8767, master_key=None, market=None):
                         except (KeyError, TypeError, ValueError, binascii.Error):
                             raise ServiceError("INVALID_INPUT", "需要 base64 文件内容") from None
                         self.output(kb.upload(owner, data.get("filename"), raw, data.get("metadata"), data.get("logical"),
-                                              chunk_size=data.get("chunk_size", 1600)), 202)
+                                              chunk_size=data.get("chunk_size", 1600), segmentation=data.get("segmentation")), 202)
                     elif route == ["config"] and method in ("GET", "PUT"):
                         self.output(kb.config(owner, self.body() if method == "PUT" else None))
                     elif route == ["cleaner", "config"] and method == "GET":
@@ -560,7 +576,7 @@ def make_server(root, port=8767, master_key=None, market=None):
                     elif len(route) == 2 and route[0] == "citations" and method == "GET":
                         self.output(kb.citation(owner, route[1]))
                     elif len(route) >= 2 and route[0] == "documents":
-                        did = route[1]
+                        did = kb.resolve_document(owner, route[1])
                         if len(route) == 2 and method == "GET":
                             self.output(kb.document(owner, did, detail=True))
                         elif len(route) == 2 and method == "DELETE":
@@ -919,7 +935,7 @@ def make_server(root, port=8767, master_key=None, market=None):
 def serve(root, port=8767, *, runtime_id=None):
     config = {"port": port, "vault_mode": "production" if env("MASTER_KEY") else "development"}
     with Component(root, "console", config, instance=runtime_id) as component:
-        server = make_server(root, port)
+        server = make_server(root, port, require_embeddings=True)
         print(f"配置控制台：http://127.0.0.1:{server.server_port}（仅本机）", flush=True)
         if server.store.development_mode:
             print("开发模式：无需主密钥环境变量，使用独立开发配置库和自动生成的本机开发密钥。", flush=True)

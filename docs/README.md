@@ -32,6 +32,8 @@
 - [Cleaning design / 清洗设计](cleaning-model-plan.md)
 - [Conversation memory / 会话记忆](conversation-memory.md)
 - [Knowledge import and reports / 资料导入与报告](知识库与报告.md)
+- [知识库审计与切换](knowledge-cutover-audit.md)
+- [知识库迁移与回滚](knowledge-cutover-runbook.md)
 - [Sample ingestion / 试灌报告](试灌报告.md)
 - [Retrieval baseline / 语料扩容报告](语料扩容报告.md)
 

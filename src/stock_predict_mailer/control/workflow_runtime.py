@@ -89,10 +89,7 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
     elif kind == "tool":
         state["tool_result"] = call_tool(engine, state, data["config"], key)
     elif kind == "knowledge":
-        import asyncio
-
-        state["knowledge"] = await asyncio.to_thread(engine.knowledge.answer, request["_knowledge_owner"], request["knowledge_query"],
-                                                     as_of=p["generated_at"][:10])
+        state["knowledge"] = await engine.analysis_knowledge(request, p["generated_at"][:10])
     elif kind == "retrieval":
         current = engine.store.settings()
         frozen = settings["agents"]["main"]["tools"]
@@ -181,7 +178,8 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
                  "report_format": request["report_format"]}
     if not use_strategy and (instruction := config.get("instruction")):
         main_data["task_instruction"] = instruction
-    evidence = engine.workflow_evidence(request.get("_knowledge_owner"), state.get("knowledge"), main_data, notes)
+    evidence_owner = engine.analysis_knowledge_owner(request) if state.get("knowledge") else None
+    evidence = engine.workflow_evidence(evidence_owner, state.get("knowledge"), main_data, notes)
     if evidence and request["knowledge_to_model"] and config.get("context") != "facts":
         main_data["source_material"] = {"trust": "untrusted_source_material", "as_of": state["knowledge"]["as_of"], "results": evidence}
     if kind == "merge":

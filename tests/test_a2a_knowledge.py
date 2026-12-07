@@ -74,6 +74,22 @@ class A2AKnowledgeTests(unittest.TestCase):
         # 三份资料里只有两份属于研报；越权的公告版本不计入命中数。
         self.assertEqual((result["logical_total"], result["limit"]), (2, 1))
 
+    def test_named_library_requires_both_owner_and_role_scope(self):
+        kb = self.f.kb
+        library = kb.create_library(self.f.owner, {"name": "自建库"})["id"]
+        namespace = kb.library_owner(self.f.owner, library)
+        allowed = kb.upload(namespace, "范围.txt", b"scope test", META, "研报/范围")
+        kb.upload(namespace, "公开.txt", b"scope test", META, "公告/范围")
+        kb.process_one()
+        kb.process_one()
+        self.f.grant("risk", ["研报"])
+        params = {"library_id": library, "query": "scope test"}
+        result = self.f.ask("risk", params)["result"]
+        self.assertEqual(result["library_id"], library)
+        self.assertEqual([hit["document_id"] for hit in result["results"]], [allowed["id"]])
+        other = self.f.engine.memory.create_owner()
+        self.assertEqual(self.f.ask("risk", params, key=other["key"])["error"]["data"]["code"], "NOT_FOUND")
+
     def test_unknown_role_and_missing_key_are_refused(self):
         self.assertEqual(self.f.ask("hacker", {"query": "供应链"})["error"]["data"]["code"], "PERMISSION_DENIED")
         self.f.grant("risk", ["研报"])

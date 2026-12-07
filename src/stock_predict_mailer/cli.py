@@ -100,6 +100,9 @@ def main(argv=None):
     worker = sub.add_parser("knowledge-worker", help="独立 RAG 入库进程，负责解析、切分和发布知识库索引")
     worker.add_argument("--once", action="store_true", help="处理当前所有待导入资料后退出")
     worker.add_argument("--poll", type=float, default=2)
+    backfill = sub.add_parser("knowledge-backfill", help="检查旧资料向量覆盖，使用 --apply 补建本机索引")
+    backfill.add_argument("--apply", action="store_true", help="按已有本机模型配置补建向量")
+    backfill.add_argument("--development", action="store_true", help="工作区同时存在两个保险库时显式选择现有开发库")
     importer = sub.add_parser("knowledge-import", help="按目录或 CSV 清单批量导入知识资料")
     importer.add_argument("folder", type=Path, help="要导入的目录")
     importer.add_argument("--manifest", type=Path, help="CSV 清单，列为 %s" % MANIFEST_COLUMNS)
@@ -113,6 +116,10 @@ def main(argv=None):
     importer.add_argument("--shallow", action="store_true", help="只扫当前目录，不递归")
     importer.add_argument("--process", action="store_true", help="导入后立即处理队列")
     importer.add_argument("--quiet", action="store_true", help="不打印逐文件进度")
+    knowledge_migration = sub.add_parser("knowledge-migrate", help="预检查或导入旧库分段及历史引用")
+    knowledge_migration.add_argument("source", type=Path, help="历史 state.sqlite3 的停写副本")
+    knowledge_migration.add_argument("--principal", required=True, help="按旧 ACL 选择需要导入的身份")
+    knowledge_migration.add_argument("--expected-source", help="提供预检查 source_id 后写入目标知识库")
     evaluate = sub.add_parser("knowledge-eval", help="用标注用例集给检索打分；不通过返回 2")
     evaluate.add_argument("cases", type=Path, help="用例 JSON，形如 {\"cases\": [...]}；示例见 examples/knowledge-eval/cases.json")
     evaluate.add_argument("--principal", default="owner", help="读取身份；与控制台一致时用 KB_KEY 环境变量")
@@ -321,6 +328,21 @@ def main(argv=None):
         if args.command == "knowledge-worker":
             from .private_knowledge.worker import run
             return run(cfg["workspace"], once=args.once, poll=args.poll)
+        if args.command == "knowledge-backfill":
+            from .core import Config
+            from .knowledge_api import _knowledge, preview_workspace
+            try:
+                if args.apply:
+                    _, _, knowledge = _knowledge(Config(cfg["workspace"]), development=args.development)
+                    report = knowledge.backfill_embeddings(apply=True)
+                else:
+                    with preview_workspace(cfg["workspace"], development=args.development) as workspace:
+                        _, _, knowledge = _knowledge(Config(workspace))
+                        report = knowledge.backfill_embeddings()
+            except ValueError as error:
+                raise ServiceError("SECRET_CONFIG", str(error)) from None
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 2 if any(row["status"] in ("failed", "manual_remote_rebuild") for row in report["libraries"]) else 0
         if args.command == "console":
             from .control.server import serve
             serve(cfg["workspace"], args.port)
@@ -352,6 +374,12 @@ def main(argv=None):
                                        progress=not args.quiet, process=args.process)
             print(json.dumps(summary, ensure_ascii=False, indent=2))
             return 2 if summary.get("failed") else 0
+        if args.command == "knowledge-migrate":
+            from .private_knowledge.migration import run as migrate_knowledge
+            result = migrate_knowledge(cfg["workspace"], args.source, principal=args.principal,
+                                       expected_source=args.expected_source)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 2 if result["failed"] else 0
         if args.command == "knowledge-eval":
             from .private_knowledge.evaluation import run as evaluate_knowledge
             report = evaluate_knowledge(cfg["workspace"], args.cases, principal=args.principal, limit=args.limit,

@@ -304,6 +304,7 @@ window.Workbench = (() => {
           const scope = AnalysisMode.capture();
           window.KnowledgeUI.evidence(result.knowledge, {
             ...scope, knowledgeScope:value.metadata?.request?.knowledge_scope || scope.knowledgeScope,
+            knowledgeLibrary:value.metadata?.request?.knowledge_library,
           });
         }));
         host.append(action('刷新投递状态', async () => {

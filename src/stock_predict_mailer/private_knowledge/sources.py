@@ -4,14 +4,16 @@ import ipaddress
 import json
 import re
 import uuid
+import zipfile
 from datetime import timedelta
 from time import monotonic
 from urllib.parse import urlsplit
+from xml.etree.ElementTree import ParseError
 
 import httpx
 
 from ..agent_service.contracts import ServiceError, utcnow
-from .parsing import clean, parse
+from .parsing import clean, parse, segment_options
 
 PROVIDERS = {"notion": "Notion", "jina": "Jina Reader", "firecrawl": "Firecrawl", "watercrawl": "WaterCrawl"}
 AVAILABLE = ("notion", "jina")
@@ -20,9 +22,18 @@ MAX_CONTENT = 512 * 1024
 MAX_BATCH = 5
 
 
-def segment_preview(filename, content, size):
-    draft = clean(parse(filename, content), size)
-    return {"chunks": [item["text"] for item in draft["chunks"][:3]], "count": len(draft["chunks"])}
+def segment_preview(filename, content, size, segmentation=None, *, detailed=False):
+    options = segment_options(size, segmentation)
+    try:
+        draft = clean(parse(filename, content), size, options)
+    except (ValueError, KeyError, zipfile.BadZipFile, ParseError) as error:
+        raise ServiceError("PARSE_INVALID", "无法解析文件，请核对文件格式、内容和编码") from error
+    items = draft["chunks"][:12 if detailed else 3]
+    result = {"chunks": [item["text"] for item in items], "count": len(draft["chunks"])}
+    if detailed:
+        result.update(items=[{key: item[key] for key in ("text", "location", "parent_context") if key in item}
+                             for item in items], warnings=draft["warnings"])
+    return result
 
 
 def rich_text(parts):
@@ -316,13 +327,14 @@ class KnowledgeSources:
 
     def import_preview(self, owner, library, raw, *, segments=False):
         key, size = raw.get("id"), raw.get("chunk_size", 1600)
-        allowed = {"id", "chunk_size"} if segments else {"id", "chunk_size", "topics"}
-        if set(raw) - allowed or type(size) is not int or not 400 <= size <= 4000:
-            raise ServiceError("INVALID_INPUT", "导入选项无效，分段长度需要 400–4000 字符")
+        allowed = {"id", "chunk_size", "segmentation"} | ({"detailed"} if segments else {"topics"})
+        if set(raw) - allowed or type(raw.get("detailed", False)) is not bool:
+            raise ServiceError("INVALID_INPUT", "导入选项无效")
+        options = segment_options(size, raw.get("segmentation"))
         snapshot = self.accepted_preview(owner, library, key)
         content = ("# " + snapshot["title"] + "\n\n" + snapshot["body"]).encode()
         if segments:
-            return segment_preview("source.md", content, size)
+            return segment_preview("source.md", content, size, options, detailed=raw.get("detailed", False))
         scope = self.kb.library_owner(owner, library)
         origin = {key: value for key, value in snapshot.items() if key != "body"}
         identity = snapshot["provider"] + ":" + snapshot["source_id"]
@@ -330,4 +342,4 @@ class KnowledgeSources:
         return self.kb.upload(scope, filename, content,
                               {"source": PROVIDERS[snapshot["provider"]], "available_date": snapshot["fetched_at"][:10],
                                "topics": raw.get("topics", [])},
-                              identity, chunk_size=size, origin=origin)
+                              identity, chunk_size=size, origin=origin, segmentation=options)

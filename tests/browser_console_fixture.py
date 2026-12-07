@@ -184,6 +184,7 @@ def main():
     parser.add_argument("--workflow-trace-fixtures", action="store_true")
     parser.add_argument("--knowledge-source-fixtures", action="store_true")
     parser.add_argument("--knowledge-legacy-review", action="store_true")
+    parser.add_argument("--knowledge-embeddings", action="store_true", help="Require vectors and use the local Ollama model.")
     parser.add_argument("--workflow-knowledge-fixtures", action="store_true")
     parser.add_argument("--llm-schema-port", type=int, help="Serve a deterministic OpenAI-compatible schema draft on loopback.")
     parser.add_argument("--agent-provider-port", type=int, help="Serve local Agent model and read-only MCP fixtures.")
@@ -199,7 +200,8 @@ def main():
     stock_provider = None
     synthetic_stock = args.stock_fixture or args.stock_stream_fixture
     with tempfile.TemporaryDirectory(prefix="console-browser-") as folder:
-        server = make_server(Path(folder), args.port, Fernet.generate_key(), MarketFeed(fetchers=()))
+        server = make_server(Path(folder), args.port, Fernet.generate_key(), MarketFeed(fetchers=()),
+                             require_embeddings=args.knowledge_embeddings)
         if synthetic_stock:
             from unittest.mock import patch
 

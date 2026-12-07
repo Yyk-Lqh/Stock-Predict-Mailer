@@ -10,7 +10,7 @@ from ..naming import PROJECT_NAME
 from .models import request_json
 
 SESSION_COOKIE = "stock_predict_mailer_session"
-KNOWLEDGE_FIELDS = {"query", "as_of", "start_date", "stock_code", "entity", "limit"}
+KNOWLEDGE_FIELDS = {"query", "as_of", "start_date", "stock_code", "entity", "limit", "library_id"}
 
 
 def card(base_url, role="main"):
@@ -111,15 +111,17 @@ class A2AService:
 
     async def evidence(self, role, owner_key, params):
         if not isinstance(params, dict) or set(params) - KNOWLEDGE_FIELDS or not isinstance(params.get("query"), str):
-            raise ServiceError("INVALID_PARAMS", "knowledge/search 需要 query，可选 as_of/start_date/stock_code/entity/limit")
+            raise ServiceError("INVALID_PARAMS", "knowledge/search 需要 query，可选 library_id/as_of/start_date/stock_code/entity/limit")
         domains = self.knowledge_scope(role)
         if not owner_key:
             # bearer 令牌只证明「能调这个服务」，不携带资料身份；知识库按 owner 隔离。
             raise ServiceError("FORBIDDEN", "知识检索需要 X-Memory-Key；A2A bearer 令牌不含资料身份")
         owner = self.engine.memory.owner(owner_key)
-        filters = {key: value for key, value in params.items() if key != "query"}
-        found = await asyncio.to_thread(self.engine.knowledge.search, owner, params["query"], domains=domains, **filters)
-        return {**found, "role": role, "effect": "read"}
+        library = params.get("library_id", "default")
+        namespace = self.engine.knowledge.library_owner(owner, library)
+        filters = {key: value for key, value in params.items() if key not in ("query", "library_id")}
+        found = await asyncio.to_thread(self.engine.knowledge.search, namespace, params["query"], domains=domains, **filters)
+        return {**found, "library_id": library or "default", "role": role, "effect": "read"}
 
     async def dispatch(self, rpc, role="main", inline=None, owner_key=""):
         rid = rpc.get("id") if isinstance(rpc, dict) else None

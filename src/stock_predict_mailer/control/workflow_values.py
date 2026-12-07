@@ -1368,26 +1368,12 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         return compute(kind, cfg, source, budget, key)
     if kind == "extract":
         return await extract_fields(engine, cfg, source, request, values, settings, budget, spec, key)
-    if kind == "knowledge" and not ({"libraries", "retrieval", "score_threshold"} & cfg.keys()):
-        library = cfg.get("library", "default")
-        owner = engine.knowledge.library_owner(request["_knowledge_owner"], library)
-        filters = workflow_knowledge.filters_for(cfg, source)
-        as_of = cfg.get("as_of", utcnow().date().isoformat())
-        response = await asyncio.to_thread(engine.knowledge.answer, owner, source, limit=cfg["limit"],
-                                           as_of=as_of, **filters)
-        hits = [{**{field: item[field] for field in ("citation_id", "filename", "logical", "text", "document_id", "source_hash", "location", "metadata")
-                    if field in item}, "library_id": library, "source_version": item["document_id"]}
-                for item in response.get("results", [])]
-        profile = await asyncio.to_thread(engine.knowledge.profile, owner)
-        budget.check()
-        workflow_knowledge.emit_search(budget, key, as_of, filters, [
-            workflow_knowledge.library_receipt(library, profile, response),
-        ], hits, cfg)
-        return {"result": hits, "hits": hits}
     if kind in KNOWLEDGE_KINDS:
         libraries = knowledge_bindings(engine.knowledge, request["_knowledge_owner"], kind, cfg, key)
+        legacy = kind == "knowledge" and not ({"libraries", "retrieval", "score_threshold"} & cfg.keys())
         return await workflow_knowledge.retrieve(engine.knowledge, libraries, source, cfg,
-                                                 cfg.get("as_of", utcnow().date().isoformat()), budget, key)
+                                                 cfg.get("as_of", utcnow().date().isoformat()), budget, key,
+                                                 legacy_output=legacy)
     if kind == "document":
         many = cfg.get("mode") == "list"
         if not matches_type(source, "file_list" if many else "file"):

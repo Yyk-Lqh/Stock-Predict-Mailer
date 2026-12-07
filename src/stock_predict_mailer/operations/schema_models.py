@@ -78,15 +78,12 @@ def execute_group(con, group, additions=None):
 
 
 @lru_cache(maxsize=128)
-def model(group_name, additions=None, *, include_runtime_indexes=False):
+def model(group_name, additions=None):
     group = catalogue()["groups"][group_name]
     con = sqlite3.connect(":memory:")
     try:
         con.execute("PRAGMA trusted_schema=OFF")
         execute_group(con, group, additions)
-        if include_runtime_indexes:
-            for statement in group.get("runtime_indexes", []):
-                con.execute(statement)
         return shape(con)
     except sqlite3.Error:
         raise ServiceError("SCHEMA_ENGINE", "当前 SQLite 不能构建所需结构模型") from None
@@ -110,24 +107,15 @@ def classify(con, family):
         record["issues"].append({"code": "FOREIGN_APPLICATION_ID"})
     definition = catalogue()["stores"][family]
     known_keys = set()
-    runtime_models = {}
     for name in definition["groups"]:
-        target = model(name)
-        group = catalogue()["groups"][name]
-        if group.get("runtime_indexes"):
-            indexed = model(name, include_runtime_indexes=True)
-            runtime_models[name] = {k: indexed[k] for k in indexed.keys() - target.keys()}
-            known_keys.update(runtime_models[name])
-        known_keys.update(target)
+        known_keys.update(model(name))
     unknown = set(source) - known_keys
     if unknown:
         record["issues"].append({"code": "UNKNOWN_SCHEMA_OBJECTS", "count": len(unknown), "objects_id": identity(sorted(unknown))})
     for name in definition["groups"]:
         group = catalogue()["groups"][name]
         target = model(name)
-        # Optional indexes are created by the service after schema migration. Validate those already present.
-        runtime_present = {k: v for k, v in runtime_models.get(name, {}).items() if k in source}
-        present = {k: v for k, v in source.items() if k in target or k in runtime_present}
+        present = {k: v for k, v in source.items() if k in target}
         feature = {"name": name, "target_revision": group["target_revision"], "inferred_revision": None, "state": "not_initialized"}
         record["features"].append(feature)
         if not present:
@@ -144,10 +132,13 @@ def classify(con, family):
             continue
         present_adds, missing_adds = [], []
         for addition in group["additions"]:
-            table = source.get("table:" + addition["table"])
-            names = {c["name"] for c in table["columns"]} if table else set()
-            (present_adds if addition["column"] in names else missing_adds).append(addition["id"])
-        expected_old = {**model(name, tuple(present_adds)), **runtime_present}
+            if "object" in addition:
+                exists = addition["object"] in source
+            else:
+                table = source.get("table:" + addition["table"])
+                exists = bool(table and any(c["name"] == addition["column"] for c in table["columns"]))
+            (present_adds if exists else missing_adds).append(addition["id"])
+        expected_old = model(name, tuple(present_adds))
         if present != expected_old:
             feature["state"] = "unknown"
             missing = len(set(expected_old) - set(present))
@@ -165,7 +156,10 @@ def classify(con, family):
                 record["operations"].append({"id": addition["id"], "feature": name, "statements": [addition["sql"], *addition["data_sql"]],
                     "data_effect": addition["data_effect"], "requires_permission_review": bool(addition["data_sql"])})
     if registered and record["operations"]:
-        record["issues"].append({"code": "REGISTERED_SCHEMA_INCOMPLETE"})
+        allowed = {addition["id"] for name in definition["groups"]
+                   for addition in catalogue()["groups"][name]["additions"] if addition.get("registered_upgrade")}
+        if any(operation["id"] not in allowed for operation in record["operations"]):
+            record["issues"].append({"code": "REGISTERED_SCHEMA_INCOMPLETE"})
     if record["issues"]:
         record["state"], record["operations"] = "blocked", []
     else:

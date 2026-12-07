@@ -1,10 +1,12 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from stock_predict_mailer.core import Config
 from stock_predict_mailer.data import demo_csv, import_csv
 from stock_predict_mailer.knowledge_api import ingest_document, revoke
+from stock_predict_mailer.private_knowledge.embedding import EmbeddingAdapter
 from stock_predict_mailer.report import build_report, load_report
 from stock_predict_mailer.research import experiment
 
@@ -23,6 +25,7 @@ class ReportTests(unittest.TestCase):
             self.assertNotIn("合成数据演示，不可用于投资决策".encode(), body)
 
     def test_escaped_report_citations_and_revocation(self):
+        self.enterContext(patch.object(EmbeddingAdapter, "embed", side_effect=lambda _cfg, texts: [[1.0, 0.0] for _ in texts]))
         with tempfile.TemporaryDirectory() as folder:
             cfg = Config(Path(folder) / "state")
             document = Path(folder) / "note.md"

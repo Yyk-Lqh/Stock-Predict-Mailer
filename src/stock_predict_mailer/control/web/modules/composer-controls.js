@@ -62,7 +62,7 @@ window.ComposerControls = (() => {
     search.type='search';search.placeholder='搜索连接器';search.setAttribute('aria-label',search.placeholder);
     const list=document.createElement('div');list.className='composer-connector-list';
     const entries=[
-      ['知识库',window.KnowledgeUI.taskScope()==='private'?'旧版私有资料':'本机资料',()=>{
+      ['知识库',window.KnowledgeUI.taskScope()==='private'?'当前私有空间':'本机工作区',()=>{
         close();AnalysisInput.open('input');
         const query=$('task-knowledge-query');query.closest('details').open=true;query.focus();
       }],
@@ -123,8 +123,7 @@ window.ComposerControls = (() => {
       ['files','添加资料',host=>{
         files(host);
         row('上传知识资料',()=>{
-          close();showView('knowledge');document.querySelector('[data-kb-tab="documents"]').click();
-          $('knowledge-file').closest('details').open=true;
+          close();showView('knowledge');window.KnowledgeUI.add();
         },false,host);
       }],
       ['mode','分析模式',host=>fieldChoices(host,'task-complexity')],

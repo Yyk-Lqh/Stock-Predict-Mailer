@@ -271,7 +271,7 @@ class KnowledgeTests(unittest.TestCase):
             self.assertEqual(self.kb.process_one()['status'], 'ready')
         self.kb.upload(self.owner, 'b.txt', b'Another risk', META)
         with patch.dict('os.environ', {'STOCK_PREDICT_MAILER_MASTER_KEY': self.f.key.decode()}):
-            self.assertEqual(run(self.f.root, once=True), 0)
+            self.assertEqual(run(self.f.root, once=True, require_embeddings=False), 0)
         self.assertEqual(len(self.kb.listing(self.owner)), 2)
         from stock_predict_mailer.core import Config
         from stock_predict_mailer.delivery import process_lock

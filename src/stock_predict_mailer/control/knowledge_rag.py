@@ -14,6 +14,7 @@ SYSTEM = (
 
 def evidence_for(results, limit):
     evidence, references = {}, {}
+    parents = {}
     for hit in results:
         label = f"S{len(evidence) + 1}"
         source = {key: hit[key] for key in ("filename", "text", "location", "warnings")}
@@ -24,8 +25,15 @@ def evidence_for(results, limit):
         if len(json.dumps(candidate, ensure_ascii=False).encode()) <= limit:
             evidence = candidate
             references[label] = hit["citation_id"]
+            if hit.get("parent_context"):
+                parents[label] = hit["parent_context"]
         if len(evidence) == 8:
             break
+    for label, parent in parents.items():
+        source = evidence[label]
+        source["parent_context"] = parent
+        if len(json.dumps(evidence, ensure_ascii=False).encode()) > limit:
+            del source["parent_context"]
     return evidence, references
 
 

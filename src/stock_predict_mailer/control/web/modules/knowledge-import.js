@@ -37,8 +37,8 @@ window.KnowledgeImport = (() => {
     if(context.workspace!==AnalysisMode.workspaceId())return;
     const {source,tool,jobs,target,library,name,description}=draft;
     const plain=Object.fromEntries(Object.entries(jobs).map(([key,value])=>{
-      const {step,items,selected,size,custom,query,addresses,topicTags,history=[]}=value;
-      return [key,{source:key,step,selected,size,custom,query,addresses,topicTags,
+      const {step,items,selected,size,query,addresses,topicTags,segmentation,previewKey,history=[]}=value;
+      return [key,{source:key,step,selected,size,query,addresses,topicTags,segmentation,previewKey,
         items:items.map(({file,segments,pollError,...item})=>item),
         history:history.map(({pollError,...item})=>item)}];
     }));
@@ -94,7 +94,11 @@ window.KnowledgeImport = (() => {
           draft.connections=Object.fromEntries(connections.value.items.map(item=>[item.id,item]));
           draft.connectionError='';
         }else draft.connectionError=connections.reason.message;
-        if(visible(draft)&&!current(draft).configuring)render();
+        if (visible(draft) && !current(draft).configuring) {
+          const index = host.querySelector('.knowledge-segment-index');
+          if (current(draft).step === 2 && index) renderIndexStatus(index, draft);
+          else render();
+        }
       }).finally(()=>{draft.reading=null;});
     return draft.reading;
   }
@@ -138,65 +142,220 @@ window.KnowledgeImport = (() => {
   function choose(draft,source){
     draft.source=source;persist(draft);render();schedule();
   }
-  function settingsPanel(draft,entry,main){
-    if(draft.settingsError){
-      text(main,'p','暂未读取目标库设置 · '+draft.settingsError,'error-text');
-      main.append(button('重试读取设置',()=>settings(draft)));
+  function renderIndexStatus(index, draft) {
+    index.replaceChildren();
+    const ready = draft.rules?.index_state === 'ready';
+    const name = {ready:'关键词与向量', disabled:'关键词', unbuilt:'向量索引待建立',
+      config_changed:'向量配置待重建'}[draft.rules?.index_state];
+    if (name) {
+      const policy = draft.rules.retrieval === 'lexical' ? '关键词检索'
+        : ready || draft.rules.embeddings_required ? '自动混合检索' : '自动使用关键词';
+      text(index, 'p', [name, draft.rules.embedding_model, policy, 'Top K ' + draft.rules.top_k].filter(Boolean).join(' · '));
+      text(index, 'p', draft.rules.embeddings_required ? '每个分段完成向量化后才发布。索引由知识库设置管理。'
+        : '索引和默认召回参数由知识库设置管理。', 'hint');
+    } else text(index, 'p', draft.settingsError || '正在读取知识库设置…', 'hint');
+    if (draft.settingsError) index.append(button('重试读取设置', () => settings(draft)));
+  }
+  function settingsPanel(draft, entry, main) {
+    const layout = mk('div', 'knowledge-segment-layout'); main.append(layout);
+    const form = mk('form', 'knowledge-segment-form'), side = mk('section', 'knowledge-segment-preview');
+    form.id = 'knowledge-segment-form';
+    side.setAttribute('aria-label', '分段预览'); layout.append(form, side);
+    const defaultsForSize = size => ({mode:'general', separator:'', overlap:Math.min(160, Math.floor(size / 10)),
+      normalize_space:false, remove_contacts:false, parent_size:3200, parent_separator:'\n\n'});
+
+    const group = (legend, hint) => {
+      const box = mk('fieldset', 'knowledge-segment-group'); form.append(box);
+      text(box, 'legend', legend);
+      if (hint) text(box, 'p', hint, 'hint');
+      return box;
+    };
+    const split = group('分段规则', '保留文件的来源定位。结构化表格按原有行和字段处理。');
+    const modes = mk('div', 'knowledge-segment-modes'); split.append(modes);
+    const modeOptions = [['general','通用分段','按结构和长度切分，直接检索分段。'],
+      ['parent_child','父子分段','检索子块，展开父块阅读上下文。']];
+    for (const [value, title, help] of modeOptions) {
+      const card = mk('label', 'knowledge-segment-mode'); modes.append(card);
+      const radio = mk('input'); radio.type = 'radio'; radio.name = 'segment-mode'; radio.value = value;
+      card.append(radio);
+      const caption = text(card, 'span', '');
+      text(caption, 'strong', title); text(caption, 'small', help);
     }
-    text(main,'p',`RAG 入库 · 默认每段最多 ${draft.rules?.chunk_size||1600} 字符`,'hint');
-    const size=mk('input');size.type='number';size.min='400';size.max='4000';size.step='1';size.value=entry.size;
-    label(main,'本次最大分段长度（字符）',size);
-    size.oninput=()=>{entry.size=Number(size.value);persist(draft);};
-    const topics=mk('input');topics.value=entry.topicTags||'';topics.maxLength=1000;
-    topics.placeholder='例如：课程、项目手册';
-    label(main,'主题标签（可选，逗号分隔）',topics);
-    topics.oninput=()=>{entry.topicTags=topics.value;persist(draft);};
-    listItems(draft,entry,main);
-    const smallText=item=>item.file&&/\.(txt|md)$/i.test(item.name)&&item.file.size<=(draft.rules?.preview_max_bytes||512*1024);
-    const first=entry.items.find(item=>item.status==='candidate'&&(item.preview||smallText(item)));
-    if(!first&&entry.source==='upload')text(main,'p','提交前可预览 512 KiB 以内的 TXT 和 Markdown，其余格式在处理后查看分段。','hint');
-    if(first){
-      main.append(button('查看分段预览',async()=>{
-        if(!size.reportValidity())return;
-        const selectedSize=entry.size;
-        try{
-          let request={id:first.preview};
-          if(!first.preview){
-            let value;
-            try{value=new TextDecoder('utf-8',{fatal:true}).decode(await first.file.arrayBuffer());}
-            catch(_){throw Error('文件无法按 UTF-8 解码，请检查编码。');}
-            request={filename:first.name,text:value};
+    const parent = mk('div', 'knowledge-segment-fields'); split.append(parent);
+    const children = mk('div', 'knowledge-segment-fields'); split.append(children);
+    const limit = (host, title, min, max) => {
+      const field = mk('input'); field.type = 'number'; field.min = min; field.max = max; field.required = true;
+      return label(host, title, field);
+    };
+    const separatorOptions = mk('datalist'); separatorOptions.id = 'knowledge-separators';
+    form.append(separatorOptions);
+    for (const [value, caption] of [['\\n','换行'],['\\n\\n','空行'],['。','句号'],['；','分号']])
+      separatorOptions.append(new Option(caption, value));
+    const separator = (host, title) => {
+      const field = mk('input'); field.maxLength = 48;
+      field.setAttribute('list', separatorOptions.id);
+      field.placeholder = '留空自动 · \\n 表示换行';
+      return label(host, title, field);
+    };
+    const decodeSeparator = field => field.value.replaceAll('\\n','\n').replaceAll('\\t','\t');
+    const encodeSeparator = value => value.replaceAll('\n','\\n').replaceAll('\t','\\t');
+    const parentSeparator = separator(parent, '父块分隔符');
+    const parentSize = limit(parent, '父块最大长度（字符）', 400, 4000);
+    const childSeparator = separator(children, '分段分隔符');
+    const size = limit(children, '分段最大长度（字符）', 400, 4000);
+    const overlap = limit(children, '相邻分段重叠（字符）', 0, 400);
+    const cleaning = group('文本清洗');
+    const check = title => {
+      const input = mk('input'); input.type = 'checkbox';
+      const field = text(cleaning, 'label', '', 'check');
+      field.append(input, document.createTextNode(title));
+      return input;
+    };
+    const whitespace = check('将连续空白折叠为单个空格');
+    const contacts = check('从检索文本移除网址和电子邮件地址');
+    const tagsBox = group('主题标签', '标签随本批资料保存，可在召回测试中筛选。');
+    const topics = mk('input'); topics.maxLength = 1000; topics.placeholder = '例如：财报、供应链';
+    label(tagsBox, '主题标签（可选，逗号分隔）', topics);
+    const tagList = text(tagsBox, 'p', '', 'knowledge-segment-tags hint');
+    const index = mk('div', 'knowledge-segment-index');
+    group('目标知识库检索').append(index); renderIndexStatus(index, draft);
+
+    text(side, 'h3', '分段预览');
+    const fileSelect = mk('select'); label(side, '预览来源', fileSelect);
+    const candidates = entry.items.filter(item => item.status === 'candidate');
+    for (const item of candidates) fileSelect.add(new Option(item.name, item.key));
+    fileSelect.value = candidates.some(item => item.key === entry.previewKey) ? entry.previewKey : candidates[0]?.key || '';
+    fileSelect.disabled = candidates.length < 2;
+    const status = text(side, 'p', '', 'hint'); status.setAttribute('role', 'status');
+    const result = mk('div', 'knowledge-segment-results'); side.append(result);
+    if (entry.items.some(item => item.status !== 'candidate')) {
+      const issues = mk('details'); side.append(issues);
+      text(issues, 'summary', '查看其他资料状态');
+      listItems(draft, entry, issues, entry.items.filter(item => item.status !== 'candidate'));
+    }
+
+    const actions = mk('div','actions knowledge-segment-actions'); layout.append(actions);
+    const back = button('返回数据源', () => { entry.step = 1; refreshView(draft, entry); });
+    const previewButton = button('查看分段预览', renderPreview);
+    const reset = button('重置分段规则', () => {
+      entry.size = draft.rules?.chunk_size || 1600;
+      entry.segmentation = null;
+      loadFields(); invalidate();
+    });
+    const start = mk('button', 'btn primary'); start.type = 'submit'; start.textContent = '开始导入';
+    start.setAttribute('form', form.id);
+    actions.append(back, reset, previewButton, start);
+    start.disabled = candidates.length === 0;
+
+    let revision = 0;
+    const selected = () => candidates.find(item => item.key === fileSelect.value);
+    const available = item => item?.preview || item?.file?.size <= (draft.rules?.preview_max_bytes || 512 * 1024);
+    function loadFields() {
+      const value = {...defaultsForSize(entry.size), ...entry.segmentation};
+      form.elements['segment-mode'].value = value.mode;
+      size.value = entry.size; overlap.value = value.overlap; childSeparator.value = encodeSeparator(value.separator);
+      parentSize.value = value.parent_size; parentSeparator.value = encodeSeparator(value.parent_separator);
+      whitespace.checked = value.normalize_space; contacts.checked = value.remove_contacts;
+      topics.value = entry.topicTags || '';
+      parent.hidden = value.mode !== 'parent_child'; parentSize.disabled = parentSeparator.disabled = parent.hidden;
+      setBounds();
+      updateTags();
+    }
+    function updateTags() { tagList.textContent = topicTags(topics.value).join(' · '); }
+    function setBounds() {
+      overlap.max = Math.min(400, Math.floor(size.valueAsNumber / 2) || 0);
+      parentSize.min = Math.max(400, size.valueAsNumber || 0);
+    }
+    function captureRules() {
+      const mode = form.elements['segment-mode'].value;
+      parent.hidden = mode !== 'parent_child'; parentSize.disabled = parentSeparator.disabled = parent.hidden;
+      setBounds();
+      const boundary = decodeSeparator(childSeparator), parentBoundary = decodeSeparator(parentSeparator);
+      childSeparator.setCustomValidity([...boundary].length > 24 ? '分隔符最多 24 个字符' : '');
+      parentSeparator.setCustomValidity([...parentBoundary].length > 24 ? '分隔符最多 24 个字符' : '');
+      entry.size = size.valueAsNumber || '';
+      entry.segmentation = {mode, separator:boundary, overlap:overlap.valueAsNumber,
+        parent_size:parentSize.valueAsNumber || 3200, parent_separator:parentBoundary,
+        normalize_space:whitespace.checked, remove_contacts:contacts.checked};
+      entry.topicTags = topics.value;
+      updateTags();
+    }
+    function invalidate() {
+      revision++; result.replaceChildren();
+      previewButton.disabled = !available(selected());
+      status.textContent = !selected() ? '暂无可预览的资料。' : previewButton.disabled
+        ? '此文件超过 512 KiB，入库后可查看实际分段。' : '选择「查看分段预览」试跑当前规则。';
+      persist(draft);
+    }
+    form.oninput = event => {
+      captureRules();
+      if (event.target === topics) persist(draft);
+      else invalidate();
+    };
+    fileSelect.onchange = () => { entry.previewKey = fileSelect.value; invalidate(); };
+    form.onsubmit = event => {
+      event.preventDefault();
+      captureRules(); submit(draft, entry);
+    };
+
+    async function renderPreview() {
+      if (!form.reportValidity()) return;
+      const item = selected(), request = ++revision;
+      const options = {chunk_size:entry.size, segmentation:entry.segmentation, detailed:true};
+      previewButton.disabled = true; status.textContent = '正在解析并切分…'; result.replaceChildren();
+      if (matchMedia('(max-width: 900px)').matches) side.scrollIntoView({block:'start'});
+      const currentRequest = () => request === revision && form.isConnected && same(draft, entry) && entry.step === 2;
+      try {
+        const body = item.preview ? {id:item.preview} : {filename:item.name, data:await fileData(item.file)};
+        const library = draft.target || (item.preview ? draft.library : 'default');
+        const data = await call(draft, 'import/segments', 'POST', {...body, ...options}, library);
+        if (!currentRequest()) return;
+        status.textContent = data.count ? '共 ' + data.count + ' 段' + (data.items.length < data.count
+          ? ' · 显示前 ' + data.items.length + ' 段' : '') : '当前规则未生成可索引的分段。';
+        for (const [index, chunk] of data.items.entries()) {
+          const card = mk('article','knowledge-segment-result'); result.append(card);
+          text(card,'strong','分段 ' + (index + 1) + ' · ' + [...chunk.text].length + ' 字符');
+          text(card,'small',KnowledgeUI.sourceLocation(chunk.location),'hint');
+          text(card,'p',chunk.text,'source-text');
+          if (chunk.parent_context) {
+            const detail = text(card,'details','');
+            text(detail,'summary','父块上下文'); text(detail,'p',chunk.parent_context,'source-text');
           }
-          const segments=await call(draft,'import/segments','POST',{...request,chunk_size:selectedSize},draft.target||draft.library);
-          if(selectedSize===entry.size&&same(draft,entry)&&entry.step===2){first.segments=segments;render();}
-        }catch(error){message(draft,entry,error.message);}
-      }));
-      for(const item of entry.items.filter(item=>item.segments)){
-        text(main,'h3',item.name+' · '+item.segments.count+' 段');
-        for(const chunk of item.segments.chunks)text(main,'p',chunk,'source-excerpt source-text');
+        }
+        for (const warning of data.warnings) text(result,'p',warning,'hint');
+      } catch (error) {
+        if (currentRequest()) status.textContent = error.message + '。可更改规则后重试。';
+      } finally {
+        if (currentRequest()) previewButton.disabled = false;
       }
     }
-    const actions=mk('div','actions');main.append(actions);
-    actions.append(button('返回数据源',()=>{entry.step=1;refreshView(draft,entry);}),
-      button('开始导入',()=>{if(size.reportValidity())submit(draft,entry);},true));
+    loadFields(); invalidate();
   }
+  async function fileData(file) {
+    let data = '';
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    for (let offset = 0; offset < bytes.length; offset += 8192)
+      data += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    return btoa(data);
+  }
+  const topicTags = value => [...new Set(value.split(/[，,、]/).map(tag => tag.trim()).filter(Boolean))];
+
   function filesPanel(draft,entry,main){
     const rules=draft.rules||defaults;
     const file=mk('input');file.type='file';file.accept=rules.formats.join(',');file.multiple=true;
     file.hidden=true;file.id='knowledge-create-file';
     const drop=mk('div','knowledge-dropzone');main.append(drop);
-    const check=mk('input');check.type='checkbox';check.checked=Boolean(entry.custom);
-    const option=text(main,'label','','check knowledge-import-custom');
-    option.append(check,document.createTextNode('自定义分段与主题标签'));
-    check.onchange=()=>{entry.custom=check.checked;persist(draft);};
     drop.append(button('选择文件',()=>file.click(),true,'knowledge-upload-from-create'),file);
     text(drop,'p',`也可拖放文件。支持 ${rules.formats.join('、')}，每次最多 ${rules.max_files} 个，每个不超过 ${rules.max_file_bytes/1024/1024} MiB。`,'hint');
+    text(drop,'p','选择文件后先核对分段与标签，点击「开始导入」才会提交。','hint');
     file.onchange=()=>selectFiles(draft,entry,[...file.files]);
     for(const event of ['dragover','dragleave','drop'])drop.addEventListener(event,value=>{
       value.preventDefault();drop.classList.toggle('is-dragging',event==='dragover');
       if(event==='drop')selectFiles(draft,entry,[...value.dataTransfer.files]);
     });
     if(entry.items.length)listItems(draft,entry,main);
+    if(entry.items.some(item=>item.status==='candidate'))
+      main.append(button('继续分段与标签',()=>{entry.step=2;refreshView(draft,entry);},true));
     if(entry.items.some(item=>item.doc))
       main.append(button('查看处理结果',()=>{entry.step=3;refreshView(draft,entry);schedule();}));
   }
@@ -214,11 +373,10 @@ window.KnowledgeImport = (() => {
     });
     keepPrevious(entry);
     entry.items=items;
-    if(!entry.custom)entry.size=rules.chunk_size;
+    entry.previewKey = '';
     entry.message=files.length>rules.max_files?`本批只接收前 ${rules.max_files} 个文件，请另开一批处理其余文件。`:'';
-    entry.step=entry.custom?2:3;
+    entry.step=items.some(item=>item.status==='candidate')?2:1;
     refreshView(draft,entry);
-    if(!entry.custom)submit(draft,entry);
   }
   function connectionPanel(draft,entry,main){
     const connection=draft.connections?.[entry.source];
@@ -355,8 +513,7 @@ window.KnowledgeImport = (() => {
     if(entry.busy)return;
     const candidates=one?[one]:entry.items.filter(item=>item.status==='candidate');
     if(!candidates.length){message(draft,entry,'请先选择可导入的资料。');return;}
-    const tags=[...new Set((entry.custom||entry.source!=='upload'?(entry.topicTags||''):'')
-      .split(/[，,、]/).map(value=>value.trim()).filter(Boolean))];
+    const tags=topicTags(entry.topicTags||'');
     if(tags.length>40||tags.some(value=>value.length>100))
       return message(draft,entry,'最多添加 40 个主题标签，每个不超过 100 个字符。');
     if(entry.source!=='upload')entry.message='';
@@ -367,9 +524,9 @@ window.KnowledgeImport = (() => {
         item.status='sending';item.error='';refreshView(draft,entry);
         try{
           const result=item.preview
-            ? await call(draft,'import/submit','POST',{id:item.preview,chunk_size:entry.size,topics:tags})
+            ? await call(draft,'import/submit','POST',{id:item.preview,chunk_size:entry.size,topics:tags,segmentation:entry.segmentation})
             : await draft.bridge.upload(item.file,{context:{...draft.bridge.context,knowledgeLibrary:target},chunkSize:entry.size,
-              metadata:{...item.metadata,topics:tags}});
+              segmentation:entry.segmentation, metadata:{...item.metadata,topics:tags}});
           item.doc=result.id;item.status=result.status;item.error=result.error_message;
         }catch(error){item.status='submit_failed';item.error=error.message;}
         refreshView(draft,entry);
@@ -452,10 +609,15 @@ window.KnowledgeImport = (() => {
   }
   function resultPanel(draft,entry,main){
     text(main,'h2','处理结果');
-    text(main,'p','文件接收后进入处理队列，显示「可检索」时可查看召回来源。','hint');
+    text(main,'p',draft.rules?.embeddings_required ? '文件依次解析、分段并生成向量，完成索引后才可检索。'
+      : '文件接收后依次解析、分段、建立索引，显示「可检索」时即可用于召回。','hint');
     if(entry.items.some(item=>['pending','processing'].includes(item.status))){
       if(draft.queueError)text(main,'p','暂时无法读取处理队列 · '+draft.queueError+'。将自动重试。','error-text');
-      else if(draft.worker&&!draft.worker.online)text(main,'p','处理进程离线，已排队的资料将在进程恢复后继续处理。','warn');
+      else if(draft.worker&&!draft.worker.online){
+        const note=text(main,'div','','note warn');
+        text(note,'p','文件已保存，当前入库进程离线。使用启动控制台的同一配置启动入库进程，队列会自动继续。');
+        text(note,'code','uv run stock-predict-mailer --config config/local.toml runtime start knowledge_worker');
+      } else if(draft.worker?.online)text(main,'p','入库进程在线，状态将自动更新。','hint');
     }
     listItems(draft,entry,main);
     const more=button('继续添加资料',()=>{entry.step=1;refreshView(draft,entry);});
@@ -472,7 +634,7 @@ window.KnowledgeImport = (() => {
     ['选择数据源','分段与标签','处理结果'].forEach((title,index)=>{
       const row=mk('li');steps.append(row);
       const control=button(title,()=>{entry.step=index+1;entry.configuring=false;refreshView(draft,entry);});
-      control.disabled=entry.busy||index+1>entry.step||index+1===entry.step;
+      control.disabled=entry.busy||index+1>=entry.step||index===1&&!entry.items.some(item=>item.status==='candidate');
       if(index+1===entry.step)control.setAttribute('aria-current','step');
       text(control,'span',String(index+1),'knowledge-step-number').setAttribute('aria-hidden','true');
       row.append(control);
@@ -533,5 +695,5 @@ window.KnowledgeImport = (() => {
       main.append(button('查看处理结果',()=>{entry.step=3;refreshView(draft,entry);schedule();}));
     previousImports(draft,entry,main);
   }
-  return {open,leave,shouldResume};
+  return {open,leave,shouldResume,fileData};
 })();

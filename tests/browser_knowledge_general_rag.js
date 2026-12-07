@@ -23,7 +23,6 @@
     await wait(() => $('knowledge-documents-add').checkVisibility(), 'Library documents unavailable');
     $('knowledge-documents-add').click();
     await wait(() => $('knowledge-create-file').accept.includes('.pptx'), 'Multi-format import unavailable');
-    wizard().querySelector('.knowledge-import-custom input').click();
     const file = $('knowledge-create-file'), data = new DataTransfer();
     data.items.add(new File(['<h1>恢复操作手册</h1>\n<p>RollbackSafety 可从离线快照恢复服务。</p>'], '操作手册.html'));
     data.items.add(new File(['name\tmeaning\nRollbackSafety\t离线恢复\n'], '故障字典.tsv'));

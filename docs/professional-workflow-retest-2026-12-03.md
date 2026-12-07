@@ -70,47 +70,47 @@
 
 ## 逐节点结果
 
-后端证据见最终回归索引（本机 `.tmp/workflow-retest-20261203/verification.md`）。下表的截图和结果来自本轮一次性控制台。多个类型共用一个场景时，依据该场景内的节点配置、事件和最终产物判断。
+后端证据见[最终回归索引](../.tmp/workflow-retest-20261203/verification.md)。下表的截图和结果来自本轮一次性控制台。多个类型共用一个场景时，依据该场景内的节点配置、事件和最终产物判断。
 
 | 节点或入口 | 本轮状态 | 实测结果与证据 |
 | --- | --- | --- |
-| `input` | 通过 | 文件选择、必填错误、默认 `0`/`false`、双入口、刷新恢复、替换入口保留节点 ID 并可撤销。输入回读（本机 `.tmp/workflow-retest-20261203/input/passed.png`） |
-| `input.config.schedule` | 通过 | 编辑入口配置、测试运行、真实到期一次、停止及版本绑定。定时任务（本机 `.tmp/workflow-retest-20261203/schedule/timeline.png`） |
-| `input.config.webhook` | 修复后通过 | 回环签名收件及回放。无效 UTF-8 返回 400，修正后可用原事件 ID 提交。Webhook 历史（本机 `.tmp/workflow-retest-20261203/webhook/timeline.png`） |
-| `input.config.integration` | 修复后通过 | Push、Release、Ping、事件筛选与去重。无效展示字段在登记投递前拒绝。Push（本机 `.tmp/workflow-retest-20261203/github-push/timeline.png`） · Release（本机 `.tmp/workflow-retest-20261203/github-release/timeline.png`） |
-| `answer` | 通过 | 流程对话有序回复，后续失败保留已发事件，未命中路径不交付。股票问答流式结果刷新后可读。股票回复（本机 `.tmp/workflow-retest-20261203/stock-stream/answer.png`） |
-| `output` | 通过 | 命名输出、输入类型、排序、活动支路与最终产物一致。具名输出（本机 `.tmp/workflow-retest-20261203/human-output/output.png`） |
-| `llm` | 通过 | 档案、Schema、调试、推理与用量、异常出口、SSE 和终止用例。检索引文实际进入模型节点。模型回放（本机 `.tmp/workflow-retest-20261203/llm/model-timeline.png`） |
-| `analysis` | 通过 | 通用 Agent 使用只读工具与异常出口，预测 Agent 用模型调用记录及证据生成报告。通用（本机 `.tmp/workflow-retest-20261203/agent/passed.png`） · 预测（本机 `.tmp/workflow-retest-20261203/prediction-agent/replay.png`） |
+| `input` | 通过 | 文件选择、必填错误、默认 `0`/`false`、双入口、刷新恢复、替换入口保留节点 ID 并可撤销。[输入回读](../.tmp/workflow-retest-20261203/input/passed.png) |
+| `input.config.schedule` | 通过 | 编辑入口配置、测试运行、真实到期一次、停止及版本绑定。[定时任务](../.tmp/workflow-retest-20261203/schedule/timeline.png) |
+| `input.config.webhook` | 修复后通过 | 回环签名收件及回放。无效 UTF-8 返回 400，修正后可用原事件 ID 提交。[Webhook 历史](../.tmp/workflow-retest-20261203/webhook/timeline.png) |
+| `input.config.integration` | 修复后通过 | Push、Release、Ping、事件筛选与去重。无效展示字段在登记投递前拒绝。[Push](../.tmp/workflow-retest-20261203/github-push/timeline.png) · [Release](../.tmp/workflow-retest-20261203/github-release/timeline.png) |
+| `answer` | 通过 | 流程对话有序回复，后续失败保留已发事件，未命中路径不交付。股票问答流式结果刷新后可读。[股票回复](../.tmp/workflow-retest-20261203/stock-stream/answer.png) |
+| `output` | 通过 | 命名输出、输入类型、排序、活动支路与最终产物一致。[具名输出](../.tmp/workflow-retest-20261203/human-output/output.png) |
+| `llm` | 通过 | 档案、Schema、调试、推理与用量、异常出口、SSE 和终止用例。检索引文实际进入模型节点。[模型回放](../.tmp/workflow-retest-20261203/llm/model-timeline.png) |
+| `analysis` | 通过 | 通用 Agent 使用只读工具与异常出口，预测 Agent 用模型调用记录及证据生成报告。[通用](../.tmp/workflow-retest-20261203/agent/passed.png) · [预测](../.tmp/workflow-retest-20261203/prediction-agent/replay.png) |
 | `tool` | 通过 | 通用 MCP 桩断言实际 Schema、输出与撤权。预测 5 个变体实调并留下摘要。股票工具绑定在内置流程中读取合成日线。 |
-| `http` | 通过 | cURL、实际请求 Header、查询插值、类型化正文、503 重试及异常口。HTTP 成功（本机 `.tmp/workflow-retest-20261203/http/success.png`） · 异常（本机 `.tmp/workflow-retest-20261203/http/failure.png`） |
-| `knowledge` | 通过 | 查询/条件/库配置、两份资料分别命中、历史保留版本。预测在当前任务授权范围内补充上下文。知识回放（本机 `.tmp/workflow-retest-20261203/knowledge-single/replay.png`） |
-| `knowledge-retrieval-v2` | 通过 | 分支命中检索和模型，旁路只产出 `bypassed`，两条分支均检查跳过项。API 断言部分失败、引文去重。旁路（本机 `.tmp/workflow-retest-20261203/knowledge-multi/bypass.png`） · 模型引用（本机 `.tmp/workflow-retest-20261203/knowledge-multi/model-context.png`） |
-| `classifier` | 通过 | 模型档案、视觉、词法兼容、稳定分类 ID 和真实路由。分类回放（本机 `.tmp/workflow-retest-20261203/classifier/replay.png`） |
-| `template` | 通过 | Jinja2 文本、具名绑定、缺值错误、下游、刷新回放和子图。模板执行（本机 `.tmp/workflow-retest-20261203/code-template/replay.png`） |
-| `code` | 修复后通过 | 上游绑定、命名结果、异常策略。子图中的实际重试与默认出口保存在逐轮记录。代码回放（本机 `.tmp/workflow-retest-20261203/code-template/replay.png`） |
-| `document` | 通过 | 选入已解析文件，提取结果进入参数节点，ACL 拒绝与输出预算用例通过。文档流程（本机 `.tmp/workflow-retest-20261203/data/runtime.png`） |
-| `extract` | 通过 | 本地 JSON 和模型提取、字段校验/用量、文件到提取和迭代的产物。调试（本机 `.tmp/workflow-retest-20261203/data/debug.png`） |
-| `list` | 修复后通过 | 筛选、排序、选择、空结果、文件属性与回放。嵌套布尔值和数字按类型比较。列表回放（本机 `.tmp/workflow-retest-20261203/list/replay.png`） |
-| `assign` | 通过 | 布尔 `false` 与文本赋值跨节点读取，会话值跨轮、失败回滚、身份及调试隔离。会话赋值（本机 `.tmp/workflow-retest-20261203/session/passed.png`） |
-| `aggregate` | 通过 | 两组具名输出保留文本和布尔类型，分支独占及缺失策略有回归。聚合配置（本机 `.tmp/workflow-retest-20261203/data/aggregate.png`） |
-| `branch` | 修复后通过 | IF/ELIF/ELSE、短路、未执行出口、旧路径与嵌套 JSON 类型比较。分支回放（本机 `.tmp/workflow-retest-20261203/branch/replay.png`） |
-| `iteration` | 修复后通过 | 并行保序、子图具名输出、失败轮及取消。新增用例断言 `[4,0]` 和默认值所经历的两次尝试。迭代与循环（本机 `.tmp/workflow-retest-20261203/repeat/replay.png`） · 子图默认值回放（本机 `.tmp/workflow-retest-20261203/subgraph-default/child-default.png`） |
-| `loop` | 修复后通过 | 零轮、上限、状态更新、退出原因和子图逐轮回放使用同一事件收集逻辑。子图回放（本机 `.tmp/workflow-retest-20261203/subgraph/replay.png`） |
-| `human` | 修复后通过 | 新动作立即产生出口，字段必填，刷新恢复暂停，超时、取消、重复提交、所有者和续跑受控。等待（本机 `.tmp/workflow-retest-20261203/human-output/waiting.png`） · 回放（本机 `.tmp/workflow-retest-20261203/human-output/replay.png`） |
-| `validation` | 通过 | 预测、事实、序列进入预测流程，坏数据前置阻断；配置和校验记录可见。校验配置（本机 `.tmp/workflow-retest-20261203/prediction-panels/evidence.png`） |
-| `forecast` | 通过 | 发布预测归档，重复键复用、下游失败留回执、无定义跳过。归档配置（本机 `.tmp/workflow-retest-20261203/prediction-panels/forecast.png`） |
-| `retrieval` | 通过 | 可选授权工具、Mock MCP 事实/证据、当前权限和预算生效。上下文配置（本机 `.tmp/workflow-retest-20261203/prediction-panels/context.png`） |
-| `merge` | 通过 | 活跃路径、相同预测两个归档回执可汇合，冲突或非法图有定位。汇总配置（本机 `.tmp/workflow-retest-20261203/prediction-panels/merge.png`） |
-| `chart` | 通过 | 确定序列生成两张图，分别检查实际 SVG 与报告，空序列及错误插件按契约处理。图表配置（本机 `.tmp/workflow-retest-20261203/prediction-panels/charts.png`） |
-| `report` | 修复后通过 | 预测模板生成带图的 HTML，任务回看原版本。研究报告可从流程对话、任务详情及历史菜单下载，取消保留的报告也通过内容检查。预测运行（本机 `.tmp/workflow-retest-20261203/lifecycle/passed.png`） · 研究历史菜单（本机 `.tmp/workflow-retest-20261203/stock-research/history-menu.png`） |
-| `delivery` | 修复后通过 | 文件通道返回 `simulated`，两收件人的回执和错误按实际节点 ID 归档，重复提交无额外文件。研究确认的分支也通过回归。邮件配置（本机 `.tmp/workflow-retest-20261203/prediction-panels/delivery.png`） |
-| `database` | 通过 | 一次性 SQLite 只读查询、项目任务库归属、标的和限制、调试。另验连接 UI。数据库配置（本机 `.tmp/workflow-retest-20261203/prediction-panels/database.png`） |
-| `model` | 兼容通过 | 导入已存配置，保存刷新保留原类型及修复入口。兼容回读（本机 `.tmp/workflow-retest-20261203/migration/passed.png`） |
-| `trained` | 兼容通过 | 旧卡和模型标识保留，可替换为登记类型。兼容回读（本机 `.tmp/workflow-retest-20261203/migration/passed.png`） |
-| `review` | 兼容通过 | 展示旧复核卡及修复路径，旧类型校验阻止执行。兼容回读（本机 `.tmp/workflow-retest-20261203/migration/passed.png`） |
-| `custom` | 兼容通过 | 保存并回读自定义旧卡，校验定位缺少执行器。兼容回读（本机 `.tmp/workflow-retest-20261203/migration/passed.png`） |
-| 未知类型 | 兼容通过 | 旧类型名、ID、位置及可存配置保留，可替换，敏感数据过滤。兼容回读（本机 `.tmp/workflow-retest-20261203/migration/passed.png`） |
+| `http` | 通过 | cURL、实际请求 Header、查询插值、类型化正文、503 重试及异常口。[HTTP 成功](../.tmp/workflow-retest-20261203/http/success.png) · [异常](../.tmp/workflow-retest-20261203/http/failure.png) |
+| `knowledge` | 通过 | 查询/条件/库配置、两份资料分别命中、历史保留版本。预测在当前任务授权范围内补充上下文。[知识回放](../.tmp/workflow-retest-20261203/knowledge-single/replay.png) |
+| `knowledge-retrieval-v2` | 通过 | 分支命中检索和模型，旁路只产出 `bypassed`，两条分支均检查跳过项。API 断言部分失败、引文去重。[旁路](../.tmp/workflow-retest-20261203/knowledge-multi/bypass.png) · [模型引用](../.tmp/workflow-retest-20261203/knowledge-multi/model-context.png) |
+| `classifier` | 通过 | 模型档案、视觉、词法兼容、稳定分类 ID 和真实路由。[分类回放](../.tmp/workflow-retest-20261203/classifier/replay.png) |
+| `template` | 通过 | Jinja2 文本、具名绑定、缺值错误、下游、刷新回放和子图。[模板执行](../.tmp/workflow-retest-20261203/code-template/replay.png) |
+| `code` | 修复后通过 | 上游绑定、命名结果、异常策略。子图中的实际重试与默认出口保存在逐轮记录。[代码回放](../.tmp/workflow-retest-20261203/code-template/replay.png) |
+| `document` | 通过 | 选入已解析文件，提取结果进入参数节点，ACL 拒绝与输出预算用例通过。[文档流程](../.tmp/workflow-retest-20261203/data/runtime.png) |
+| `extract` | 通过 | 本地 JSON 和模型提取、字段校验/用量、文件到提取和迭代的产物。[调试](../.tmp/workflow-retest-20261203/data/debug.png) |
+| `list` | 修复后通过 | 筛选、排序、选择、空结果、文件属性与回放。嵌套布尔值和数字按类型比较。[列表回放](../.tmp/workflow-retest-20261203/list/replay.png) |
+| `assign` | 通过 | 布尔 `false` 与文本赋值跨节点读取，会话值跨轮、失败回滚、身份及调试隔离。[会话赋值](../.tmp/workflow-retest-20261203/session/passed.png) |
+| `aggregate` | 通过 | 两组具名输出保留文本和布尔类型，分支独占及缺失策略有回归。[聚合配置](../.tmp/workflow-retest-20261203/data/aggregate.png) |
+| `branch` | 修复后通过 | IF/ELIF/ELSE、短路、未执行出口、旧路径与嵌套 JSON 类型比较。[分支回放](../.tmp/workflow-retest-20261203/branch/replay.png) |
+| `iteration` | 修复后通过 | 并行保序、子图具名输出、失败轮及取消。新增用例断言 `[4,0]` 和默认值所经历的两次尝试。[迭代与循环](../.tmp/workflow-retest-20261203/repeat/replay.png) · [子图默认值回放](../.tmp/workflow-retest-20261203/subgraph-default/child-default.png) |
+| `loop` | 修复后通过 | 零轮、上限、状态更新、退出原因和子图逐轮回放使用同一事件收集逻辑。[子图回放](../.tmp/workflow-retest-20261203/subgraph/replay.png) |
+| `human` | 修复后通过 | 新动作立即产生出口，字段必填，刷新恢复暂停，超时、取消、重复提交、所有者和续跑受控。[等待](../.tmp/workflow-retest-20261203/human-output/waiting.png) · [回放](../.tmp/workflow-retest-20261203/human-output/replay.png) |
+| `validation` | 通过 | 预测、事实、序列进入预测流程，坏数据前置阻断；配置和校验记录可见。[校验配置](../.tmp/workflow-retest-20261203/prediction-panels/evidence.png) |
+| `forecast` | 通过 | 发布预测归档，重复键复用、下游失败留回执、无定义跳过。[归档配置](../.tmp/workflow-retest-20261203/prediction-panels/forecast.png) |
+| `retrieval` | 通过 | 可选授权工具、Mock MCP 事实/证据、当前权限和预算生效。[上下文配置](../.tmp/workflow-retest-20261203/prediction-panels/context.png) |
+| `merge` | 通过 | 活跃路径、相同预测两个归档回执可汇合，冲突或非法图有定位。[汇总配置](../.tmp/workflow-retest-20261203/prediction-panels/merge.png) |
+| `chart` | 通过 | 确定序列生成两张图，分别检查实际 SVG 与报告，空序列及错误插件按契约处理。[图表配置](../.tmp/workflow-retest-20261203/prediction-panels/charts.png) |
+| `report` | 修复后通过 | 预测模板生成带图的 HTML，任务回看原版本。研究报告可从流程对话、任务详情及历史菜单下载，取消保留的报告也通过内容检查。[预测运行](../.tmp/workflow-retest-20261203/lifecycle/passed.png) · [研究历史菜单](../.tmp/workflow-retest-20261203/stock-research/history-menu.png) |
+| `delivery` | 修复后通过 | 文件通道返回 `simulated`，两收件人的回执和错误按实际节点 ID 归档，重复提交无额外文件。研究确认的分支也通过回归。[邮件配置](../.tmp/workflow-retest-20261203/prediction-panels/delivery.png) |
+| `database` | 通过 | 一次性 SQLite 只读查询、项目任务库归属、标的和限制、调试。另验连接 UI。[数据库配置](../.tmp/workflow-retest-20261203/prediction-panels/database.png) |
+| `model` | 兼容通过 | 导入已存配置，保存刷新保留原类型及修复入口。[兼容回读](../.tmp/workflow-retest-20261203/migration/passed.png) |
+| `trained` | 兼容通过 | 旧卡和模型标识保留，可替换为登记类型。[兼容回读](../.tmp/workflow-retest-20261203/migration/passed.png) |
+| `review` | 兼容通过 | 展示旧复核卡及修复路径，旧类型校验阻止执行。[兼容回读](../.tmp/workflow-retest-20261203/migration/passed.png) |
+| `custom` | 兼容通过 | 保存并回读自定义旧卡，校验定位缺少执行器。[兼容回读](../.tmp/workflow-retest-20261203/migration/passed.png) |
+| 未知类型 | 兼容通过 | 旧类型名、ID、位置及可存配置保留，可替换，敏感数据过滤。[兼容回读](../.tmp/workflow-retest-20261203/migration/passed.png) |
 | `prediction_check` | 通过 | 调试 `confidence` 值与 `ready`，同一 `node_result` 能回读。 |
 | `facts_audit` | 通过 | `count` 与来源真实对应，空事实 `required` 检查拦截。 |
 | `series_audit` | 通过 | 点数、首末时间来自合成序列，缺失序列可诊断。 |
@@ -122,9 +122,9 @@
 | `report_dashboard` | 通过 | 预测 run 内渲染 HTML，产物文件记录插件 ID。 |
 | `report_evidence` | 通过 | 预测 run 内渲染来源报告，产物文件记录插件 ID。 |
 | `report_text` | 条件限制 | 独立渲染通过，预测工作流目录和校验要求可渲染 HTML。 |
-| `stock:daily_bars` | 通过 | 问答、流式问答和研究夹具使用两条行情，产物与图表含 `1490.0`。股票图表（本机 `.tmp/workflow-retest-20261203/stock-qa/answer.png`） |
-| `mail_confirm` | 通过 | 选派后才进入收件人，拒绝保留研究结果。确认（本机 `.tmp/workflow-retest-20261203/stock-research/mail-confirm.png`） |
-| `mail_recipient` | 通过 | 回执对应输入地址，取消及重放无额外邮件。收件人（本机 `.tmp/workflow-retest-20261203/stock-research/mail-recipient.png`） |
+| `stock:daily_bars` | 通过 | 问答、流式问答和研究夹具使用两条行情，产物与图表含 `1490.0`。[股票图表](../.tmp/workflow-retest-20261203/stock-qa/answer.png) |
+| `mail_confirm` | 通过 | 选派后才进入收件人，拒绝保留研究结果。[确认](../.tmp/workflow-retest-20261203/stock-research/mail-confirm.png) |
+| `mail_recipient` | 通过 | 回执对应输入地址，取消及重放无额外邮件。[收件人](../.tmp/workflow-retest-20261203/stock-research/mail-recipient.png) |
 
 ## 问题与修正
 
@@ -143,7 +143,7 @@
 
 最终按测试文件分组运行，同一批代码上工作流 **153 项通过**。模式隔离 **9 项**、运行生命周期 **36 项**、报告下载 **1 项**、渲染器 **7 项**均通过。预测组运行 **76 项**，其中 **1 项**因 Windows 缺少符号链接权限跳过。控制台已重建，资源一致性和增长预算检查、Ruff、修改的浏览器脚本语法检查及 `git diff --check` 均通过。
 
-gstack 浏览器 **33 个场景通过**。从目录中的默认系统模板完成预测，再从可编辑的预测版本验证两张图、归档 ID、`simulated` 回执及旧版本回放。通用组合流程实跑检索命中及旁路，保留模型实际收到的引文。挂起运行离页、刷新、进入任务记录并取消后恢复成只读历史。流程对话模拟提交回执断线并用原标识恢复。任务 ID 和各截图链接见最终回归索引（本机 `.tmp/workflow-retest-20261203/verification.md`）。
+gstack 浏览器 **33 个场景通过**。从目录中的默认系统模板完成预测，再从可编辑的预测版本验证两张图、归档 ID、`simulated` 回执及旧版本回放。通用组合流程实跑检索命中及旁路，保留模型实际收到的引文。挂起运行离页、刷新、进入任务记录并取消后恢复成只读历史。流程对话模拟提交回执断线并用原标识恢复。任务 ID 和各截图链接见[最终回归索引](../.tmp/workflow-retest-20261203/verification.md)。
 
 ```powershell
 .venv/Scripts/python.exe scripts/build_console.py
@@ -157,16 +157,16 @@ gstack 浏览器 **33 个场景通过**。从目录中的默认系统模板完�
 git diff --check
 ```
 
-Windows 运行时用短的仓库临时目录设置 `TMP` 和 `TEMP`，用 `NO_PROXY=127.0.0.1,localhost` 保留回环访问。gstack 使用本机已安装的 Windows daemon。场景、启动参数、继续阶段和截图由本轮浏览器脚本（本机 `.tmp/workflow-retest-20261203/run-browser.ps1`）记录。自动触发、LLM、知识、行情和邮件使用回环、合成数据、受控传输和本机文件。真实 SMTP、互联网模型、行情供应商、GitHub 公开回调、外部向量检索服务受配置条件限制。
+Windows 运行时用短的仓库临时目录设置 `TMP` 和 `TEMP`，用 `NO_PROXY=127.0.0.1,localhost` 保留回环访问。gstack 使用本机已安装的 Windows daemon。场景、启动参数、继续阶段和截图由[本轮浏览器脚本](../.tmp/workflow-retest-20261203/run-browser.ps1)记录。自动触发、LLM、知识、行情和邮件使用回环、合成数据、受控传输和本机文件。真实 SMTP、互联网模型、行情供应商、GitHub 公开回调、外部向量检索服务受配置条件限制。
 
 ## 后续实施计划
 
 - [x] 将 33 个 gstack 场景的夹具参数、阶段信号及回读流程收进仓库，提供列表、指定场景和整组运行入口。用目录、流程回放、模型和签名触发场景验证正常路径。
 - [x] 每场使用一次性工作区，等待端口就绪后打开控制台，结束时关闭夹具和浏览器。失败保留截图及错误、返回非零状态。用占用端口的夹具验证失败路径及进程归属。
-- [x] 使用新入口分四组复跑，33 项通过。核对每场结果、截图、夹具日志和退出状态，并检查了 27 个回环端口。窄屏对话通过实际提交验证，端口占用实验返回非零且后续场景通过。[复跑入口](../scripts/run_workflow_browser.py) · [使用说明](professional-workflow.md#批量复跑浏览器场景) · 本轮验证证据（本机 `.tmp/workflow-browser/verification.md`）
+- [x] 使用新入口分四组复跑，33 项通过。核对每场结果、截图、夹具日志和退出状态，并检查了 27 个回环端口。窄屏对话通过实际提交验证，端口占用实验返回非零且后续场景通过。[复跑入口](../scripts/run_workflow_browser.py) · [使用说明](professional-workflow.md#批量复跑浏览器场景) · [本轮验证证据](../.tmp/workflow-browser/verification.md)
 
 ## 复跑工具的结果校验计划
 
 - [x] 复现两个证据缺口。gstack 启动失败时场景摘要为空，场景都通过但清理失败时，JSON 只显示已通过的场景。
 - [x] 保留 `summary.json` 的场景索引，新增 `run.json` 批次状态、退出码、场景计数和错误阶段。启动失败、单项失败后继续、清理失败和中断均有回归。
-- [x] 将 7 项故障回归用例接入现有 Linux 与 Windows 轻量 CI。本机单元测试和 4 个 gstack 场景通过。缺少 gstack 时报告启动失败；占用 Webhook 端口时，批次记一失败一通过，且 8 个核对端口在复跑结束后均无监听。GitHub 托管矩阵尚未运行。通过批次（本机 `.tmp/workflow-browser/run-3ydzbnga/run.json`） · 启动失败（本机 `.tmp/workflow-browser/run-hqyheiir/run.json`） · 混合结果（本机 `.tmp/workflow-browser/run-135xyuu2/run.json`）
+- [x] 将 7 项故障回归用例接入现有 Linux 与 Windows 轻量 CI。本机单元测试和 4 个 gstack 场景通过。缺少 gstack 时报告启动失败；占用 Webhook 端口时，批次记一失败一通过，且 8 个核对端口在复跑结束后均无监听。GitHub 托管矩阵尚未运行。[通过批次](../.tmp/workflow-browser/run-3ydzbnga/run.json) · [启动失败](../.tmp/workflow-browser/run-hqyheiir/run.json) · [混合结果](../.tmp/workflow-browser/run-135xyuu2/run.json)

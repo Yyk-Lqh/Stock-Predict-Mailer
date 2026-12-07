@@ -21,7 +21,7 @@ class EvalFixture:
         self.base = Path(self.tmp.name)
         self.root = self.base / "workspace"
         self.root.mkdir()
-        self.kb, self.owner = open_store(self.root)
+        self.kb, self.owner = open_store(self.root, require_embeddings=False)
 
     def add(self, logical, text, metadata=None, process=True, name=None):
         item = self.kb.upload(self.owner, name or Path(logical).name + ".txt", text.encode(),

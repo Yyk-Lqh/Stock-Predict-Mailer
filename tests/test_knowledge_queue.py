@@ -100,7 +100,7 @@ class QueueTests(unittest.TestCase):
         for name in ('a.txt', 'b.txt'):
             self.kb.upload(self.owner, name, name.encode(), META)
         with patch.dict('os.environ', {'STOCK_PREDICT_MAILER_MASTER_KEY': self.f.key.decode()}):
-            self.assertEqual(run(self.f.root, once=True), 0)
+            self.assertEqual(run(self.f.root, once=True, require_embeddings=False), 0)
         status = self.kb.worker_status()
         self.assertEqual((status['state'], status['processed'], status['online']), ('stopped', 2, False))
         self.assertEqual(self.kb.queue(self.owner)['counts']['ready'], 2)

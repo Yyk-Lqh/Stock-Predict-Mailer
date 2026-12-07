@@ -12,9 +12,11 @@ original survives, which deletion cannot offer.
 """
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -25,16 +27,26 @@ from .naming import env
 OWNER_MAP = "CREATE TABLE IF NOT EXISTS kb_owner_map (principal TEXT PRIMARY KEY, owner TEXT NOT NULL)"
 
 
+def _control_file(root, development):
+    if development:
+        if env("MASTER_KEY") or not (root / "control-development.key").is_file() or not (root / "control-development.sqlite3").is_file():
+            raise ServiceError("SECRET_CONFIG", "开发库需要已有开发配置和密钥，且当前进程须使用开发模式")
+        return "control-development.sqlite3"
+    if env("MASTER_KEY"):
+        return "control.sqlite3"
+    if (root / "control.sqlite3").exists():
+        raise ValueError("workspace was created with a master key; set STOCK_PREDICT_MAILER_MASTER_KEY to reach its knowledge base")
+    return "control-development.sqlite3"
+
+
 @contextmanager
-def preview_workspace(workspace):
+def preview_workspace(workspace, *, development=False):
     """Clone metadata/vault key for dry-run constructors; never open source SQLite."""
     from .operations import backup_inventory as inv
     from .operations.schema_planning import snapshot
 
     root = Path(workspace).resolve()
-    if not env("MASTER_KEY") and (root / "control.sqlite3").exists():
-        raise ValueError("workspace was created with a master key; set STOCK_PREDICT_MAILER_MASTER_KEY to reach its knowledge base")
-    control = "control.sqlite3" if env("MASTER_KEY") else "control-development.sqlite3"
+    control = _control_file(root, development)
     with tempfile.TemporaryDirectory(prefix="knowledge-preview-") as folder:
         target = Path(folder)
         for relative in (control, "private-knowledge/knowledge.sqlite3"):
@@ -57,22 +69,19 @@ def preview_workspace(workspace):
         yield target
 
 
-def _knowledge(cfg: Config):
+def _knowledge(cfg: Config, *, require_embeddings=True, development=False):
     # Imported lazily: the control layer belongs to the console, and importing it
     # at module level would make report generation depend on the web application.
     from .control.memory import Memory
     from .control.store import Store
     from .private_knowledge.service import Knowledge
 
-    if not env("MASTER_KEY") and (cfg.workspace / "control.sqlite3").exists():
-        # A fresh development vault would not fail: it would silently present an
-        # empty knowledge base and a key that cannot decrypt the existing files.
-        raise ValueError("workspace was created with a master key; set STOCK_PREDICT_MAILER_MASTER_KEY to reach its knowledge base")
+    _control_file(cfg.workspace, development)
     store = Store(cfg.workspace)  # Knowledge appends "private-knowledge" itself
     memory = Memory(store)
     with store.db() as con:
         con.executescript(OWNER_MAP)
-    return store, memory, Knowledge(store)
+    return store, memory, Knowledge(store, require_embeddings=require_embeddings)
 
 
 def _owner(store, memory, principal, *, primary=False):
@@ -89,12 +98,12 @@ def _owner(store, memory, principal, *, primary=False):
         return con.execute("SELECT owner FROM kb_owner_map WHERE principal=?", (principal,)).fetchone()[0]
 
 
-def _context(cfg: Config):
-    store, memory, kb = _knowledge(cfg)
+def _context(cfg: Config, *, require_embeddings=True):
+    store, memory, kb = _knowledge(cfg, require_embeddings=require_embeddings)
     return kb, _owner(store, memory, cfg.principal, primary=True)
 
 
-def open_store(workspace, principal="owner"):
+def open_store(workspace, principal="owner", *, require_embeddings=True):
     """Public ``(Knowledge, owner)`` pair for tools that write in bulk.
 
     The import tool is not a legacy caller, so it uses this instead of the four
@@ -102,7 +111,7 @@ def open_store(workspace, principal="owner"):
     what keeps a console session and a command line import in one space when
     ``STOCK_PREDICT_MAILER_KB_KEY`` is set.
     """
-    return _context(Config(Path(workspace), principal=principal))
+    return _context(Config(Path(workspace), principal=principal), require_embeddings=require_embeddings)
 
 
 def _as_of(cutoff: str) -> str:
@@ -118,10 +127,11 @@ def _available(meta, as_of: str) -> bool:
     return day <= as_of
 
 
-def _drain(kb, owner, did, *, cap=200):
+def _drain(kb, owner, did):
     # upload() only queues the job, but every legacy caller reads immediately after
     # writing, so the facade has to finish the pipeline itself.
-    for _ in range(cap):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
         with kb.db() as con:
             row = con.execute("SELECT status,error FROM documents WHERE id=? AND owner=?", (did, owner)).fetchone()
         if row is None:
@@ -130,9 +140,9 @@ def _drain(kb, owner, did, *, cap=200):
             if row["status"] != "ready":
                 raise ValueError(f"knowledge processing {row['status']}: {row['error'] or ''}")
             return
-        if kb.process_one() is None:
-            raise ValueError("knowledge queue is empty but the document is still pending")
-    raise ValueError("knowledge pipeline did not finish in time; run the knowledge worker first")
+        if row["status"] == "processing" or kb.process_one(target=(owner, did)) is None:
+            time.sleep(.05)
+    raise ValueError("knowledge pipeline is still processing the document")
 
 
 def ingest_document(cfg: Config, path: Path, published_at: str, available_at: str, allow: list[str]) -> dict:
@@ -153,10 +163,13 @@ def ingest_document(cfg: Config, path: Path, published_at: str, available_at: st
             "available_date": timestamp(available_at).date().isoformat()}
     # The old store attached several principals to one document; the new one grants
     # one owner per copy, so a multi-principal ACL becomes several encrypted copies.
+    owners = {principal: _owner(store, memory, principal, primary=principal == cfg.principal)
+              for principal in sorted(set(allow))}
+    issuer = _owner(store, memory, cfg.principal, primary=True)
+    grant = digest(json.dumps([issuer, logical, sorted(set(owners.values()))]).encode())
     ids = {}
-    for principal in sorted(set(allow)):
-        owner = _owner(store, memory, principal, primary=principal == cfg.principal)
-        item = kb.upload(owner, path.name, raw, meta, logical)
+    for principal, owner in owners.items():
+        item = kb.upload(owner, path.name, raw, meta, logical, origin={"grant": grant, "issuer": issuer})
         _drain(kb, owner, item["id"])
         ids[principal] = item["id"]
     # Return the caller's own copy, so a later revoke addresses the same owner.
@@ -183,36 +196,38 @@ def validate_citations(cfg: Config, evidence: list[dict], cutoff: str) -> None:
     for item in evidence:
         if digest(item["content"].encode("utf-8")) != item["sha256"]:
             raise ValueError("citation content mismatch")
-        if len(item["citation_id"].split(":")[0]) != 32:
-            raise ValueError("legacy citation from the retired knowledge store; regenerate the report")
         try:
             found = kb.citation(owner, item["citation_id"])
         except ServiceError:
             raise ValueError("citation revoked, unauthorized or not yet available") from None
         if found["chunk"].get("text") != item["content"]:
             raise ValueError("citation content mismatch")
-        if not found["document"]["active"] or not _available(found["document"]["metadata"], as_of):
+        metadata = found["document"]["metadata"]
+        historical = len(item["citation_id"].split(":")[0]) == 64
+        if historical:
+            available = (found["chunk"].get("legacy_chunk_id") == item["chunk_id"] and
+                         timestamp(metadata["legacy"]["available_at"]) <= timestamp(cutoff))
+        else:
+            available = _available(metadata, as_of)
+        if not found["document"]["active"] or not available:
             raise ValueError("citation revoked, unauthorized or not yet available")
 
 
 def revoke(cfg: Config, document_id: str) -> None:
     store, memory, kb = _knowledge(cfg)
     owner = _owner(store, memory, cfg.principal, primary=True)
-    with store.db() as con:
-        mapped = [row[0] for row in con.execute("SELECT owner FROM kb_owner_map ORDER BY principal")]
-    # One legacy document could carry several ACLs, so revoking it has to reach
-    # every copy this facade created, not only the caller's own.
-    candidates = [owner] + [item for item in dict.fromkeys(mapped) if item != owner]
-    logical = None
-    for candidate in candidates:
-        try:
-            logical = kb.document(candidate, document_id)["logical"]
-            break
-        except ServiceError:
-            continue
-    if logical is None:
-        raise ValueError("unknown document")
-    for candidate in candidates:
-        for version in kb.versions(candidate, logical):
-            if version["active"]:
-                kb.retire(candidate, version["id"])
+    try:
+        document_id = kb.resolve_document(owner, document_id)
+    except ServiceError:
+        raise ValueError("unknown document") from None
+    with kb.db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute("SELECT logical,metadata FROM documents WHERE owner=? AND id=?", (owner, document_id)).fetchone()
+        if row is None:
+            raise ValueError("unknown document")
+        origin = json.loads(row["metadata"]).get("origin", {})
+        clauses, parameters = "id=? AND owner=?", [document_id, owner]
+        if origin.get("issuer") == owner and origin.get("grant"):
+            clauses, parameters = "logical=? AND json_extract(metadata,'$.origin.grant')=?", [row["logical"], origin["grant"]]
+        changed = con.execute(f"UPDATE documents SET active=0 WHERE active=1 AND {clauses} RETURNING owner", parameters)
+        con.executemany("UPDATE owners SET revision=revision+1 WHERE owner=?", [(item,) for item in {r[0] for r in changed}])

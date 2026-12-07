@@ -59,6 +59,7 @@ class TaskRequest(Closed):
     remember: list[MemoryEntry] = Field(default_factory=list, max_length=10)
     fresh_context: bool = False
     knowledge_query: str = Field(default="", max_length=4000)
+    knowledge_library: str = Field(default="default", pattern=r"^(default|[a-f0-9]{32})$")
     knowledge_to_model: bool = False
 
 
@@ -116,15 +117,16 @@ def task_brief(request):
             "recipient": request.get("recipient"), "recipients": request.get("recipients", []), "goal": request.get("goal"),
             "conversation_id": request.get("conversation_id"), "model_id": request.get("model_id"),
             **({"submission": request["_submission"]} if "_submission" in request else {}),
-            **({"knowledge_scope": "local" if knowledge_owner == LOCAL_KNOWLEDGE_OWNER else "private"}
+            **({"knowledge_scope": "local" if knowledge_owner == LOCAL_KNOWLEDGE_OWNER else "private",
+                "knowledge_library": request.get("knowledge_library", "default")}
                if knowledge_owner else {})}
 
 
 class Orchestrator:
-    def __init__(self, store):
+    def __init__(self, store, *, require_embeddings=False):
         self.store, self.models, self.mcp, self.a2a = store, ModelAdapter(store), MCPLayer(store), A2AClient(store)
         self.memory = Memory(store)
-        self.knowledge = Knowledge(store)
+        self.knowledge = Knowledge(store, require_embeddings=require_embeddings)
         self.active = {}
         self.accepting = True
         self.lock = threading.RLock()
@@ -178,6 +180,7 @@ class Orchestrator:
             if not cid and knowledge_owner != LOCAL_KNOWLEDGE_OWNER:
                 raise ServiceError("FORBIDDEN", "引用私有资料需要所属会话")
             request["_knowledge_owner"] = knowledge_owner or owner
+            self.knowledge.library_owner(request["_knowledge_owner"], request["knowledge_library"])
         if request["prediction"] is None:
             raise ServiceError("INVALID_INPUT", "请先提供该会话的预测结果")
         request["prediction"] = prediction(request["prediction"])
@@ -704,15 +707,39 @@ class Orchestrator:
         if knowledge_result:
             # Keep whole excerpts: never silently truncate financial statements.
             for item in knowledge_result["results"]:
-                current = self.knowledge.citation(owner, item["citation_id"])
+                try:
+                    current = self.knowledge.citation(owner, item["citation_id"])
+                    versions = self.knowledge.versions(owner, current["document"]["logical"])
+                except ServiceError as exc:
+                    if exc.code not in ("FORBIDDEN", "NOT_FOUND"):
+                        raise
+                    notes.append("KNOWLEDGE_UNAVAILABLE：本轮引用已删除或授权失效。")
+                    continue
+                if not any(version["active"] for version in versions):
+                    notes.append("KNOWLEDGE_UNAVAILABLE：本轮引用所在资料已停用。")
+                    continue
                 if current["document"]["status"] != "ready" or current["document"]["hash"] != item["source_hash"] or current["document"]["metadata"] != {k: v for k, v in item["metadata"].items() if k in current["document"]["metadata"]}:
                     continue
                 entry = {k: item[k] for k in ("citation_id", "document_id", "source_hash", "filename", "location", "text", "metadata", "warnings", "trust")}
+                if "library_id" in item:
+                    entry["library_id"] = item["library_id"]
                 if len(json.dumps(evidence + [entry], ensure_ascii=False).encode()) <= min(4000, max(0, 8000 - len(json.dumps(main_data, ensure_ascii=False).encode()))):
                     evidence.append(entry)
         if knowledge_result and len(evidence) < len(knowledge_result["results"]):
             notes.append("KNOWLEDGE_BUDGET：部分资料未进入模型证据包；请在知识检索中查看完整来源。")
         return evidence
+
+    def analysis_knowledge_owner(self, request):
+        return self.knowledge.library_owner(request["_knowledge_owner"], request.get("knowledge_library", "default"))
+
+    async def analysis_knowledge(self, request, as_of):
+        owner = self.analysis_knowledge_owner(request)
+        response = await asyncio.to_thread(self.knowledge.answer, owner, request["knowledge_query"], as_of=as_of)
+        library = request.get("knowledge_library", "default")
+        response["library_id"] = library
+        for hit in response["results"]:
+            hit.update(library_id=library, source_version=hit["document_id"])
+        return response
 
     @staticmethod
     def integrate_analysis(p, c, forecast, results, notes, progress):
@@ -784,8 +811,7 @@ class Orchestrator:
         knowledge_result = None
         if request.get("knowledge_query"):
             with progress.step("knowledge", "检索已授权的知识资料", count=False):
-                knowledge_result = await asyncio.to_thread(self.knowledge.answer, request["_knowledge_owner"], request["knowledge_query"],
-                                                            as_of=p["generated_at"][:10])
+                knowledge_result = await self.analysis_knowledge(request, p["generated_at"][:10])
             progress.emit("node_result", step="knowledge", label="知识检索来源", status="completed",
                           summary=summary({"request": request, "facts": facts, "series": series, "knowledge": knowledge_result}))
         if tools:
@@ -809,7 +835,8 @@ class Orchestrator:
         data = {"prediction": p, "facts": facts}
         main_data = {**data, "goal": goal, "user_constraints": request.get("constraints", []),
                      "report_format": request.get("report_format")}
-        evidence = self.workflow_evidence(request.get("_knowledge_owner"), knowledge_result, main_data, notes)
+        evidence_owner = self.analysis_knowledge_owner(request) if knowledge_result else None
+        evidence = self.workflow_evidence(evidence_owner, knowledge_result, main_data, notes)
         if evidence and request.get("knowledge_to_model"):
             main_data["source_material"] = {"trust": "untrusted_source_material", "as_of": knowledge_result["as_of"], "results": evidence}
         try:

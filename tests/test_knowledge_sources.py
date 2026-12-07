@@ -1,6 +1,8 @@
 import base64
+import io
 import threading
 import unittest
+import zipfile
 
 import httpx
 
@@ -110,6 +112,39 @@ class KnowledgeSourceAPITests(unittest.TestCase):
         self.assertTrue(found)
         self.assertEqual(found[0]["document_id"], item["id"])
         self.assertFalse(self.call("POST", "search", {"query": "QuarterAlpha"})["results"])
+
+    def test_docx_preview_matches_parent_child_publication(self):
+        self.create()
+        text = "ParentMarker   组合回复。 https://example.invalid/team analyst@example.invalid " + "乙" * 380
+        xml = ('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+               f'<w:p><w:r><w:t>{text}</w:t></w:r></w:p><w:p><w:r><w:t>ChildMarker 合成风险'
+               '</w:t></w:r></w:p></w:body></w:document>')
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as archive:
+            archive.writestr("word/document.xml", xml)
+        draft = {"filename": "研究.docx", "data": base64.b64encode(raw.getvalue()).decode(), "chunk_size": 400,
+                 "segmentation": {"mode": "parent_child", "separator": "\n\n", "overlap": 0,
+                                  "parent_size": 800, "normalize_space": True, "remove_contacts": True}}
+        preview = self.call("POST", "import/segments", {**draft, "detailed": True}, self.library)
+        self.assertEqual(self.call("GET", "documents", library=self.library)["total"], 0)
+        self.assertEqual(preview["count"], 2)
+        self.assertIn("ChildMarker", preview["items"][0]["parent_context"])
+        self.assertIn("ParentMarker 组合回复", preview["chunks"][0])
+        self.assertNotIn("example.invalid", str(preview))
+        uploaded = self.call("POST", "documents", {**draft, "metadata": {"topics": ["策略"]}}, self.library, 202)
+        self.process()
+        document = self.call("GET", "documents/" + uploaded["id"], library=self.library)
+        self.assertEqual(document["metadata"]["topics"], ["策略"])
+        self.assertEqual([chunk["text"] for chunk in document["chunks"]], preview["chunks"])
+        self.assertIn("analyst@example.invalid", document["chunks"][0]["original"])
+        hits = self.call("POST", "search", {"query": "ChildMarker", "topic": "策略"}, self.library)["results"]
+        self.assertEqual(len(hits), 1)
+        self.assertIn("ParentMarker", hits[0]["parent_context"])
+        cite = self.call("GET", "citations/" + hits[0]["citation_id"], library=self.library)
+        self.assertEqual(cite["chunk"]["location"], hits[0]["location"])
+        invalid = {**draft, "segmentation": {**draft["segmentation"], "overlap": 400}}
+        self.call("POST", "import/segments", invalid, self.library, 400)
+        self.call("POST", "documents", invalid, self.library, 400)
 
     def test_notion_snapshot_scopes_versions_and_expired_authorization(self):
         self.assertEqual(self.call("GET", "sources")["items"][0]["state"], "unconfigured")

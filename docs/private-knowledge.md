@@ -2,7 +2,7 @@
 
 ## 选型与边界
 
-知识库使用 SQLite 元数据与 FTS5、可选本地或外部 Embedding，以及带原文证据与时间的关系表。打开本机控制台即可使用本机资料库。旧资料保留在原私有空间，恢复原访问密钥后可在知识库选择「旧版私有资料」。本机资料库由当前控制台工作区共享，服务继续只监听回环地址。
+知识库使用 SQLite 元数据、FTS5、Embedding 向量及带原文证据与时间的关系表。打开本机控制台即可使用本机资料库。旧资料保留在原私有空间，恢复原访问密钥后可选择「当前私有空间」。本机资料库由当前控制台工作区共享，服务继续只监听回环地址。
 
 通用检索先按权限、知识库、版本可用日期和用户筛选条件确定候选，再分别做关键词与向量排名，用倒数排名融合（RRF）合并。关键词擅长查术语、编号与原文，向量可补充同义表达。中文关键词索引使用现有单字和双字分词。用户选择「股票研究」时才应用股票别名、主体锚定和已知关系扩展。现有分析与工作流接口沿用各自的检索约定。
 
@@ -10,13 +10,15 @@
 
 ## 数据及任务
 
-控制台的「知识库」可以创建空库，或通过「添加文件」导入。每个库独立保存文档、Embedding 设置、索引和召回记录。选择或拖放文件后直接排队，自定义导入可设置本批最大分段长度。处理状态显示为「可检索」后，可以在当前库的「召回测试」中打开命中的文档版本。
+控制台的「知识库」可以创建空库，或通过「添加资料」导入。每个库独立保存文档、Embedding 设置、索引和召回记录。选择或拖放文件后进入「分段与标签」，核对配置后点击「开始导入」才会提交。Notion 和网页资料从来源确认进入同一页面。
+
+在「分段与标签」可选通用或父子分段，调整分隔符、长度、重叠和文本清洗，并为整批资料添加主题。父子分段用子块匹配，召回详情可展开父块上下文。清洗应用于检索文本，加密原件和已有的来源定位可继续核对。右侧按文件或外部来源预览，512 KiB 以内的受支持文档可试跑当前规则，展示总数和前 12 段。预览和入库使用同一分段逻辑，索引配置和默认 Top K 由目标知识库的「设置」管理。
 
 - Notion 使用内部集成令牌。先在 Notion 中向集成共享要导入的页面，再在向导中绑定、搜选页面和预览分段。导入范围包含当前页面正文和子块，子页面需要单独选择。[Notion 官方集成说明](https://developers.notion.com/reference/get-self)
 - Web 支持 Jina Reader。配置并测试 API Key 后，可一次预览至多五个公开网页，再提交到当前库。Firecrawl 和 WaterCrawl 在工具列表中显示「暂未接入」。[Jina Reader](https://jina.ai/reader/)
 - 外部来源的凭据加密保存，预览在 30 分钟内可提交。已接收资料继续在后台排队，文档保留原标题、链接、获取时间和版本。重复读取同一来源时，内容和分段设置相同会返回已有版本。
 
-RAG 入库经过接收、解析、规则切分、索引和发布。独立 worker 保存处理检查点和失败原因。切分保留标题、段落、表格字段和来源定位。索引包含关键词、资料显式声明的结构化关系和已启用的 Embedding 向量。索引与版本发布在同一事务提交。原文件按用户和版本 ID 加密保存。相同内容与元数据去重，更新失败时旧活动版本继续可用。「分段与标签」可为一批资料设置主题，召回测试中可按该标签筛选。
+RAG 入库依次接收、解析、切分、向量化和发布。通用分段为每段文本生成向量。父子分段向量化子块，命中后可展开父块上下文。所有分段获得与知识库索引维度一致的向量后，worker 才在同一事务提交向量、关键词索引、关系和发布状态。Embedding 失败时保留已完成的分段和失败原因，恢复模型后可重试。更新失败时旧活动版本继续可用。原文件按用户和版本 ID 加密保存。相同内容与元数据去重。独立图片附件供支持图片的回答模型使用，扫描件需要文本层才能进入本流程。
 
 | 文件或来源 | 索引和引用定位 |
 | --- | --- |
@@ -40,8 +42,8 @@ OpenAI 兼容 /embeddings 与 Ollama /api/embed 通过统一适配器调用；Ol
 
 ## 使用检索增强生成（RAG）
 
-1. 未配置 Embedding 时，可直接用关键词与关系召回证据。若要启用语义召回，打开目标知识库的「设置」，选择「配置向量索引」。本机 Ollama 已安装对应模型时，可点击「填写本地 Ollama 示例」。接入外部 API 时填写服务地址、Embedding 模型名与 API Key，并确认外发授权。保存配置、测试连接，再点击「重建索引」。
-2. 到「召回测试」，使用默认的「通用资料」，按需要填写文件格式、主题标签、名称或术语、日期和返回片段数。选择「自动选择」可使用已建立的向量索引。向量服务出错时继续使用关键词，结果会说明降级原因。需要股票代码、公司简称和关系扩展时选择「股票研究」。
+1. 未配置模型的库使用 `http://127.0.0.1:11434` 的 Ollama `embeddinggemma:latest`。首次本地部署先运行 `ollama pull embeddinggemma:latest` 并启动 Ollama。可在目标知识库的「设置 → 配置向量索引」测试连接或改用其他模型。接入外部 API 时填写服务地址、Embedding 模型名与 API Key，确认外发授权后点击「重建索引」。
+2. 到「召回测试」使用默认的「通用资料」，按需要填写文件格式、主题标签、名称或术语、日期和返回片段数。默认「自动选择」用索引代相同模型对查询生成向量，再融合向量与关键词结果。查询时向量服务出错会提示降级并继续用关键词。需要股票代码、公司简称和关系扩展时选择「股票研究」。
 3. 输入问题，展开「基于资料回答」，选择已启用的回答模型。点击「生成带引用的回答」并确认本轮资料发送。模型成功回答后可点击引用查看原文片段。空结果直接显示证据不足。生成失败时，召回片段仍可打开。
 
 「运行测试」只查看召回片段，「汇总证据」使用确定性规则，「生成带引用的回答」才调用对话模型。输出只接受本次交给模型的引用编号。资料照常由 worker 解析和发布。Embedding 服务接收片段用于生成向量，对话模型接收本轮问题和证据用于回答，两者可独立配置。
@@ -73,6 +75,10 @@ uv run stock-predict-mailer --config config/local.toml knowledge-worker --poll 2
 uv run stock-predict-mailer --config config/local.toml knowledge-worker --once
 ```
 
+需要后台常驻时，使用与控制台相同的配置运行 `uv run stock-predict-mailer --config config/local.toml runtime start knowledge_worker`。已提交的待处理文件会从队列继续处理。
+
+升级已有工作区时，运行 `uv run stock-predict-mailer --config config/local.toml knowledge-backfill` 查看历史分段的覆盖。加 `--apply` 使用该库配置的本机模型补建索引。控制台使用开发密钥时，命令加 `--development` 指定已有开发密钥库。命令保留文档、版本和引用标识，补建失败时原活动索引继续可用。配置外部 Embedding 的库在核对授权后通过该库的「重建索引」操作。
+
 只需知识库依赖时可用 `uv sync --extra knowledge --extra dev`；研究功能还需对应 research/trees extra。上传不会自动启动 worker。worker 每轮写心跳（`idle` / `busy` / `stopped`），控制台按「90 秒内有心跳且未写 stopped」判定在线：正常退出与 Ctrl+C 会写 stopped，被强杀则最多滞后 90 秒。独立进程持有自己的 OS 锁，避免双 worker 恢复对方的运行任务；进程中断后再次启动将 processing 标为失败，需显式 retry。`--once` 有失败任务返回 2，否则返回 0；`--poll` 为 .1–60 秒。每次解析完成保存 parsed 检查点，清洗完成保存 chunked 检查点，重试从其后继续。向量/索引发布事务失败回滚，不暴露半成品。
 
 整批资料用 `knowledge-import <目录>`，同样只入队，`--process` 才顺带跑完队列：`--write-manifest` 生成清单骨架，填好后 `--dry-run` 核对计划，再正式导入。清单存在时以其为准，未登记文件不入库；`available_date` 依次取清单、`--available`、`document_date`，三者皆无则逐文件失败，`--assume-available-today` 是唯一显式覆盖方式。重复导入按 `(logical, 内容哈希)` 跳过。
@@ -87,7 +93,7 @@ uv run stock-predict-mailer --config config/local.toml knowledge-worker --once
 
 - `GET /queue`：队列总览，返回 `{counts,total,waiting,attention,worker}`。`counts` 覆盖全部状态且缺省为 0，`waiting` 为 pending+processing；`attention` 是最近的失败与待审阅条目，合计上限 `limit`（1–20，缺省 5）。`worker` 取自心跳表：`seen` 区分「从未启动」与「已退出」，`online` 为 `state != stopped` 且心跳在 90 秒内，`age` 是距上次心跳的秒数，`processed` 是本次进程处理的份数（重启归零）。`busy` 时 `current_logical` 仅在该资料属于本用户时给出，否则为 null。
 - `POST /documents`：`{"filename":"report.csv","data":"<base64>","logical":"财报","metadata":{...}}`。原文件上限 10 MiB，JSON 请求上限 15 MiB；响应 202 只表示 pending。logical 省略时用文件名；更新时保持 logical，上传新字节或新元数据。原格式 `.doc/.xls` 不支持。
-- `GET /documents?limit=50&offset=0&status=ready`：分页返回本用户的资料摘要（active 标记、上传时间、处理 status/step/error/error_message、warnings、needs_review），响应为 `{items,total,review,limit,offset}`。limit 1–500，缺省 50；status 取值见处理状态。分页只装配当前页，不再逐篇查询。
+- `GET /documents?limit=50&offset=0&status=ready&q=季报&order=desc`：按所选库筛选名称、文件名、来源标题和状态，再分页返回摘要 `{items,total,review,limit,offset}`。limit 1–500，缺省 50。排序可选 `asc` 或 `desc`，默认按上传时间倒序。总数对应筛选结果，`review` 保留当前库待审阅总数。
 - `GET /documents/{id}`：清洗前 original 摘录、清洗后 text、原始 fields、normalized_fields、结构标题与定位、实体和代码。长文本按结构分界与有限重叠切分，定位的 extracted_text_offset 是解析文本内字符位置，不是 PDF 二进制偏移。
 - `GET /documents/{id}/versions`：按同名 logical 列出全部版本的 id、status、active、上传时间。检索按截止日期选用当时有效的最新版本，下架不退回到旧版本。
 - `POST /documents/{id}/retire`：下架活动版本，不再参与检索与任务证据；加密原件、片段与历史引用保留，可重新对照。已是非活动版本或已删除时报 INVALID_STATE / NOT_FOUND。运维下架应使用此接口。
@@ -96,7 +102,7 @@ uv run stock-predict-mailer --config config/local.toml knowledge-worker --once
 - `POST /documents/{id}/rag-requeue` 将指定的未发布失败、待审阅或已拒绝版本重新排队，保留原件和历史审阅，成功后发布。旧路径 `/reextract` 返回 `CLEANER_RETIRED`，由调用方确认后显式选择新路径。读取资料详情时，`vector_index` 提供 `indexed`、`total` 和 `dimension`。
 - `DELETE /documents/{id}`：永久删除此版本的原文件、片段、全部索引代向量、关系和 FTS，不可恢复，无回收站。仅用于错传或误导入；日常下架请用 `retire`。删除活动版本不自动复活旧版本。旧的独立分析报告属于历史输出，需操作者另行管理，不会因资料删除被重写。
 - `GET/PUT /config`：查询/保存用户自己的 Embedding 配置。响应只含 has_secret；api_key 不回显。变更服务地址不自动沿用旧服务的认证 key。
-- `POST /test`：只发送两条固定测试文本，验证向量数量、维度、有限数值与非零向量。provider=none 返回 lexical_only。
+- `POST /test`：只发送两条固定测试文本，验证向量数量、维度、有限数值与非零向量。
 - `POST /rebuild`：同步构建新索引代，其他请求仍可查询旧代；完成后事务切换。资料或配置在重建期间变化会报 INDEX_CHANGED，需重新调用。失败重试不会覆盖旧代。
 - `GET /indexes`：查询各代状态、失败码、模型、声明版本、维度与不含凭据的配置指纹。
 - `POST /search`：`{"query":"营业收入","as_of":"2026-11-07","start_date":"2026-01-01","stock_code":"600000.SH","entity":"甲公司","limit":8}`，可选条件按 AND 组合，limit 1–20。文档日期、资料可用时间及记录的 data_date/date/日期/数据日期会按截止时间过滤；未知文档日期标记警告。结构化日期支持 YYYY-MM-DD 和 YYYY/MM/DD，原字段保留。代码按 A 股 SH/SZ/BJ 六位规则规范；不宣称其他市场代码自动识别。返回 `as_of`/`start_date`/`limit` 回显、`results`（含 `logical`、`expired`）、`groups`（按版本槽位聚合的 filename、日期、`valid_to`、`expired`、`hits`/`shown`）与 `logical_total`。选片时先给每个版本一个名额、再按分数补齐，因此一份多切片的长资料不会占满结果；`hits > shown` 表示该版本还有命中未返回。`expired` 指 `valid_to < as_of`，只做标记，不排除——历史回放常需要过期资料。
@@ -121,7 +127,7 @@ OpenAI 兼容服务支持填写 API 基础地址（保留服务商指定的路�
 {"provider":"openai_compatible","base_url":"https://embedding.example.com/v1","model":"your-embedding-model","version":"user-declared-v1","timeout_seconds":30,"allow_external":true}
 ```
 
-从「知识库 → 设置 → 配置向量索引 → 语义检索 · Embedding」选择「外部 API（OpenAI 兼容）」，填写服务地址、模型名、版本和 API Key。勾选外发授权后保存，先「测试连接」查看返回维度，再点「重建索引」。接口调用可通过 `PUT /config` 的 `api_key` 字段单独传凭据。远程地址要求 HTTPS 和显式授权；本机环回可用 HTTP。密钥加密保存，同一服务更换密钥后现有索引可以继续使用。切换远程服务或撤销授权后，旧索引的查询会降级为关键词检索。关闭向量配置后重建，可以切回本地词法检索。
+从「知识库 → 设置 → 配置向量索引 → 语义检索 · Embedding」选择「外部 API（OpenAI 兼容）」，填写服务地址、模型名、版本和 API Key。勾选外发授权后保存，先「测试连接」查看返回维度，再点「重建索引」。接口调用可通过 `PUT /config` 的 `api_key` 字段单独传凭据。远程地址要求 HTTPS 和显式授权，本机环回可用 HTTP。密钥加密保存，同一服务更换密钥后现有索引可以继续使用。切换远程服务或撤销授权后，旧索引的查询会提示降级为关键词检索。
 
 ## 供应链验收资料
 
@@ -145,7 +151,7 @@ OpenAI 兼容服务支持填写 API 基础地址（保留服务商指定的路�
 
 ## 分析任务接入
 
-现有 POST /api/tasks 的私有 conversation_id 任务可增加 knowledge_query 字符串，返回结果的 knowledge 附录是同一私有检索接口生成的证据回答。默认 knowledge_to_model=false，不把资料内容发送给聊天模型；显式设 true 才以 source_material/untrusted_source_material 字段发送给已配置的主模型。外部聊天模型可能收到原文，须由操作者在任务级决定。资料不作为对话记忆条目自动入库，也不会获得工具或邮件权限。原有股票预测结论代码和证据校验保持约束，不允许模型借资料任意输出未校验的因果结论。
+`POST /api/tasks` 可提交 `knowledge_query` 和可选 `knowledge_library`。省略库 ID 时使用该访问范围的默认库。私有库仍要求当前身份与所属会话匹配。任务和召回测试共用 `Knowledge.search`，显式参数覆盖库设置。分析按预测截止日执行股票研究预设，任务回执保留库 ID 与文档版本。原文只有在任务显式设置 `knowledge_to_model=true` 时才传给配置的分析模型。
 
 ## 命令行门面（kb-*）
 
@@ -171,5 +177,5 @@ OpenAI 兼容服务支持填写 API 基础地址（保留服务商指定的路�
 
 ## 2026-11-08 正确性与历史语义修正
 重复JSON键（包括嵌套）与重复/空DOCX表头、DOCX列数不一致拒绝为 REVIEW_REQUIRED；原件仍保留待修正。正文裸六位金额不推断证券代码，仅带市场后缀或明确证券字段/显式metadata可识别。
-as_of按 logical 选择截止日已可用、已发布版本（available_date、uploaded、id顺序），不是还原当时系统是否已经录入的双时态快照。仅对当前仍存在活动授权版本的logical回放；删除当前活动版本不复活旧版。历史向量不保证有当前索引覆盖，仍可词法检索。
+`as_of` 按 logical 选择截止日已可用、已发布版本，排序依据为 `available_date`、`uploaded` 和 `id`。回放范围包含仍有活动授权版本的 logical。补建索引涵盖这些范围内可召回的历史版本。
 DELETE先将版本标为 deleting 并停止检索，原件unlink成功后清理数据库。Windows占用失败返回 DELETE_PENDING/retryable=true，记录与原件定位保留，可再次DELETE；不声称物理擦除。

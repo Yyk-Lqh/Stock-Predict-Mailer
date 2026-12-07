@@ -5,9 +5,12 @@ import json
 import math
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from ..agent_service.contracts import ServiceError
+
+LOCAL_EMBEDDING = {"provider": "ollama", "base_url": "http://127.0.0.1:11434",
+                   "model": "embeddinggemma:latest"}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -20,6 +23,14 @@ def endpoint_base(provider, url):
         return url
     url = url.rstrip("/")
     return url.removesuffix("/embeddings") if provider == "openai_compatible" else url
+
+
+def local_endpoint(cfg):
+    return urlsplit(cfg["base_url"]).hostname in ("localhost", "127.0.0.1", "::1")
+
+
+def index_identity(cfg):
+    return (cfg["provider"], endpoint_base(cfg["provider"], cfg["base_url"]), cfg["model"], cfg["version"])
 
 
 def configuration(raw, *, require_consent=True):
@@ -64,8 +75,9 @@ class EmbeddingAdapter:
         if cfg.get("api_key"):
             headers["Authorization"] = "Bearer " + cfg["api_key"]
         request = Request(endpoint_base(cfg["provider"], cfg["base_url"]) + suffix, json.dumps(payload).encode(), headers)
+        handlers = [ProxyHandler({}), NoRedirect] if local_endpoint(cfg) else [NoRedirect]
         try:
-            with build_opener(NoRedirect).open(request, timeout=cfg["timeout_seconds"]) as response:
+            with build_opener(*handlers).open(request, timeout=cfg["timeout_seconds"]) as response:
                 raw = response.read(8 * 1024 * 1024 + 1)
             if len(raw) > 8 * 1024 * 1024:
                 raise ValueError()

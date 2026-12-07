@@ -31,12 +31,12 @@ $env:STOCK_PREDICT_MAILER_BACKUP_KEY = (& .\.venv\Scripts\python.exe -c "from cr
 ```powershell
 # 先通过原方式或 runtime stop 显式停止相关写入者。
 # 8767 若为未登记旧服务，工具不会接管或杀进程。
-$snapshotPlan = & .\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml backup plan --crawler-workspace 'D:\data\crawler' --port 8767 | ConvertFrom-Json
+$snapshotPlan = & .\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml backup plan --crawler-workspace 'D:\data\crawler' --port 8767 | ConvertFrom-Json
 $snapshotPlan
 
 # ready=true 后审阅来源、files、counts、vaults 和 plan_id。
 New-Item -ItemType Directory -Path '.\backups' -Force | Out-Null
-& .\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml backup create --crawler-workspace 'D:\data\crawler' --port 8767 --output '.\backups\manual-20261115.spmbak' --expected-plan $snapshotPlan.plan_id
+& .\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml backup create --crawler-workspace 'D:\data\crawler' --port 8767 --output '.\backups\manual-20261115.spmbak' --expected-plan $snapshotPlan.plan_id
 ```
 
 plan 的 files/bytes 是**原始来源清单**，可能包括 WAL；create 输出 files 是最终合并镜像的文件数，因此可能更少。plan_id 绑定来源路径、端口、配置及文件内容；修改任何来源后必须重新审阅。输出必须位于来源之外的已有目录，不能覆盖已有包。文件系统不支持安全的不可覆盖发布时会明确失败，不降级为覆盖写入。
@@ -48,10 +48,10 @@ plan 的 files/bytes 是**原始来源清单**，可能包括 WAL；create 输�
 verify/restore 不要求原 TOML 仍存在，也不构造 Store/Worker；只需要安装的命令、归档、备份密钥，以及归档要求的正式主密钥。
 
 ```powershell
-& .\.venv\Scripts\stock-predict-mailer.exe backup verify --archive '.\backups\manual-20261115.spmbak'
+& .\.venv\Scripts\stock-research-workbench.exe backup verify --archive '.\backups\manual-20261115.spmbak'
 
 # 父目录必须已存在，target 本身必须从未存在；不能复用空目录。
-& .\.venv\Scripts\stock-predict-mailer.exe backup restore --archive '.\backups\manual-20261115.spmbak' --target '.\data\restore-check-20261115'
+& .\.venv\Scripts\stock-research-workbench.exe backup restore --archive '.\backups\manual-20261115.spmbak' --target '.\data\restore-check-20261115'
 ```
 
 先认证解密，再检查清单、版本/平台、大小上限、ZIP 普通文件类型、重复/越界/Windows 特殊路径、文件 SHA、数据库结构及密钥配套。恢复在目标旁的私有暂存目录完成，以不可覆盖的目录发布；目标即使在发布前被其他操作创建，也不会被替换。已有源目录、目标及原始加密包保持不变。
@@ -66,7 +66,7 @@ verify/restore 不要求原 TOML 仍存在，也不构造 Store/Worker；只需�
 可以只读检查新副本：
 
 ```powershell
-& .\.venv\Scripts\stock-predict-mailer.exe --config '.\data\restore-check-20261115\restored-agent.toml' doctor --crawler-workspace '.\data\restore-check-20261115\crawler' --skip-port-check
+& .\.venv\Scripts\stock-research-workbench.exe --config '.\data\restore-check-20261115\restored-agent.toml' doctor --crawler-workspace '.\data\restore-check-20261115\crawler' --skip-port-check
 ```
 
 根据 receipt/verify 的 vaults 选择开发或正式模式；当前进程 MASTER_KEY 会影响以后启动控制台时选择哪个库。恢复不会自动设置环境变量，也不会把原配置的外部路径改指向新数据。需要真实输入/SMTP 时，应另建经过核对的配置。

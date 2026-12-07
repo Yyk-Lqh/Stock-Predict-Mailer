@@ -10,9 +10,9 @@
 
 ```powershell
 uv sync --locked
-uv run stock-predict-mailer --config config/agent-crawler-example.toml run
+uv run stock-research-workbench --config config/agent-crawler-example.toml run
 # 上一条生成报告并入队；--send 执行配置中的投递。
-uv run stock-predict-mailer --config config/agent-crawler-example.toml run --send
+uv run stock-research-workbench --config config/agent-crawler-example.toml run --send
 ```
 
 示例 transport=file，`--send` 仅生成本地 EML，状态 simulated。SMTP 仍沿用原授权及不确定状态处理，本阶段未做真实邮箱验收。已有知识库/研究环境用 `uv sync --all-extras --locked` 保留全部可选功能；读取 CSV 本身不需要 crawler 依赖。

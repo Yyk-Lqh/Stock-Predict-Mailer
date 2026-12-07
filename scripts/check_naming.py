@@ -1,20 +1,5 @@
 #!/usr/bin/env python
-"""Fail when a stray spelling of the project name appears in the repository.
-
-The project is called **Stock-Predict-Mailer**. ``src/stock_predict_mailer/naming.py``
-explains which mechanical form belongs where; this script is the enforcement.
-
-Checks, in order of how often they actually break:
-
-1. misspellings of the proper name (``Stock Predict Mailer``, ``Stock_Predict_Mailer``);
-2. the retired CLI alias ``stock-mailer`` (the command is ``stock-predict-mailer``);
-3. the retired UI brand ``Signal Desk``;
-4. the legacy env prefix ``SPM_`` outside the two places that are allowed to know
-   about it (``naming.py`` defines it, ``tests/`` proves the fallback works).
-
-Historical archives are skipped on purpose: rewriting an old README would make the
-record claim something that never happened.
-"""
+"""Validate project branding and compatibility identifier conventions."""
 from __future__ import annotations
 
 import re
@@ -25,17 +10,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 SKIP_PREFIXES = (".git/", ".workbuddy/", "data/", "artifacts/", "node_modules/", "__pycache__/", ".tmp")
-SKIP_FILES = {"docs/legacy-readme.md", "scripts/check_naming.py", "tests/test_naming.py"}
-TEXT_SUFFIXES = {".py", ".md", ".toml", ".json", ".yml", ".yaml", ".html", ".js", ".css", ".txt", ".cfg", ".ini", ".ps1", ".sh"}
+SKIP_FILES = {"CHANGELOG.md", "docs/legacy-readme.md", "scripts/check_naming.py", "tests/test_naming.py"}
+TEXT_SUFFIXES = {".py", ".md", ".toml", ".json", ".yml", ".yaml", ".html", ".js", ".mjs", ".css", ".svg", ".txt", ".cfg", ".ini", ".ps1", ".sh"}
 
 # Why each rule exists, printed with the finding so the fix is obvious.
 RULES: list[tuple[str, re.Pattern[str], str]] = [
-    ("proper-name", re.compile(r"Stock[ _]Predict[ _]Mailer|StockPredictMailer(?!\w)"),
-     "prose must read Stock-Predict-Mailer (hyphenated, three capitals)"),
+    ("proper-name", re.compile(r"Stock[ _]Research[ _]Workbench|StockResearchWorkbench(?!\w)"),
+     "prose must read Stock-Research-Workbench"),
+    ("old-repo", re.compile(r"Yyk-Lqh/stock-predict-mailer(?=[/?#.]|$)", re.IGNORECASE),
+     "use Yyk-Lqh/Stock-Research-Workbench for GitHub links"),
     ("old-command", re.compile(r"(?<![\w-])stock-mailer(?![\w-])"),
-     "the CLI entry point is stock-predict-mailer"),
-    ("old-brand", re.compile(r"Signal Desk"),
-     "the UI brand is Stock-Predict-Mailer"),
+     "the preferred CLI is stock-research-workbench"),
+    ("old-brand", re.compile(r"Stock(?:[ -]Predict[ -]Mailer|PredictMailer)(?![\w])|Stock_Predict_Mailer|Signal Desk"),
+     "the UI brand is Stock-Research-Workbench"),
     ("legacy-env", re.compile(r"(?<![\w])SPM_[A-Z]"),
      "environment variables are STOCK_PREDICT_MAILER_<KEY>"),
 ]
@@ -77,7 +64,7 @@ def main() -> int:
         print("\n".join(findings))
         print(f"\nnaming: {len(findings)} stray reference(s); see src/stock_predict_mailer/naming.py")
         return 1
-    print("naming: Stock-Predict-Mailer is spelled consistently")
+    print("naming: Stock-Research-Workbench is spelled consistently")
     return 0
 
 

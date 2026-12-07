@@ -13,11 +13,12 @@ import urllib.request
 from datetime import datetime, timedelta
 
 from ...control import market_feed
+from ...naming import PROJECT_NAME
 from ..contract import declare
 
 BARS_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={symbol},day,{beg},{end},640,"
 CHUNK_DAYS = 365
-USER_AGENT = "Mozilla/5.0 (compatible; Stock-Predict-Mailer/1)"
+USER_AGENT = f"Mozilla/5.0 (compatible; {PROJECT_NAME}/1)"
 
 
 class TencentError(RuntimeError):

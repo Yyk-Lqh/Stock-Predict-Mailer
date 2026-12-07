@@ -48,7 +48,7 @@ prototype/
 
 ## 一个运行，两个视图
 
-办公区**不是第二个模拟器**。`app.js` 的 `play()` 只管跑一遍 `mock.buildRun()` 的队列，同时把每条事件广播出去（`window.StockPredictMailerApp.on("start" | "item" | "finish" | "reset")`），办公区订阅后翻译成画面：
+办公区**不是第二个模拟器**。`app.js` 的 `play()` 只管跑一遍 `mock.buildRun()` 的队列，同时把每条事件广播出去（`window.StockResearchWorkbenchApp.on("start" | "item" | "finish" | "reset")`），办公区订阅后翻译成画面：
 
 | 运行事件 | 办公区的反应 |
 |---|---|
@@ -189,7 +189,7 @@ prototype/
 后端**不能改**，这意味着只能交付 `index.html`、`style.css`、`app.js`、`memory.js` 四个文件：
 
 - **CSS 直接拼接。** 七个 css 文件按 tokens → base → layout → form → viz → report → office 顺序合并成 `style.css`，无 `@import`、无嵌套。`viz.css` 必须排在 `form.css` 之后（它覆盖分段控件的内边距）。办公区的所有选择器都挂在 `#view-office` 下，`--of-*` 这些场景色板也只在视图内生效，不会污染控制台其余部分。
-- **JS 也要合并成一个 `app.js`。** 六个脚本用 `window.StockPredictMailerMock` / `StockPredictMailerRender` / `Actors` / `Scene` / `Office` 命名空间通信，没有 import/export，去掉外层 IIFE 顺序拼接即可。**顺序有依赖**：mock → render → actors → scene → office → app。
+- **JS 也要合并成一个 `app.js`。** 六个脚本用 `window.StockResearchWorkbenchMock` / `StockResearchWorkbenchRender` / `Actors` / `Scene` / `Office` 命名空间通信，没有 import/export，去掉外层 IIFE 顺序拼接即可。**顺序有依赖**：mock → render → actors → scene → office → app。
 - **不能有内联脚本或样式。** 现有 CSP 是 `script-src 'self'; style-src 'self'`。角色现在全是矢量，连 `img-src data:` 都不再需要——比上一版少一条依赖。
 - **静态路由是白名单。** `server.py` 只放行那四个路径，所以不能新增 `/assets/*`，也不能用字体或图标 CDN。
 - **体积。** 全部源码约 260 KB（去掉位图后比上一版少了 190 KB），合并后可压到 120 KB 左右。零依赖、零构建换来的就是这个体积和「不需要后端放行任何资源」。

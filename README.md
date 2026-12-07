@@ -1,12 +1,12 @@
-# Stock-Predict-Mailer
+# Stock-Research-Workbench
 
 **Local stock research, forecast analysis, and visual workflows with traceable evidence.**
 
 English · [简体中文](README.zh-CN.md)
 
-[![CI on main](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/actions/workflows/ci.yml)
+[![CI on main](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml)
 [![Source version 0.6.0](https://img.shields.io/badge/source-0.6.0-2563eb)](src/stock_predict_mailer/__init__.py)
-[![Latest tagged version](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Predict-Mailer?label=latest%20tag)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/tags)
+[![Latest tagged version](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Research-Workbench?label=latest%20tag)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/tags)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![CI on Linux and Windows](https://img.shields.io/badge/CI%20platforms-Linux%20%7C%20Windows-475569)](.github/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
@@ -20,18 +20,20 @@ Open the loopback console to analyze an upstream stock prediction, run a researc
 Install Git, Python 3.11 or later, and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```shell
-git clone https://github.com/Yyk-Lqh/Stock-Predict-Mailer.git
-cd Stock-Predict-Mailer
+git clone https://github.com/Yyk-Lqh/Stock-Research-Workbench.git
+cd Stock-Research-Workbench
 uv sync --locked
-uv run stock-predict-mailer --config config/agent-example.toml console --port 8767
+uv run stock-research-workbench --config config/agent-example.toml console --port 8767
 ```
+
+Existing installations can keep using the `stock-predict-mailer` command. The Python distribution, import package, and environment variables retain their established identifiers.
 
 Open [127.0.0.1:8767](http://127.0.0.1:8767) and choose **准备离线示例** (Prepare offline example) to load a synthetic forecast and a Mock model. For a real model, configure a model profile in Settings and select it for the task or workflow. The console without `STOCK_PREDICT_MAILER_MASTER_KEY` uses a development database and key. Reopening an existing encrypted workspace requires its original path and key. [Console guide](docs/control-console.md)
 
 The standalone CLI demo generates a report and a simulated email without network services after installation.
 
 ```shell
-uv run stock-predict-mailer --config config/agent-example.toml run --send
+uv run stock-research-workbench --config config/agent-example.toml run --send
 ```
 
 The command prints the report path and mail receipt. A `simulated` receipt points to a local `.eml` under the configured workspace. [Mail guide](docs/mail-and-running.md)
@@ -52,7 +54,7 @@ Open **知识库** (Knowledge) from the sidebar. Create or select a library, add
 ```shell
 uv sync --locked --extra knowledge
 ollama pull embeddinggemma:latest
-uv run stock-predict-mailer --config config/agent-example.toml knowledge-worker --poll 2
+uv run stock-research-workbench --config config/agent-example.toml knowledge-worker --poll 2
 ```
 
 Start Ollama locally and run the worker alongside the console using the same configuration and key. Published libraries support keyword and hybrid retrieval, with separate **General** and **Stock research** presets. With parent-child chunking, child chunks match the query and parent chunks provide context. The console's retrieval test can open the exact cited source. [Embedding setup and retrieval](docs/private-knowledge.md) · [Upgrade and rollback](docs/knowledge-cutover-runbook.md)
@@ -83,6 +85,6 @@ CI covers Linux and Windows, with Python 3.11 and 3.13 in the full matrix. Regen
 - [Documentation index](docs/README.md) · [Input contracts](docs/interfaces.md) · [Console API](docs/control-api.md)
 - [Workflow guide](docs/professional-workflow.md) · [Knowledge guide](docs/private-knowledge.md) · [Conversation memory](docs/conversation-memory.md)
 - [Runtime and service status](docs/runtime-lifecycle.md) · [Backup and restore](docs/workspace-backup.md) · [Security policy](SECURITY.md)
-- [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Issues](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/issues) · [MIT license](LICENSE)
+- [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Issues](https://github.com/Yyk-Lqh/Stock-Research-Workbench/issues) · [MIT license](LICENSE)
 
 The console is designed for a single local workspace. Original knowledge files and service credentials use encryption. Local file permissions protect indexes and text excerpts. Real market data, model calls, and mail delivery require the corresponding configured services. [Live integration record](docs/real-integration-validation.md)

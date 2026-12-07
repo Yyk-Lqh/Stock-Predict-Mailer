@@ -7,9 +7,9 @@
 在项目根目录执行，替换为实际使用的配置与采集工作区：
 
 ```powershell
-uv run stock-predict-mailer --config config/agent-example.toml db status --crawler-workspace data/crawler
-uv run stock-predict-mailer --config config/agent-example.toml db plan --store knowledge
-uv run stock-predict-mailer --config config/agent-example.toml db plan --store knowledge --rehearse --expected-plan <上一条返回的plan_id>
+uv run stock-research-workbench --config config/agent-example.toml db status --crawler-workspace data/crawler
+uv run stock-research-workbench --config config/agent-example.toml db plan --store knowledge
+uv run stock-research-workbench --config config/agent-example.toml db plan --store knowledge --rehearse --expected-plan <上一条返回的plan_id>
 ```
 
 `--store` 支持 `all`（默认）、`mail`、`control`、`development`、`knowledge`、`legacy`、`crawler`。应用根目录来自 TOML 的 workspace；采集目录来自参数或现有 crawler 环境变量/默认目录。参数不会持久化。演练须使用与计划相同的目录和参数。

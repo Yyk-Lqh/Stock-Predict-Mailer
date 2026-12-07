@@ -17,7 +17,7 @@
 
 ## 验收
 
-- CLI：`stock-predict-mailer --config ... doctor [--port 8767] [--skip-port-check] [--crawler-workspace ...]`；ok=0、warning=1、error=2。warning 不是“已损坏”，可能表示需要人工确认的运行状态。
+- CLI：`stock-research-workbench --config ... doctor [--port 8767] [--skip-port-check] [--crawler-workspace ...]`；ok=0、warning=1、error=2。warning 不是“已损坏”，可能表示需要人工确认的运行状态。
 - 无数据库也能执行，不初始化服务；有异常库时继续检查其他组件。所有建议仅展示，不执行。
 - 严格区分端口可启动性、数据库可读性、锁状态和真实运行健康；未验证的项清楚说明。
 - 不改变现有 CLI run/console/Worker 行为，不新增依赖或前端界面，不在真实数据上演练修复。

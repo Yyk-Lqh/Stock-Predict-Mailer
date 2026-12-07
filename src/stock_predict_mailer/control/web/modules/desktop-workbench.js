@@ -860,7 +860,7 @@ window.DesktopWorkbench = (() => {
   }
   function exportWorkflow() {
     const blob=new Blob([JSON.stringify(safeGraph(graph,true),null,2)],{type:'application/json'}), url=URL.createObjectURL(blob);
-    const link=document.createElement('a');link.href=url;link.download='stock-predict-mailer-workflow.json';link.click();URL.revokeObjectURL(url);
+    const link=document.createElement('a');link.href=url;link.download='stock-research-workbench-workflow.json';link.click();URL.revokeObjectURL(url);
     setMessage('工作流已导出');
   }
   async function importWorkflow(event) {

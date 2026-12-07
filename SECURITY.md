@@ -10,7 +10,7 @@ Security fixes target the current `main` branch and the current 0.5.x code line.
 
 Do not post exploit details, credentials, private documents, or sensitive logs in public issues, discussions, or pull requests.
 
-At the time of this policy refresh, GitHub private vulnerability reporting is **not enabled** for this repository, and no dedicated security email is published. Do not assume the advisory creation URL is a working private inbox. If a **Report a vulnerability** button becomes available in the [Security tab](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/security), use that private channel. Otherwise, open a minimal [contact request](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/issues/new/choose) asking the [maintainer](https://github.com/Yyk-Lqh) to provide a confidential channel. Include no vulnerability description, affected private identities, exploit, or secrets in that public request. Wait for a private channel before sending details.
+At the time of this policy refresh, GitHub private vulnerability reporting is **not enabled** for this repository, and no dedicated security email is published. Do not assume the advisory creation URL is a working private inbox. If a **Report a vulnerability** button becomes available in the [Security tab](https://github.com/Yyk-Lqh/Stock-Research-Workbench/security), use that private channel. Otherwise, open a minimal [contact request](https://github.com/Yyk-Lqh/Stock-Research-Workbench/issues/new/choose) asking the [maintainer](https://github.com/Yyk-Lqh) to provide a confidential channel. Include no vulnerability description, affected private identities, exploit, or secrets in that public request. Wait for a private channel before sending details.
 
 Once a private channel is established, provide the affected commit/version and OS, minimal synthetic reproduction, expected/observed behavior, impact, and any mitigation. Redact real data and credentials. Coordinate disclosure with maintainers; this volunteer project has no guaranteed response or remediation SLA.
 
@@ -37,7 +37,7 @@ Poor forecast accuracy is not itself a vulnerability. A bypass of the documented
 
 不要在公开 Issue、讨论或 PR 发布漏洞细节、凭据、私有文档和敏感日志。本次更新时，仓库**未启用 GitHub 私密漏洞报告**，也没有公布专用安全邮箱；不要把创建 advisory 的链接当作可用私密收件箱。
 
-如果 [Security 页面](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/security) 后续出现“Report a vulnerability”，使用该私密入口。否则，通过[最小联系请求](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/issues/new/choose)请[维护者](https://github.com/Yyk-Lqh)提供私密渠道；公开请求不附漏洞描述、受影响私人身份、利用代码或密钥，等私密渠道确认后再发送细节。
+如果 [Security 页面](https://github.com/Yyk-Lqh/Stock-Research-Workbench/security) 后续出现“Report a vulnerability”，使用该私密入口。否则，通过[最小联系请求](https://github.com/Yyk-Lqh/Stock-Research-Workbench/issues/new/choose)请[维护者](https://github.com/Yyk-Lqh)提供私密渠道；公开请求不附漏洞描述、受影响私人身份、利用代码或密钥，等私密渠道确认后再发送细节。
 
 私下提供版本/提交、系统、最小合成复现、预期与实际结果、影响和缓解方式，删除真实资料及凭据。与维护者协商披露；志愿项目不承诺响应或修复 SLA。
 

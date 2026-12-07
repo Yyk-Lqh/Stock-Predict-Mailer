@@ -5,10 +5,10 @@
 #[project]
 ## Canonical identity lives in src/stock_predict_mailer/naming.py; the values here
 ## follow rule, not taste: index names are lowercase-hyphen, import paths are
-## snake_case, and prose is "Stock-Predict-Mailer".
+## snake_case, and prose is "Stock-Research-Workbench".
 #name = "stock-predict-mailer"
 #dynamic = ["version"]
-#description = "Prediction analysis agent and reliable email notification service"
+#description = "Local stock research workbench with forecast analysis, knowledge retrieval, and visual workflows"
 #readme = "README.md"
 #requires-python = ">=3.11"
 #dependencies = ["tzdata>=2024.1", "cryptography>=43,<50", "mcp>=1.30,<2", "jsonschema>=4.23,<5"]
@@ -49,10 +49,10 @@ build-backend = "hatchling.build"
 [project]
 # Canonical identity lives in src/stock_predict_mailer/naming.py; the values here
 # follow rule, not taste: index names are lowercase-hyphen, import paths are
-# snake_case, and prose is "Stock-Predict-Mailer".
+# snake_case, and prose is "Stock-Research-Workbench".
 name = "stock-predict-mailer"
 dynamic = ["version"]
-description = "Prediction analysis agent and reliable email notification service"
+description = "Local stock research workbench with forecast analysis, knowledge retrieval, and visual workflows"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["tzdata>=2024.1", "cryptography>=43,<50", "mcp>=1.30,<2", "jsonschema>=4.23,<5", "jinja2>=3.1.6,<4"]
@@ -66,6 +66,11 @@ trees = ["lightgbm>=4,<5"]
 dev = ["ruff==0.17.2"]
 
 [project.scripts]
+stock-research-workbench = "stock_predict_mailer.cli:main"
+stock-research-workbench-crawler = "mcp_server.server:main"
+stock-research-workbench-crawler-verify = "mcp_server.verify:main"
+stock-research-workbench-datamart = "mcp_server.datamart_servers:main"
+# Installed before the rename and still supported by existing automation.
 stock-predict-mailer = "stock_predict_mailer.cli:main"
 stock-predict-mailer-crawler = "mcp_server.server:main"
 stock-predict-mailer-crawler-verify = "mcp_server.verify:main"

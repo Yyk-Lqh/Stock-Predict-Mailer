@@ -5,9 +5,9 @@
 ## 只读状态与日志
 
 ```powershell
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml runtime status console
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml runtime logs console --limit 30
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml doctor
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml runtime status console
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml runtime logs console --limit 30
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml doctor
 ```
 
 `verified` 表示登记的主机、工作区、实例、OS 进程创建标识、终身锁与新鲜心跳一致；同时看 `phase`，starting 不等于已经可以处理请求。Windows 核对进程创建时间，Linux 核对 boot ID 与 /proc starttime；不支持的系统或权限不足时返回 unknown。**仅 PID 相同不算身份匹配**。
@@ -22,11 +22,11 @@ logs 只读取经过验证的结构化生命周期事件，不显示供应商正
 
 ```powershell
 # 只启动控制台；不会顺带启动 Worker。
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml runtime start console --port 8767
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml runtime start console --port 8767
 
 # 以下命令可能立即处理已有队列、联网或调用已授权服务，按实际需要单独执行。
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml runtime start knowledge_worker --poll 2
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml runtime start crawler_worker --poll 2 --crawler-workspace 'D:\data\crawler'
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml runtime start knowledge_worker --poll 2
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml runtime start crawler_worker --poll 2 --crawler-workspace 'D:\data\crawler'
 ```
 
 console/knowledge_worker 使用 TOML 的工作区；crawler_worker 使用显式 crawler-workspace，否则依次沿用采集环境变量或当前目录下 data/crawler。查询、启动和停止时必须选择同一工作区。
@@ -44,9 +44,9 @@ start 使用当前 Python 解释器、调用方的工作目录及进程环境，
 先从 status 或 start 的输出取得 instance，再提交停止请求：
 
 ```powershell
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml runtime stop console --instance '<instance_id>' --wait 10
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml runtime stop knowledge_worker --instance '<instance_id>' --wait 10
-.\.venv\Scripts\stock-predict-mailer.exe --config config/agent-example.toml runtime stop crawler_worker --instance '<instance_id>' --wait 10 --crawler-workspace 'D:\data\crawler'
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml runtime stop console --instance '<instance_id>' --wait 10
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml runtime stop knowledge_worker --instance '<instance_id>' --wait 10
+.\.venv\Scripts\stock-research-workbench.exe --config config/agent-example.toml runtime stop crawler_worker --instance '<instance_id>' --wait 10 --crawler-workspace 'D:\data\crawler'
 ```
 
 stop 只写属于该 instance 的 stop.json。旧请求不能停止新实例，工作区不匹配、PID 被复用、主机不同或身份未知时拒绝；从不使用 kill/taskkill 或按 PID 发送信号。

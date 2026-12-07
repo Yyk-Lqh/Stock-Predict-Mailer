@@ -634,7 +634,7 @@ window.KnowledgeImport = (() => {
       else if(draft.worker&&!draft.worker.online){
         const note=text(main,'div','','note warn');
         text(note,'p','文件已保存，当前入库进程离线。使用启动控制台的同一配置启动入库进程，队列会自动继续。');
-        text(note,'code','uv run stock-predict-mailer --config config/local.toml runtime start knowledge_worker');
+        text(note,'code','uv run stock-research-workbench --config config/local.toml runtime start knowledge_worker');
       } else if(draft.worker?.online)text(main,'p','入库进程在线，状态将自动更新。','hint');
     }
     listItems(draft,entry,main);

@@ -7,7 +7,7 @@
 为当前配置的 file/http 预测准备匹配的 definition.json，再执行：
 
 ```powershell
-uv run stock-predict-mailer --config config/local.toml run --evaluation-definition definition.json
+uv run stock-research-workbench --config config/local.toml run --evaluation-definition definition.json
 ```
 
 命令首先读取并校验上游预测，然后注册该预测与定义，再获取上下文、分析、保存报告及入队邮件。`--send` 延续原有明确交付选项；不加此选项只入队。未提供 `--evaluation-definition` 时不创建归档，分析内容及身份规则保持原样。默认 Mock 的生成时间/身份可能随调用变化；复现同一注册应使用固定的 file/http 预测。

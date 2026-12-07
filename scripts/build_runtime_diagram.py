@@ -15,7 +15,7 @@ ROW_COLORS = ["#60a5fa", "#34d399", "#fbbf24", "#a78bfa"]
 CONTENT = {
     "en": {
         "title": "How the workbench runs",
-        "subtitle": "Stock-Predict-Mailer / forecast analysis, shared knowledge, and visual workflows",
+        "subtitle": "Stock-Research-Workbench / forecast analysis, shared knowledge, and visual workflows",
         "lanes": [
             "01 / FORECAST ANALYSIS",
             "02 / SHARED KNOWLEDGE PUBLICATION",
@@ -47,7 +47,7 @@ CONTENT = {
     },
     "zh-CN": {
         "title": "工作台运行流程",
-        "subtitle": "Stock-Predict-Mailer / 预测分析、统一知识库和可视化流程",
+        "subtitle": "Stock-Research-Workbench / 预测分析、统一知识库和可视化流程",
         "lanes": [
             "01 / 预测分析与报告",
             "02 / 统一知识库入库与检索",

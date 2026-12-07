@@ -5,8 +5,8 @@
 实施顺序：先验证完整来源清单和已审阅结构摘要；检查组件/业务锁与控制台端口；认证解密并验证现有备份；比较备份的来源 plan_id；重新检查全部来源文件和停写状态。任何一步不匹配即阻断，不输出底层异常或正文。
 
 ```powershell
-uv run stock-predict-mailer --config config/local.toml db plan --crawler-workspace data/crawler
-uv run stock-predict-mailer --config config/local.toml db preflight --crawler-workspace data/crawler --archive D:/backups/snapshot.spmbak --expected-plan <结构计划的plan_id>
+uv run stock-research-workbench --config config/local.toml db plan --crawler-workspace data/crawler
+uv run stock-research-workbench --config config/local.toml db preflight --crawler-workspace data/crawler --archive D:/backups/snapshot.spmbak --expected-plan <结构计划的plan_id>
 ```
 
 实际检查前，应按[备份手册](workspace-backup.md)停止写入者并显式创建加密备份。备份密钥来自默认 BACKUP_KEY 的规范环境引用或 `--key-env`；生产主密钥仍须在终端环境可用。应用/采集目录、原 TOML 路径、文件内容和控制台端口均须与备份清单匹配。检查整个工作区，不支持只选某个库以忽略其他库的变化。

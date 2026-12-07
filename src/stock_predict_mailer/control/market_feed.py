@@ -15,6 +15,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from ..naming import PROJECT_NAME
 from ..plugins.errors import PluginError
 
 SHANGHAI = timezone(timedelta(hours=8))
@@ -59,7 +60,7 @@ def _number(value, field, low=None, high=None):
 
 
 def _http(url, timeout, encoding, referer=None):
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; Stock-Predict-Mailer/1)", "Accept": "*/*"}
+    headers = {"User-Agent": f"Mozilla/5.0 (compatible; {PROJECT_NAME}/1)", "Accept": "*/*"}
     if referer:
         headers["Referer"] = referer
     request = urllib.request.Request(url, headers=headers)

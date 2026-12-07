@@ -1,4 +1,4 @@
-# Stock-Predict-Mailer 项目介绍与前端开发交接
+# Stock-Research-Workbench 项目介绍与前端开发交接
 
 本文交给负责页面设计、组件实现和前后端联调的开发者。先了解业务边界，再按页面和接口实施；无需掌握模型训练代码即可接手。
 
@@ -224,7 +224,7 @@ async function initializeSession() {
 需要 Python3.11+。从仓库根目录执行 `uv sync`。服务端运行者应从外部秘密管理方式注入 STOCK_PREDICT_MAILER_MASTER_KEY；仅首次创建一次性演示工作区时，可按 [控制台手册](control-console.md) 的命令生成会话内 key，不打印、不提交，且后续重启不要重新生成覆盖。
 
 ```powershell
-uv run stock-predict-mailer --config config/agent-example.toml console --port 8767
+uv run stock-research-workbench --config config/agent-example.toml console --port 8767
 ```
 
 打开 `http://127.0.0.1:8767`，先确认现有控制台可用。MCP HTTP Mock 可在另一个终端启动：

@@ -1,12 +1,12 @@
-# Stock-Predict-Mailer
+# Stock-Research-Workbench
 
 **本机股票研究、预测分析与可追溯的可视化工作流。**
 
 [English](README.md) · 简体中文
 
-[![主分支 CI](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/actions/workflows/ci.yml)
+[![主分支 CI](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml)
 [![源码版本 0.6.0](https://img.shields.io/badge/source-0.6.0-2563eb)](src/stock_predict_mailer/__init__.py)
-[![最新 Git 标签](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Predict-Mailer?label=latest%20tag)](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/tags)
+[![最新 Git 标签](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Research-Workbench?label=latest%20tag)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/tags)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![Linux 与 Windows CI](https://img.shields.io/badge/CI%20platforms-Linux%20%7C%20Windows-475569)](.github/workflows/ci.yml)
 [![MIT 许可证](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
@@ -20,18 +20,20 @@
 准备 Git、Python 3.11 或更高版本，以及 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
 
 ```shell
-git clone https://github.com/Yyk-Lqh/Stock-Predict-Mailer.git
-cd Stock-Predict-Mailer
+git clone https://github.com/Yyk-Lqh/Stock-Research-Workbench.git
+cd Stock-Research-Workbench
 uv sync --locked
-uv run stock-predict-mailer --config config/agent-example.toml console --port 8767
+uv run stock-research-workbench --config config/agent-example.toml console --port 8767
 ```
+
+已有脚本可继续运行 `stock-predict-mailer`。Python 发行包、导入名和环境变量沿用原标识。
 
 访问 [127.0.0.1:8767](http://127.0.0.1:8767)，点击「准备离线示例」加载合成预测和 Mock 模型。使用真实模型时，在设置中添加可用的模型档案并选择应用到分析或流程。控制台在未配置 `STOCK_PREDICT_MAILER_MASTER_KEY` 时使用开发数据库和本机开发密钥。打开已有加密工作区需要原工作区路径和密钥。 [控制台手册](docs/control-console.md)
 
 也可从 CLI 生成报告和模拟邮件。依赖安装完成后，示例可离线运行。
 
 ```shell
-uv run stock-predict-mailer --config config/agent-example.toml run --send
+uv run stock-research-workbench --config config/agent-example.toml run --send
 ```
 
 命令返回报告路径和邮件回执。`simulated` 表示工作区内生成了本地 `.eml` 文件。 [邮件手册](docs/mail-and-running.md)
@@ -52,7 +54,7 @@ uv run stock-predict-mailer --config config/agent-example.toml run --send
 ```shell
 uv sync --locked --extra knowledge
 ollama pull embeddinggemma:latest
-uv run stock-predict-mailer --config config/agent-example.toml knowledge-worker --poll 2
+uv run stock-research-workbench --config config/agent-example.toml knowledge-worker --poll 2
 ```
 
 先启动本机 Ollama。处理进程与控制台使用相同的配置和密钥。已发布的资料支持关键词与混合检索，可选择「通用资料」或「股票研究」。父子分段使用子块匹配，命中后可展开父块上下文。召回测试可打开每条引用的来源。 [向量配置与检索](docs/private-knowledge.md) · [升级和回滚](docs/knowledge-cutover-runbook.md)
@@ -83,6 +85,6 @@ CI 的完整依赖矩阵覆盖 Linux 和 Windows 上的 Python 3.11 与 3.13。�
 - [文档索引](docs/README.md#chinese) · [输入契约](docs/interfaces.md) · [控制台 API](docs/control-api.md)
 - [工作流手册](docs/professional-workflow.md) · [知识库手册](docs/private-knowledge.md) · [对话记忆](docs/conversation-memory.md)
 - [运行状态与组件启停](docs/runtime-lifecycle.md) · [备份与恢复](docs/workspace-backup.md) · [安全策略](SECURITY.md#chinese)
-- [贡献指南](CONTRIBUTING.md#chinese) · [行为准则](CODE_OF_CONDUCT.md#chinese) · [问题反馈](https://github.com/Yyk-Lqh/Stock-Predict-Mailer/issues) · [MIT 许可证](LICENSE)
+- [贡献指南](CONTRIBUTING.md#chinese) · [行为准则](CODE_OF_CONDUCT.md#chinese) · [问题反馈](https://github.com/Yyk-Lqh/Stock-Research-Workbench/issues) · [MIT 许可证](LICENSE)
 
 控制台面向本机单用户工作区。知识库原件和服务凭据加密保存，索引和文本片段依赖本机文件权限保护。真实行情、模型回答和邮件投递取决于已配置的服务。 [真实服务联调记录](docs/real-integration-validation.md)

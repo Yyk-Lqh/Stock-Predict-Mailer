@@ -13,6 +13,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from ..agent_service.contracts import ServiceError, decode
 from ..core import digest
+from ..naming import PROJECT_NAME
 from . import registry
 from .builtin.export import DeclarativeExporter
 from .contract import PLUGIN_ID, PluginManifest, validate_manifest
@@ -33,7 +34,7 @@ class _NoRedirect(HTTPRedirectHandler):
 def _download(repository: str) -> bytes:
     request = Request(
         f"https://api.github.com/repos/{repository}/contents/{MANIFEST_NAME}",
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "Stock-Predict-Mailer"},
+        headers={"Accept": "application/vnd.github+json", "User-Agent": PROJECT_NAME},
     )
     max_response = MAX_MANIFEST_BYTES * 3
     try:

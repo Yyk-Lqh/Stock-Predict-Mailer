@@ -74,16 +74,16 @@ OpenAI 兼容 /embeddings 与 Ollama /api/embed 通过统一适配器调用；Ol
 uv sync --all-extras
 # console 与 worker 使用相同 workspace 和进程环境中的 STOCK_PREDICT_MAILER_MASTER_KEY。
 # 主密钥沿用现有控制台设置；不要生成新密钥覆盖已有工作区的密钥。
-uv run stock-predict-mailer --config config/local.toml console
+uv run stock-research-workbench --config config/local.toml console
 # 另开终端运行；持续轮询仅处理上传任务，与动态分析子 Agent 预算无关。
-uv run stock-predict-mailer --config config/local.toml knowledge-worker --poll 2
+uv run stock-research-workbench --config config/local.toml knowledge-worker --poll 2
 # 或一次处理当前队列，完成后退出：
-uv run stock-predict-mailer --config config/local.toml knowledge-worker --once
+uv run stock-research-workbench --config config/local.toml knowledge-worker --once
 ```
 
-需要后台常驻时，使用与控制台相同的配置运行 `uv run stock-predict-mailer --config config/local.toml runtime start knowledge_worker`。已提交的待处理文件会从队列继续处理。
+需要后台常驻时，使用与控制台相同的配置运行 `uv run stock-research-workbench --config config/local.toml runtime start knowledge_worker`。已提交的待处理文件会从队列继续处理。
 
-升级已有工作区时，运行 `uv run stock-predict-mailer --config config/local.toml knowledge-backfill` 查看历史分段的覆盖。加 `--apply` 使用该库配置的本机模型补建索引。控制台使用开发密钥时，命令加 `--development` 指定已有开发密钥库。命令保留文档、版本和引用标识，补建失败时原活动索引继续可用。配置外部 Embedding 的库在核对授权后通过该库的「重建索引」操作。
+升级已有工作区时，运行 `uv run stock-research-workbench --config config/local.toml knowledge-backfill` 查看历史分段的覆盖。加 `--apply` 使用该库配置的本机模型补建索引。控制台使用开发密钥时，命令加 `--development` 指定已有开发密钥库。命令保留文档、版本和引用标识，补建失败时原活动索引继续可用。配置外部 Embedding 的库在核对授权后通过该库的「重建索引」操作。
 
 只需知识库依赖时可用 `uv sync --extra knowledge --extra dev`；研究功能还需对应 research/trees extra。上传不会自动启动 worker。worker 每轮写心跳（`idle` / `busy` / `stopped`），控制台按「90 秒内有心跳且未写 stopped」判定在线：正常退出与 Ctrl+C 会写 stopped，被强杀则最多滞后 90 秒。独立进程持有自己的 OS 锁，避免双 worker 恢复对方的运行任务；进程中断后再次启动将 processing 标为失败，需显式 retry。`--once` 有失败任务返回 2，否则返回 0；`--poll` 为 .1–60 秒。每次解析完成保存 parsed 检查点，清洗完成保存 chunked 检查点，重试从其后继续。向量/索引发布事务失败回滚，不暴露半成品。
 

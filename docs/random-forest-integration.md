@@ -7,8 +7,8 @@
 从仓库根目录运行示例：
 
 ```powershell
-uv run --locked --extra research stock-predict-mailer predict-rf --features examples/rf-features.json --output data/agent-rf-local/prediction.json
-uv run --locked stock-predict-mailer --config config/agent-rf-example.toml run
+uv run --locked --extra research stock-research-workbench predict-rf --features examples/rf-features.json --output data/agent-rf-local/prediction.json
+uv run --locked stock-research-workbench --config config/agent-rf-example.toml run
 ```
 
 示例使用合成特征，报告走本地文件投递配置。接入实盘时，由数据面提供与训练一致的九列有限数值、标的、特征截面日期 `as_of`，并标记 `synthetic: false`。字段模板见 [rf-features.json](../examples/rf-features.json)。估值和财务分位需要在同一截面股票池中计算，财务因子须沿用训练脚本的公告日对齐口径。已同步的仓库尚缺训练脚本引用的量价及财务 CSV，因此当前验证使用合成特征。

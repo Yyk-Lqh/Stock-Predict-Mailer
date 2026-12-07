@@ -209,7 +209,14 @@ def validate_citations(cfg: Config, evidence: list[dict], cutoff: str) -> None:
                          timestamp(metadata["legacy"]["available_at"]) <= timestamp(cutoff))
         else:
             available = _available(metadata, as_of)
-        if not found["document"]["active"] or not available:
+        document = found["document"]
+        active = document["active"]
+        if not active and available and document["status"] == "ready":
+            with kb.db() as con:
+                active = con.execute("""SELECT 1 FROM documents WHERE owner=? AND logical=? AND hash=?
+                    AND active=1 AND status='ready' AND json_extract(metadata,'$.company_labels_from')=?""",
+                                     (owner, document["logical"], document["hash"], document["id"])).fetchone()
+        if not active or not available:
             raise ValueError("citation revoked, unauthorized or not yet available")
 
 
@@ -226,7 +233,8 @@ def revoke(cfg: Config, document_id: str) -> None:
         if row is None:
             raise ValueError("unknown document")
         origin = json.loads(row["metadata"]).get("origin", {})
-        clauses, parameters = "id=? AND owner=?", [document_id, owner]
+        clauses = "owner=? AND (id=? OR json_extract(metadata,'$.company_labels_from')=?)"
+        parameters = [owner, document_id, document_id]
         if origin.get("issuer") == owner and origin.get("grant"):
             clauses, parameters = "logical=? AND json_extract(metadata,'$.origin.grant')=?", [row["logical"], origin["grant"]]
         changed = con.execute(f"UPDATE documents SET active=0 WHERE active=1 AND {clauses} RETURNING owner", parameters)

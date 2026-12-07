@@ -7,7 +7,7 @@ import re
 import sqlite3
 import unicodedata
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -201,6 +201,7 @@ ERRORS = {"PARSE_OR_IMPORT_FAILED": "文件解析或导入失败，请检查格�
           "EMBEDDING_DIMENSION": "向量维度与活动索引不一致，请重建向量索引后重试",
           "EXTERNAL_CONSENT": "外部 Embedding 服务需要该知识库的资料外发授权",
           "INDEX_CHANGED": "资料或向量配置在处理期间变化，请重试",
+          "LABEL_SOURCE_CHANGED": "源资料已更新或下架，请重新核对当前版本",
           "INTERRUPTED": "工作进程中断，可重试已完成步骤之后的处理"}
 
 
@@ -263,7 +264,7 @@ class Knowledge:
         finally:
             con.close()
 
-    def ensure(self, owner):
+    def check_owner(self, owner):
         with self.store.db() as con:
             valid = con.execute("SELECT 1 FROM memory_owners WHERE id=?", (owner,)).fetchone()
         if not valid:
@@ -273,6 +274,9 @@ class Knowledge:
                 valid = row and con.execute("SELECT 1 FROM memory_owners WHERE id=?", (row[0],)).fetchone()
             if not valid:
                 raise ServiceError("FORBIDDEN", "私有用户不存在")
+
+    def ensure(self, owner):
+        self.check_owner(owner)
         with self.db() as con:
             con.execute("INSERT OR IGNORE INTO owners(owner) VALUES (?)", (owner,))
 
@@ -536,6 +540,15 @@ class Knowledge:
             if row is None:
                 row = con.execute("SELECT id FROM documents WHERE owner=? AND logical=? AND hash=? AND metadata=?",
                                   (owner, logical, fingerprint, packed(meta))).fetchone()
+            if row is None and companies:
+                for candidate in con.execute("SELECT id,metadata FROM documents WHERE owner=? AND logical=? AND hash=?",
+                                             (owner, logical, fingerprint)):
+                    previous = json.loads(candidate["metadata"])
+                    previous.pop("company_labels_from", None)
+                    if ({company_key(name) for name in previous.get("companies", [])} == companies
+                            and {**previous, "companies": meta["companies"]} == meta):
+                        row = candidate
+                        break
             if row:
                 did = row[0]
             else:
@@ -547,6 +560,72 @@ class Knowledge:
                             (did, owner, logical, filename, fingerprint, packed(meta), utcnow().isoformat(), status, step))
                 con.execute("UPDATE owners SET revision=revision+1 WHERE owner=?", (owner,))
         return self.document(owner, did)
+
+    def stage_company_labels(self, owner, did, labels):
+        names = company_labels(labels)
+        if not names:
+            raise ServiceError("INVALID_INPUT", "请先确认至少一个公司标签")
+        requested = {company_key(name) for name in names}
+        self.check_owner(owner)
+        target = None
+        try:
+            with self.db() as con:
+                con.execute("BEGIN IMMEDIATE")
+                source = self._row(con, owner, did)
+                logical = source["logical"]
+                existing = con.execute("""SELECT * FROM documents WHERE owner=? AND logical=? AND status!='deleting'
+                    AND json_extract(metadata,'$.company_labels_from')=? ORDER BY uploaded DESC,id DESC""",
+                                       (owner, logical, did))
+                for row in existing:
+                    if {company_key(name) for name in json.loads(row["metadata"])["companies"]} == requested:
+                        return self._summary(row)
+                self._require_company_label_source(con, owner, logical, did)
+                meta = json.loads(source["metadata"])
+                if meta.get("companies"):
+                    raise ServiceError("LABEL_SOURCE_CHANGED", "该版本已有公司标签，请重新核对当前资料")
+                self._require_company_label_slot(con, owner, logical)
+                fragments = con.execute("SELECT ordinal,body FROM chunks WHERE owner=? AND doc=? ORDER BY ordinal",
+                                        (owner, did)).fetchall()
+                if not fragments or any(ordinal != row["ordinal"] for ordinal, row in enumerate(fragments)):
+                    raise ServiceError("INVALID_STATE", "源版本的已发布分段不完整，需要重新检查资料")
+                draft = json.loads(source["draft"] or "{}")
+                draft["chunks"] = [json.loads(row["body"]) for row in fragments]
+                version = uuid.uuid4().hex
+                if "legacy" not in meta:
+                    try:
+                        encrypted = (self.root / owner / (did + ".bin")).read_bytes()
+                        content = self.store.cipher.decrypt(encrypted)
+                    except (OSError, InvalidToken):
+                        raise ServiceError("LABEL_ORIGINAL_UNAVAILABLE", "源版本的原件无法读取，请先恢复原件") from None
+                    if hashlib.sha256(content).hexdigest() != source["hash"]:
+                        raise ServiceError("LABEL_ORIGINAL_UNAVAILABLE", "源版本的原件与已发布内容不一致")
+                    target = self.root / owner / (version + ".bin")
+                    atomic_write(target, encrypted)
+                meta.update(companies=names, company_labels_from=did)
+                con.execute("""INSERT INTO documents(id,owner,logical,filename,hash,metadata,uploaded,status,step,parsed,draft)
+                    VALUES (?,?,?,?,?,?,?,'pending','chunked',?,?)""",
+                            (version, owner, logical, source["filename"], source["hash"], packed(meta),
+                             utcnow().isoformat(), source["parsed"], packed(draft)))
+                con.execute("UPDATE owners SET revision=revision+1 WHERE owner=?", (owner,))
+                result = self._summary(self._row(con, owner, version))
+            return result
+        except BaseException:
+            if target is not None:
+                with suppress(OSError):
+                    target.unlink(missing_ok=True)
+            raise
+
+    @staticmethod
+    def _require_company_label_source(con, owner, logical, source):
+        if not con.execute("""SELECT 1 FROM documents WHERE owner=? AND logical=? AND id=?
+                    AND active=1 AND status='ready' AND step!='attachment'""", (owner, logical, source)).fetchone():
+            raise ServiceError("LABEL_SOURCE_CHANGED", ERRORS["LABEL_SOURCE_CHANGED"])
+
+    @staticmethod
+    def _require_company_label_slot(con, owner, logical):
+        if con.execute("SELECT 1 FROM documents WHERE owner=? AND logical=? AND status IN ('pending','processing') LIMIT 1",
+                       (owner, logical)).fetchone():
+            raise ServiceError("LABEL_VERSION_PENDING", "该资料已有待处理版本，请完成后重新预检")
 
     def _row(self, con, owner, did):
         row = con.execute("SELECT * FROM documents WHERE id=? AND owner=?", (did, owner)).fetchone()
@@ -679,6 +758,9 @@ class Knowledge:
             row = self._row(con, owner, did)
             if row["status"] != "failed":
                 raise ServiceError("INVALID_STATE", "只能重试失败任务")
+            if parent := json.loads(row["metadata"]).get("company_labels_from"):
+                self._require_company_label_source(con, owner, row["logical"], parent)
+                self._require_company_label_slot(con, owner, row["logical"])
             con.execute("UPDATE documents SET status='pending',error=NULL WHERE id=? AND owner=?", (did, owner))
         return self.document(owner, did)
 
@@ -702,14 +784,21 @@ class Knowledge:
         try:
             if on_start is not None:
                 on_start(did)
-            if item["parsed"]:
-                parsed = json.loads(item["parsed"])
-            else:
-                raw = self.store.cipher.decrypt((self.root / owner / (did + ".bin")).read_bytes())
-                parsed = parse(item["filename"], raw)
-                self._checkpoint(owner, did, claim, "parsed", "parsed", parsed)
             meta = json.loads(item["metadata"])
-            draft = json.loads(item["draft"]) if item["draft"] else clean(parsed, meta.get("chunk_size", 1600), meta.get("segmentation"))
+            parent = meta.get("company_labels_from")
+            if parent:
+                with self.db() as con:
+                    self._require_company_label_source(con, owner, item["logical"], parent)
+            if item["draft"]:
+                draft = json.loads(item["draft"])
+            else:
+                if item["parsed"]:
+                    parsed = json.loads(item["parsed"])
+                else:
+                    raw = self.store.cipher.decrypt((self.root / owner / (did + ".bin")).read_bytes())
+                    parsed = parse(item["filename"], raw)
+                    self._checkpoint(owner, did, claim, "parsed", "parsed", parsed)
+                draft = clean(parsed, meta.get("chunk_size", 1600), meta.get("segmentation"))
             if not draft["chunks"]:
                 raise ServiceError("REVIEW_REQUIRED", "清洗后没有有效内容")
             self._checkpoint(owner, did, claim, "chunked", "draft", draft)
@@ -761,6 +850,10 @@ class Knowledge:
                 newer = con.execute("""SELECT 1 FROM documents WHERE owner=? AND logical=? AND status='ready'
                     AND step='indexed' AND (uploaded,id) > (?,?) LIMIT 1""",
                     (owner, row["logical"], row["uploaded"], did)).fetchone()
+                if parent:
+                    self._require_company_label_source(con, owner, row["logical"], parent)
+                    if newer:
+                        raise ServiceError("LABEL_SOURCE_CHANGED", ERRORS["LABEL_SOURCE_CHANGED"])
                 publish = meta.get("legacy", {}).get("active", True) and not newer
                 if publish:
                     con.execute("UPDATE documents SET active=0 WHERE owner=? AND logical=?", (owner, row["logical"]))

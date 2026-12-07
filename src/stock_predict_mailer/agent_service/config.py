@@ -7,6 +7,37 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .contracts import ServiceError
 
+DEMO_CONFIG = """# Stock-Research-Workbench offline sample. Paths are relative to this file.
+workspace = "./workspace"
+timezone = "Asia/Shanghai"
+
+[prediction]
+adapter = "mock"
+
+[context]
+adapter = "mock"
+
+[agent]
+provider = "deterministic"
+
+[mail]
+transport = "file"
+sender = "research@example.invalid"
+recipient = "preview@example.invalid"
+"""
+
+
+def create_demo_config(path: Path) -> Path:
+    output = path.absolute()
+    try:
+        with output.open("x", encoding="utf-8", newline="\n") as stream:
+            stream.write(DEMO_CONFIG)
+    except FileExistsError:
+        raise ServiceError("CONFIG_EXISTS", "配置文件已存在，请使用其他路径") from None
+    except FileNotFoundError:
+        raise ServiceError("CONFIG_PATH", "请先创建配置文件的上级目录") from None
+    return output
+
 
 def load(path):
     path = Path(path).resolve()

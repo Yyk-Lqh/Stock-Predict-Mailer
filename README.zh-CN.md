@@ -38,6 +38,18 @@ uv run stock-research-workbench --config config/agent-example.toml run --send
 
 命令返回报告路径和邮件回执。`simulated` 表示工作区内生成了本地 `.eml` 文件。 [邮件手册](docs/mail-and-running.md)
 
+### 从已安装的 wheel 启动
+
+如果安装的是通过 `uv build --wheel` 构建的包，可在准备放置工作区的目录中执行下面的命令。第一条生成 Mock 配置，同名文件存在时会拒绝覆盖。工作区路径相对于配置文件。
+
+```shell
+stock-research-workbench init-config
+stock-research-workbench --config workbench.toml run --send
+stock-research-workbench --config workbench.toml console --port 8767
+```
+
+可给 `init-config` 传入文件名。打开已有工作区时，用 `--config` 指向原配置。
+
 ## 控制台模式
 
 | 模式 | 入口与产物 |
@@ -76,6 +88,7 @@ uv run python -m unittest discover -s tests -v
 uv run python scripts/build_console.py --check --check-budget
 uv run python scripts/build_schema_catalog.py --check
 uv run python scripts/build_runtime_diagram.py --check
+uv run --locked python scripts/check_installed_wheel.py
 ```
 
 CI 的完整依赖矩阵覆盖 Linux 和 Windows 上的 Python 3.11 与 3.13。修改控制台模块后，运行 `uv run python scripts/build_console.py` 更新生成资源。 [本机浏览器验收](docs/professional-workflow.md#本机复跑)

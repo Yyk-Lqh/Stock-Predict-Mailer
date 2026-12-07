@@ -156,6 +156,28 @@ class AgentTests(unittest.TestCase):
             with self.assertRaises(ServiceError):
                 load(path)
 
+    def test_init_config_creates_only_a_demo_config_and_preserves_existing_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            path = base / "离线示例.toml"
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["init-config", str(path)]), 0)
+            self.assertEqual(Path(json.loads(out.getvalue())["config"]), path)
+            config = load(path)
+            self.assertEqual(config["workspace"], (base / "workspace").resolve())
+            self.assertEqual(config["prediction"]["adapter"], "mock")
+            self.assertEqual(config["agent"]["provider"], "deterministic")
+            self.assertEqual(config["mail"]["transport"], "file")
+            self.assertEqual(list(base.iterdir()), [path])
+
+            path.write_text('workspace = "./existing"\n', encoding="utf-8")
+            for output, code in ((path, "CONFIG_EXISTS"), (base / "missing" / "workbench.toml", "CONFIG_PATH")):
+                with self.subTest(code=code), redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(main(["init-config", str(output)]), 2)
+                    self.assertEqual(json.loads(out.getvalue())["error"]["code"], code)
+            self.assertEqual(path.read_text(encoding="utf-8"), 'workspace = "./existing"\n')
+            self.assertEqual(list(base.iterdir()), [path])
+
     def test_mail_config_allowlist_and_chart_delivery(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "cfg.toml"

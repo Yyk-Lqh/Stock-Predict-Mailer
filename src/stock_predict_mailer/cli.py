@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .agent_service.adapters import adapter
 from .agent_service.analysis import AnalysisAgent
-from .agent_service.config import load
+from .agent_service.config import create_demo_config, load
 from .agent_service.contracts import ServiceError, decode, prediction
 from .agent_service.mail import MailService
 from .agent_service.reporting import save_report
@@ -40,6 +40,9 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=banner())
     parser.add_argument("--config", type=Path, default=Path("config/agent-example.toml"))
     sub = parser.add_subparsers(dest="command", required=True)
+    starter = sub.add_parser("init-config", help="生成离线示例配置")
+    starter.add_argument("output", nargs="?", type=Path, default=Path("workbench.toml"),
+                         help="配置文件路径，默认 workbench.toml")
     run = sub.add_parser("run", help="接入、分析、报告并入队；--send 执行配置的投递")
     run.add_argument("--recipient")
     run.add_argument("--send", action="store_true")
@@ -205,6 +208,10 @@ def main(argv=None):
             command.add_argument("--expected-plan")
     args = parser.parse_args(argv)
     try:
+        if args.command == "init-config":
+            output = create_demo_config(args.output)
+            print(json.dumps({"config": str(output)}, ensure_ascii=False))
+            return 0
         if args.command == "backup" and args.backup_action in ("verify", "restore"):
             from .operations import backup
             result = backup.verify(args.archive, key_env=args.key_env) if args.backup_action == "verify" else backup.restore(args.archive, args.target, key_env=args.key_env)

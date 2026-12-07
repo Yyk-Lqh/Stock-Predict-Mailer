@@ -5,86 +5,88 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "docs" / "assets"
 
-WIDTH, HEIGHT = 1600, 1240
+WIDTH, HEIGHT = 1600, 1360
 CARD_W, CARD_H = 350, 140
 COLS = [40, 430, 820, 1210]
-ROWS = [226, 568, 920]
+ROWS = [193, 480, 767, 1054]
 ROW_MID = [row + CARD_H // 2 for row in ROWS]
-ROW_COLORS = ["#60a5fa", "#fbbf24", "#a78bfa"]
+ROW_COLORS = ["#60a5fa", "#34d399", "#fbbf24", "#a78bfa"]
 
 CONTENT = {
     "en": {
-        "title": "From forecasts to evidence",
-        "subtitle": "Stock-Predict-Mailer / local-first runtime / explicit permissions at every boundary",
+        "title": "How the workbench runs",
+        "subtitle": "Stock-Predict-Mailer / forecast analysis, shared knowledge, and visual workflows",
         "lanes": [
-            "01 / VALIDATE, EXPLAIN, PUBLISH",
-            "02 / OPTIONAL CAPABILITIES + MAIL",
-            "03 / OBSERVE AT THE RIGHT TIME",
+            "01 / FORECAST ANALYSIS",
+            "02 / SHARED KNOWLEDGE PUBLICATION",
+            "03 / PROFESSIONAL WORKFLOWS",
+            "04 / LATER FORECAST EVALUATION",
         ],
         "nodes": [
             ["Prediction intake", "Mock / file / HTTP or console task", "Upstream model owns its prediction", "Direction, value, horizon, timestamps"],
-            ["Strict contract gates", "Version, subject, finite numbers", "Fresh prediction + available context", "Reject invalid or stale inputs"],
-            ["Bounded analysis", "Deterministic or configured agents", "MCP / A2A: authorized tools + roles", "Time, calls, steps and cost limits"],
-            ["Evidence-grounded report", "Facts, inferences, limits, risks", "JSON + escaped HTML + chart data", "Same evidence in the frozen email"],
-            ["Explicit forecast archive", "Per-task target, metric, calendar", "Freeze before any provider call", "Immutable; never inherits opt-in"],
-            ["Private knowledge", "Upload → clean → review → index", "Worker uses the same workspace + key", "Authorized citations at the cutoff"],
-            ["Conversation + progress", "Memory, checkpoints and event stream", "Visible delegation and degradation", "Animation is not a model invocation"],
-            ["MailCore outbox", "Frozen content, recipient, endpoint", "Deduplicate → deliver → audit state", "Bounded retry; review uncertainty"],
+            ["Validate and optionally archive", "Check the forecast and context", "Freeze a declared evaluation target", "Reject invalid or stale inputs"],
+            ["Analyze with scoped evidence", "Deterministic logic or configured agents", "Optional knowledge at forecast cutoff", "Excerpts reach models with consent"],
+            ["Report and optional delivery", "JSON, HTML, charts and citations", "Open the exact source version", "Authorized mail uses a durable outbox"],
+            ["Choose source and library", "Upload files or add configured sources", "Preview chunks and check labels", "Submit to the worker queue"],
+            ["Parse, chunk and embed", "General or parent-child segmentation", "Retry failed jobs from document view", "Worker shares the workspace and key"],
+            ["Publish a version", "Commit after vector coverage is complete", "Prior version survives a failed update", "Preserve versioned citations"],
+            ["Retrieve eligible sources", "Filter by library, access and time", "Keyword or hybrid retrieval", "General or stock research preset"],
+            ["Question or configured trigger", "Manual input, schedule, webhook", "Or a configured GitHub event", "Run a selected workflow revision"],
+            ["Execute the workflow graph", "Typed nodes, branches and human input", "Debug a node or run the entire graph", "Use the run's selected knowledge scope"],
+            ["Knowledge and model nodes", "Optional retrieval across libraries", "LLM or Agent receives checked excerpts", "Record actual model-context citations"],
+            ["Outputs and run history", "Replies, results and source versions", "Inspect events and reopen sources", "Replay the recorded revision"],
             ["Explicit observation import", "UTF-8 JSON or single-row CSV", "No inferred units or adjustment rules", "256 KiB; raw + normalized hashes"],
             ["Match + time gates", "Subject / metric / unit / synthetic", "Observed time = predeclared target", "Target + availability ≤ cutoff ≤ now"],
             ["Web preview · no writes", "Not due / unavailable → no score", "Ready → direction + numeric errors", "persisted=false; archive unchanged"],
             ["Separate CLI evaluation", "Explicit forecast evaluate command", "Append immutable, versioned receipt", "Never change the original report"],
         ],
-        "states": "pending · simulated / submitted · retry · uncertain",
         "ops": "OPERATIONS  /  doctor  ·  runtime lifecycle  ·  encrypted backup  ·  isolated restore  ·  preflight + transactional migration",
-        "footer": "Moving markers illustrate routes, not live telemetry. Dashed routes require an explicit opt-in or a separate command.",
-        "legend": ["default path", "opt-in / separate command", "animated route, not telemetry"],
-        "alt": "Detailed runtime: strict intake, optional archive and knowledge, bounded analysis, reports, durable delivery, observation gates, preview and explicit CLI receipts.",
+        "footer": "Moving markers illustrate execution routes. Dashed paths indicate optional actions or separate commands.",
+        "legend": ["main path", "optional / separate action", "animated route"],
+        "alt": "Four routes cover forecast analysis, knowledge publication and retrieval, professional workflows, and point-in-time evaluation.",
     },
     "zh-CN": {
-        "title": "从上游预测到可核对的证据",
-        "subtitle": "Stock-Predict-Mailer / 本机运行 / 每个边界保留明确授权",
+        "title": "工作台运行流程",
+        "subtitle": "Stock-Predict-Mailer / 预测分析、统一知识库和可视化流程",
         "lanes": [
-            "01 / 校验、分析与报告",
-            "02 / 按需能力与持久化交付",
-            "03 / 在正确时点核对观测",
+            "01 / 预测分析与报告",
+            "02 / 统一知识库入库与检索",
+            "03 / 专业工作流",
+            "04 / 之后核对观测",
         ],
         "nodes": [
             ["接收上游预测", "Mock / 文件 / HTTP 或控制台任务", "预测结果由上游模型负责", "方向、数值、周期与时间声明"],
-            ["严格输入门禁", "版本、标的与有限数字", "预测未过期，上下文在当时可用", "非法或过期输入阻断任务"],
-            ["有界分析", "确定性分析或已配置 Agent", "MCP / A2A：获准工具与角色", "时间、调用、步骤和费用上限"],
-            ["带证据的分层报告", "事实 / 推断 / 限制 / 风险", "JSON、转义 HTML 与图表资料", "冻结邮件沿用同一份来源证据"],
-            ["显式事前归档", "本轮声明目标、指标、单位与日历", "在可选服务调用前固定口径", "不可覆盖；下一轮不继承开关"],
-            ["私有知识库", "上传 → 清洗 → 审批 → 索引", "Worker 沿用同一工作区和密钥", "仅引用有权限且符合截止的证据"],
-            ["会话与任务进度", "记忆、检查点和事件流", "委派、失败与降级明确展示", "场景动画不等于模型正在调用"],
-            ["MailCore 持久发件箱", "冻结正文、收件人与投递端点", "去重 → 交付 → 状态审计", "有界重试；不确定结果人工核对"],
+            ["校验与按需归档", "核对预测和可用上下文", "明确声明评价定义时固定目标", "非法或过期输入阻断任务"],
+            ["用获准证据分析", "确定性分析或已配置 Agent", "按预测日期检索选中的知识库", "本轮授权后才向模型发送摘录"],
+            ["报告与按需交付", "生成 JSON、HTML、图表与引用", "打开引用对应的文档版本", "授权邮件走持久化发件箱"],
+            ["选择来源和知识库", "上传文件或添加已配置来源", "预览分段，核对标签后提交", "资料进入处理队列"],
+            ["解析、分段与向量化", "支持通用分段和父子分段", "失败可从文档详情重试", "处理进程共用工作区与密钥"],
+            ["发布文档版本", "分段向量齐全后提交索引", "更新失败时可使用先前版本", "保留可定位的版本引用"],
+            ["检索符合条件的资料", "按库、权限和时点过滤", "支持关键词和混合检索", "可选通用资料或股票研究"],
+            ["接收问题或触发事件", "手动输入、定时、Webhook", "或已配置的 GitHub 事件", "运行选定的流程版本"],
+            ["执行流程节点", "类型化节点、分支和人工介入", "支持单节点调试与整图运行", "使用本轮选择的资料范围"],
+            ["知识检索与模型节点", "可从授权知识库召回资料", "LLM 或 Agent 取用经校验的摘录", "记录模型上下文的实际引用"],
+            ["输出并保存运行记录", "查看回复、结果和来源版本", "检查执行事件并打开来源", "按当时的流程版本回看"],
             ["显式导入观测", "UTF-8 JSON 或固定字段单行 CSV", "不猜测单位、复权口径或交易日", "256 KiB；原文与标准观测摘要"],
             ["匹配与时点门禁", "标的 / 指标 / 单位 / 合成标记", "观测时点必须等于事前目标", "到期且可用时间 ≤ 截止 ≤ 现在"],
-            ["网页预览 · 不写入", "未到期或不可用：不显示评分", "符合条件：方向与数值误差", "persisted=false；档案不变"],
+            ["网页预览 · 不写入", "到期且资料可用时预览评分", "显示方向和可用的数值误差", "persisted=false，档案不变"],
             ["单独执行 CLI 评估", "显式 forecast evaluate 命令", "追加不可覆盖的版本化回执", "不改变原始分析报告"],
         ],
-        "states": "pending · simulated / submitted · retry · uncertain",
         "ops": "运行保障  /  doctor 诊断  ·  组件启停  ·  加密备份  ·  隔离恢复  ·  迁移预检与单库事务",
-        "footer": "移动标记仅说明路径，不是实时遥测。虚线路径需要本轮显式启用，或单独执行对应命令。",
+        "footer": "移动标记用于说明运行路径。虚线表示可选操作或单独执行的命令。",
         "legend": ["默认路径", "显式启用或单独命令", "移动标记仅示意路径"],
-        "alt": "详细运行流程：严格接入、可选归档与知识库、有界分析、报告、持久投递、观测时点、预览及显式 CLI 回执。",
+        "alt": "四条运行路径展示预测分析、知识入库与检索、专业工作流和按时点评估。",
     },
 }
 
-# (path, colour, optional). Colours: blue = analysis chain, green = delivery,
-# amber = optional capability, violet = point-in-time evaluation.
+# Each lane connects its stages left to right.
 EDGES = [
-    (f"M{COLS[0] + CARD_W} {ROW_MID[0]}H{COLS[1]}", ROW_COLORS[0], False),
-    (f"M{COLS[1] + CARD_W} {ROW_MID[0]}H{COLS[2]}", ROW_COLORS[0], False),
-    (f"M{COLS[2] + CARD_W} {ROW_MID[0]}H{COLS[3]}", "#34d399", False),
-    ("M368 568V474H1000V366", ROW_COLORS[1], True),
-    ("M605 568V430H905V366", ROW_COLORS[1], True),
-    ("M1090 366V568", ROW_COLORS[0], False),
-    ("M1385 366V568", "#34d399", False),
-    ("M368 708V920", ROW_COLORS[2], True),
-    (f"M{COLS[0] + CARD_W} {ROW_MID[2]}H{COLS[1]}", ROW_COLORS[2], False),
-    (f"M{COLS[1] + CARD_W} {ROW_MID[2]}H{COLS[2]}", ROW_COLORS[2], False),
-    (f"M{COLS[2] + CARD_W} {ROW_MID[2]}H{COLS[3]}", ROW_COLORS[1], True),
+    (f"M{left + CARD_W} {mid}H{right}", colour, row == 3 and col == 2)
+    for row, (mid, colour) in enumerate(zip(ROW_MID, ROW_COLORS, strict=True))
+    for col, (left, right) in enumerate(zip(COLS[:-1], COLS[1:], strict=True))
+] + [
+    (f"M1390 {ROWS[1]}V{ROWS[0] + 178}H995V{ROWS[0] + CARD_H}", ROW_COLORS[1], True),
+    (f"M1390 {ROWS[1] + CARD_H}V{ROWS[1] + 175}H995V{ROWS[2]}", ROW_COLORS[1], True),
 ]
 MARKERS = {"#60a5fa": "blue", "#34d399": "green", "#fbbf24": "amber", "#a78bfa": "violet"}
 
@@ -105,14 +107,14 @@ text {font-family:Inter,"Segoe UI",system-ui,"Microsoft YaHei",Arial,sans-serif}
 .title {fill:#f1f5f9;font-size:38px;font-weight:650} .sub {fill:#94a3b8;font-size:17.5px}
 .lane {fill:#c7d2fe;font-size:15px;font-weight:650;letter-spacing:0.8px}
 .name {fill:#f1f5f9;font-size:20px;font-weight:600} .body {fill:#cbd5e1;font-size:15.5px}
-.hint {fill:#94a3b8;font-size:13.5px} .state {fill:#34d399;font-size:13.5px;letter-spacing:0.3px}
+.hint {fill:#94a3b8;font-size:13.5px}
 .edge {fill:none;stroke-width:1.9;stroke-linecap:round} .optional {stroke-dasharray:7 6}
 .flow {stroke-dasharray:8 6;animation:dash 4s linear infinite} .token {fill:#e2e8f0}
 @keyframes dash {to {stroke-dashoffset:-56}}
 @media(prefers-reduced-motion:reduce) {.flow {animation:none} .token {display:none}}
 </style>
-<rect width="1600" height="1240" rx="24" fill="#0b1220"/>
-<rect x="0.5" y="0.5" width="1599" height="1239" rx="24" fill="none" stroke="#1e293b"/>''')
+<rect width="1600" height="1360" rx="24" fill="#0b1220"/>
+<rect x="0.5" y="0.5" width="1599" height="1359" rx="24" fill="none" stroke="#1e293b"/>''')
 
     parts.append(f'<text x="40" y="66" class="title">{escape(c["title"])}</text>')
     parts.append(f'<text x="40" y="104" class="sub">{escape(c["subtitle"])}</text>')
@@ -154,11 +156,10 @@ text {font-family:Inter,"Segoe UI",system-ui,"Microsoft YaHei",Arial,sans-serif}
         )
 
     parts.extend(tokens)
-    parts.append(f'<text x="{COLS[3] + 4}" y="{ROWS[1] + CARD_H + 34}" class="state">{escape(c["states"])}</text>')
-    parts.append('<rect x="40" y="1100" width="1520" height="52" rx="10" fill="#141f33" stroke="#22304a"/>')
-    parts.append('<rect x="40" y="1100" width="3" height="52" rx="1.5" fill="#64748b"/>')
-    parts.append(f'<text x="60" y="1134" class="body">{escape(c["ops"])}</text>')
-    parts.append(f'<text x="40" y="1200" class="sub">{escape(c["footer"])}</text></svg>')
+    parts.append('<rect x="40" y="1230" width="1520" height="52" rx="10" fill="#141f33" stroke="#22304a"/>')
+    parts.append('<rect x="40" y="1230" width="3" height="52" rx="1.5" fill="#64748b"/>')
+    parts.append(f'<text x="60" y="1264" class="body">{escape(c["ops"])}</text>')
+    parts.append(f'<text x="40" y="1322" class="sub">{escape(c["footer"])}</text></svg>')
     return "\n".join(parts) + "\n"
 
 

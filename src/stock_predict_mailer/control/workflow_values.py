@@ -615,8 +615,16 @@ def validate_config(kind, config, key):
             error(key, "请选择有效且互不重复的知识库", field=field)
         if config.get("retrieval", "inherit") not in ("inherit", *RETRIEVAL_MODES):
             error(key, "请选择可用的文本检索方式", field="retrieval")
-        if config.get("metadata_mode", "manual") not in ("manual", "disabled", "automatic"):
+        preset = config.get("preset", "stock")
+        if preset not in workflow_knowledge.PRESETS:
+            error(key, "请选择通用资料或股票研究", field="preset")
+        metadata_mode = config.get("metadata_mode", "manual")
+        if metadata_mode not in ("manual", "disabled", "automatic"):
             error(key, "请选择可用的元数据过滤方式", field="metadata_mode")
+        if preset == "general" and metadata_mode == "automatic":
+            error(key, "自动识别股票代码只适用于股票研究", field="metadata_mode")
+        if preset == "general" and metadata_mode == "manual" and "stock_code" in config:
+            error(key, "股票代码过滤只适用于股票研究", field="stock_code")
         if "score_threshold" in config and (type(config["score_threshold"]) not in (int, float)
                                             or not 0 <= config["score_threshold"] <= 1):
             error(key, "最低分需为 0 至 1", field="score_threshold")
@@ -1370,7 +1378,7 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         return await extract_fields(engine, cfg, source, request, values, settings, budget, spec, key)
     if kind in KNOWLEDGE_KINDS:
         libraries = knowledge_bindings(engine.knowledge, request["_knowledge_owner"], kind, cfg, key)
-        legacy = kind == "knowledge" and not ({"libraries", "retrieval", "score_threshold"} & cfg.keys())
+        legacy = kind == "knowledge" and not ({"libraries", "preset", "retrieval", "score_threshold"} & cfg.keys())
         return await workflow_knowledge.retrieve(engine.knowledge, libraries, source, cfg,
                                                  cfg.get("as_of", utcnow().date().isoformat()), budget, key,
                                                  legacy_output=legacy)

@@ -165,6 +165,10 @@ window.KnowledgeUI = (() => {
     </div>
     <div id="knowledge-documents-list" class="knowledge-documents-list"></div>
     <p id="knowledge-documents-status" class="hint" role="status"></p>
+    <details id="knowledge-company-preview" class="kb-advanced">
+      <summary>旧资料公司标签预检</summary>
+      <div data-company-preview-host></div>
+    </details>
     <details><summary>入库进度</summary><div id="knowledge-queue" class="queue-bar"></div></details>
     <section id="knowledge-detail" class="knowledge-detail" hidden></section>`;
   for (const [value, label] of Object.entries(STATE)) {
@@ -310,18 +314,34 @@ window.KnowledgeUI = (() => {
   taskLibraryField.id = 'task-knowledge-library';
   taskLibraryField.append(new Option(LIBRARY_DEFAULTS.name, 'default'));
   taskLibraryLabel.append(taskLibraryField); taskScopeLabel.after(taskLibraryLabel);
+  const taskLibraryStatus = text(taskLibraryLabel, 'small', '', 'hint');
+  taskLibraryStatus.role = 'status';
+  taskLibraryStatus.id = 'task-knowledge-library-status';
+  taskLibraryField.setAttribute('aria-describedby', taskLibraryStatus.id);
   let taskLibraryRequest = 0;
   async function loadTaskLibraries() {
     const request = ++taskLibraryRequest;
     const context = {...AnalysisMode.capture(), knowledgeScope:taskScopeField.value};
-    const data = await kbApi('knowledge/libraries', 'GET', undefined, undefined, context);
-    if (request !== taskLibraryRequest || !AnalysisMode.current(context) || context.knowledgeScope !== taskScopeField.value) return;
-    const selected = taskLibraryField.value;
-    taskLibraryField.replaceChildren(...data.items.map(item => new Option(item.name, item.id)));
-    if (!data.items.some(item => item.id === selected))
-      taskLibraryField.append(new Option('所选知识库当前不可访问', selected));
-    taskLibraryField.value = selected;
+    const current = () => request === taskLibraryRequest && AnalysisMode.current(context) && context.knowledgeScope === taskScopeField.value;
+    taskLibraryStatus.textContent = '正在读取可访问的知识库…';
+    try {
+      const data = await kbApi('knowledge/libraries', 'GET', undefined, undefined, context);
+      if (!current()) return;
+      const selected = taskLibraryField.value;
+      taskLibraryField.replaceChildren(...data.items.map(item => new Option(item.name, item.id)));
+      const available = data.items.some(item => item.id === selected);
+      if (!available) {
+        const missing = new Option('已选知识库不可访问', selected);
+        missing.disabled = true;
+        taskLibraryField.append(missing);
+      }
+      taskLibraryField.value = selected;
+      taskLibraryStatus.textContent = available ? '' : '请检查资料范围，或选择一个有权访问的知识库。';
+    } catch (error) {
+      if (current()) taskLibraryStatus.textContent = '无法读取知识库列表。' + error.message;
+    }
   }
+  taskLibraryField.onchange = () => { taskLibraryStatus.textContent = ''; };
   taskScopeField.onchange = safe(async () => {
     taskLibraryField.replaceChildren(new Option(LIBRARY_DEFAULTS.name, 'default'));
     await loadTaskLibraries();
@@ -368,6 +388,7 @@ window.KnowledgeUI = (() => {
     taskScopeField.value = 'local';
     ++taskLibraryRequest;
     taskLibraryField.replaceChildren(new Option(LIBRARY_DEFAULTS.name, 'default'));
+    taskLibraryStatus.textContent = '';
   }
   function identityReset(resetLibrary=true) {
     if (resetLibrary) {
@@ -377,6 +398,8 @@ window.KnowledgeUI = (() => {
       if (surface === 'create') goCatalog();
     }
     ++detailRequest; ++searchRequest; ++historyRequest; window.DesktopLibrary?.resetKnowledge();
+    $('knowledge-company-preview').open = false;
+    resetCompanyPreview?.();
     ++epoch; clearTimeout(timer); clearTimeout(queueTimer); clearTimeout(documentsSearchTimer); waiting = null;
     documents = []; catalog = {total: 0, review: 0};
     profile = profileRequest = null; activeModel = ''; historyPage = 1;
@@ -396,13 +419,24 @@ window.KnowledgeUI = (() => {
   function restore(value) {
     $('task-knowledge-query').value = value.knowledge_query || '';
     $('task-knowledge-consent').checked = Boolean(value.knowledge_to_model);
-    taskScopeField.value = value.scope === 'private' && memoryKey ? 'private' : 'local';
+    taskScopeField.value = value.scope === 'private' ? 'private' : 'local';
+    ++taskLibraryRequest;
+    taskLibraryStatus.textContent = '';
     taskLibraryField.replaceChildren(new Option(LIBRARY_DEFAULTS.name,'default'));
     if (/^[a-f0-9]{32}$/.test(value.knowledge_library || '')) {
       taskLibraryField.append(new Option('已保存的知识库', value.knowledge_library));
       taskLibraryField.value = value.knowledge_library;
     }
-    if (selectionEditor.open) loadTaskLibraries().catch(error => notice(error.message, true));
+    if (selectionEditor.open) loadTaskLibraries();
+  }
+  function validateTaskSelection() {
+    if (!$('task-knowledge-query').value.trim()) return;
+    if (taskLibraryField.selectedOptions[0]?.disabled) {
+      window.AnalysisInput?.open('input');
+      selectionEditor.open = true;
+      taskLibraryField.focus();
+      throw Error('本轮所选知识库不可访问，请核对资料范围或重新选择知识库。');
+    }
   }
   function renderDifyDocuments() {
     const host = $('knowledge-documents-list'); host.replaceChildren();
@@ -412,6 +446,13 @@ window.KnowledgeUI = (() => {
     $('knowledge-documents-status').textContent = catalog.total ? `已显示 ${documents.length} / ${catalog.total} 个版本` : '';
     if (documents.length < catalog.total) host.append(action('加载更多文档', () => load(true)));
   }
+  let resetCompanyPreview;
+  $('knowledge-company-preview').addEventListener('toggle', safe(async event => {
+    if (!event.currentTarget.open || resetCompanyPreview) return;
+    const host = event.currentTarget.querySelector('[data-company-preview-host]');
+    const { mount } = await import('/knowledge-company-preview.mjs');
+    resetCompanyPreview ||= mount(host, {identity, capture, kbApi, openDocuments, text, action, ...window.KnowledgeImport});
+  }));
   function renderDocumentsTable(host, items) {
     const table = document.createElement('table'); table.className = 'knowledge-documents-table';
     table.innerHTML = '<thead><tr><th scope="col">名称</th><th scope="col">来源</th><th scope="col">上传时间</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>';
@@ -617,6 +658,7 @@ window.KnowledgeUI = (() => {
     for (const warning of item.warnings || []) text(host, 'p', typeof warning === 'string' ? warning : JSON.stringify(warning), 'note warn');
     const actions = document.createElement('div'); actions.className = 'actions mt-16';
     const close = action('关闭详情', closeDetail); close.classList.add('knowledge-detail-close'); actions.append(close);
+    if (item.metadata.company_labels_from) actions.append(action('查看补标前版本', () => detail(item.metadata.company_labels_from)));
     if (!item.metadata.legacy) actions.append(action('下载原件', async () => {
       const original = await kbApi(`knowledge/documents/${id}/original`);
       const raw = Uint8Array.from(atob(original.data), char => char.charCodeAt(0));
@@ -702,20 +744,47 @@ window.KnowledgeUI = (() => {
         text(article, 'p', item.text || item.quote || '', 'source-text');
         text(article, 'p', `文档日期 ${item.metadata?.document_date || '未知'} · ${sourceLocation(item.location)}`, 'hint');
         for (const warning of item.warnings || []) text(article, 'p', warning, 'note warn');
-        article.append(action('查看来源定位', async () => {
-          const context = referenceContext && {...referenceContext, knowledgeLibrary:item.library_id || referenceContext.knowledgeLibrary};
-          const cite = await kbApi('knowledge/citations/' + item.citation_id,'GET',undefined,undefined,context);
-          const source = document.createElement('div');
-          text(source, 'p', `${cite.document.filename} · 版本 ${cite.document.id}`, 'hint');
-          chunkText(source, [cite.chunk]); renderOrigin(source,cite.document.metadata?.origin);
-          if(!referenceContext)source.append(action('查看文档与版本',()=>openDocuments(cite.document.id)));
-          article.append(source);
-        })); wrap.append(article);
+        renderCitation(article, item, referenceContext); wrap.append(article);
       }
       container.append(wrap);
     }
     if (data.logical_total && data.logical_total > groups.length) text(container, 'p', `另有 ${data.logical_total - groups.length} 个版本命中但未进入前 ${data.limit || ''} 段，可提高片段数或补充条件后再检索。`, 'hint');
   }
+  function renderCitation(host, item, context) {
+    const reference = context ? {...context, knowledgeLibrary:item.library_id || context.knowledgeLibrary || 'default'} : capture();
+    const card = document.createElement('div');
+    const source = document.createElement('div');
+    source.setAttribute('aria-live', 'polite');
+    const button = action('查看来源定位', async () => {
+      if (!reference.knowledgeScope) {
+        source.textContent = '此运行未保存资料范围，无法定位来源。';
+        return;
+      }
+      source.textContent = '正在读取来源…';
+      try {
+        const citation = encodeURIComponent(item.citation_id).replace('%3A', ':');
+        const cite = await kbApi('knowledge/citations/' + citation, 'GET', undefined, undefined, reference);
+        if (!card.isConnected || reference.key !== memoryKey) return;
+        source.replaceChildren();
+        text(source, 'p', `${cite.document.filename} · 版本 ${cite.document.id}`, 'hint');
+        chunkText(source, [cite.chunk]); renderOrigin(source, cite.document.metadata?.origin);
+        if (!context) source.append(action('查看文档与版本', () => openDocuments(cite.document.id)));
+      } catch (error) {
+        if (card.isConnected && reference.key === memoryKey) source.textContent = [403, 404].includes(error.status)
+          ? '来源已删除或当前无权访问。' : '无法读取来源。' + error.message;
+      }
+    });
+    button.dataset.knowledgeCitation = item.citation_id;
+    button.setAttribute('aria-label', `查看来源定位 ${item.filename || item.citation_id}`);
+    card.append(button, source); host.append(card);
+  }
+  function taskReference(task, context = AnalysisMode.capture()) {
+    const request = task.metadata?.request;
+    return {...context, knowledgeScope:request?.knowledge_scope || task.metadata?.workflow?.flow?.selection?.knowledge_scope,
+      knowledgeLibrary:request?.knowledge_library};
+  }
+  const outcomeText = data => data.status === 'unavailable' ? '知识库不可访问'
+    : data.results?.length ? `知识库命中 ${data.results.length} 段` : '知识库未命中';
   function aliasHint(host, data) {
     if (!data.aliases?.length) return;
     const pairs = data.aliases.map(item => `${item.alias} → ${item.canonical.join(' / ')}`).join('；');
@@ -741,7 +810,8 @@ window.KnowledgeUI = (() => {
     text(host, 'p', `${scope.join(' · ')}。来源声明与模型推断需要分别核对；日期未知、证据不足与冲突不代表事实已被确认。`, 'hint');
     aliasHint(host, data);
     anchorHint(host, data);
-    if (!found.length) text(host, 'p', '没有找到满足权限与截止时间的证据。', 'empty');
+    if (!found.length) text(host, 'p', data.status === 'unavailable'
+      ? '本轮所选知识库不可访问。' : '没有找到满足权限与截止时间的证据。', 'empty');
     renderGroups(host, data, referenceContext);
     for (const warning of data.warnings || []) text(host, 'p', typeof warning === 'string' ? warning : JSON.stringify(warning), 'note warn');
     if (data.conflicts?.length) { const d = document.createElement('details'); text(d, 'summary', `冲突候选 ${data.conflicts.length} 项`); text(d, 'pre', JSON.stringify(data.conflicts, null, 2), 'mono'); host.append(d); }
@@ -1142,8 +1212,16 @@ window.KnowledgeUI = (() => {
       const heading = document.createElement('div'); heading.className = 'kb-hit-header';
       const ordinal = Number(item.citation_id.split(':').at(-1)) + 1;
       text(heading, 'span', `片段 ${ordinal} · ${[...item.text].length} 字符`);
-      text(heading, 'span', `得分 ${item.score.toFixed(4)}`).title = '检索排序分数';
+      text(heading, 'span', `排序分 ${item.score.toFixed(4)}`).title = '本次检索的排序分数';
       card.append(heading);
+      const match = item.ranking;
+      if (match) {
+        const signals = [];
+        if (match.keyword_rank) signals.push(`关键词第 ${match.keyword_rank}`);
+        if (match.vector_rank) signals.push(`向量第 ${match.vector_rank}（余弦相似度 ${match.vector_similarity.toFixed(3)}）`);
+        if (match.stock_context) signals.push('股票主体或关系');
+        if (signals.length) text(card, 'p', signals.join(' · '), 'hint');
+      }
       const excerpt = document.createElement('details');
       text(excerpt, 'summary', item.text.slice(0, 260) + (item.text.length > 260 ? '…' : ''), 'source-text');
       if (item.heading && item.heading !== item.text) text(excerpt, 'p', item.heading, 'hint');
@@ -1263,5 +1341,7 @@ window.KnowledgeUI = (() => {
     try { await kbApi('knowledge/rebuild', 'POST', {}); notice('索引重建完成。'); await configs(); } finally { button.disabled = false; }
   });
   return {init, load, reset, identityReset, scope: () => scope, taskScope: () => taskScopeField.value,
-    restore, selection, evidence, sourceLocation, open:openDocuments, close:closeDetail, add:() => goCreate(true), processing: safe(() => openTab('processing'))};
+    taskLibraryName: () => taskLibraryField.selectedOptions[0]?.textContent || LIBRARY_DEFAULTS.name,
+    restore, selection, validateTaskSelection, evidence, renderEvidence, renderCitation, taskReference, outcomeText,
+    sourceLocation, open:openDocuments, close:closeDetail, add:() => goCreate(true), processing: safe(() => openTab('processing'))};
 })();

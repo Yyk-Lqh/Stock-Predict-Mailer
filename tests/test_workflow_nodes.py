@@ -3,6 +3,7 @@ import json
 import unittest
 import uuid
 from copy import deepcopy
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import test_workflow_chat
@@ -1021,6 +1022,51 @@ class VariableWorkflowTests(unittest.TestCase):
         config.pop("stock_code")
         value["nodes"][1]["data"]["config"]["as_of"] = "2026-10-02"
         self.assertEqual(self.result(self.run_flow(self.save("资料时点之前", value), "Steel inventory")), [])
+
+    def test_importable_knowledge_rag_retains_exact_model_sources(self):
+        token = self.access()
+        kb = self.server.engine.knowledge
+        owner = self.server.engine.memory.owner(token)
+        library = kb.create_library(owner, {"name": "验收资料"})["id"]
+        namespace = kb.library_owner(owner, library)
+        samples = Path(__file__).resolve().parents[1] / "examples" / "workflows"
+        doc = kb.upload(namespace, "knowledge-rag-sample.txt", (samples / "knowledge-rag-sample.txt").read_bytes(),
+                        {"document_date": "2026-01-01", "available_date": "2026-01-01"})
+        self.assertEqual(kb.process_one()["status"], "ready")
+        graph = json.loads((samples / "knowledge-rag.json").read_text(encoding="utf-8"))
+        graph["nodes"][1]["data"]["config"]["libraries"] = [library, "default"]
+        flow = self.save("知识库问答验收", graph)
+        task = self.run_flow(flow, "光锥仓位复核")
+        output = self.result(task)
+        self.assertTrue(output["answer"])
+        self.assertEqual([item["source_version"] for item in output["sources"]], [doc["id"]])
+        events = {item["kind"]: item for item in self.events(task)}
+        receipt = events["knowledge_search"]
+        self.assertEqual((receipt["preset"], receipt["status"]), ("general", "matched"))
+        self.assertEqual([item["id"] for item in receipt["libraries"]], [library, "default"])
+        self.assertEqual(events["model_context"]["citations"][0]["citation_id"], output["sources"][0]["citation_id"])
+        miss = self.run_flow(flow, "ZephyrMuonTelescope")
+        self.assertEqual(self.result(miss)["sources"], [])
+        receipt = next(item for item in self.events(miss) if item["kind"] == "knowledge_search")
+        self.assertEqual(receipt["status"], "no_hits")
+
+        original_search = kb.search
+
+        def search_then_withdraw(lookup_owner, query, **options):
+            result = original_search(lookup_owner, query, **options)
+            if lookup_owner == namespace:
+                kb.retire(namespace, doc["id"])
+            return result
+
+        with patch.object(kb, "search", side_effect=search_then_withdraw):
+            withdrawn = self.run_flow(flow, "光锥仓位复核")
+        contexts = next(item for item in self.events(withdrawn) if item["kind"] == "model_context")
+        self.assertEqual((contexts["citations"], contexts["discarded"]), ([], 1))
+
+        graph["nodes"][1]["data"]["config"]["metadata_mode"] = "automatic"
+        invalid = self.client.post(BASE, headers=MODE, json={"name": "通用资料自动股票过滤", "graph": graph})
+        self.assertEqual(invalid.status_code, 400, invalid.text)
+        self.assertIn("metadata_mode", invalid.text)
 
     def test_multi_library_retrieval_feeds_deduplicated_citations_to_a_model(self):
         from stock_predict_mailer.control.workflow_knowledge import KIND

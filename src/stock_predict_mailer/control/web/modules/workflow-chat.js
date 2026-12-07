@@ -594,7 +594,7 @@ window.WorkflowChat = (() => {
     el('form').dataset.signature = item ? item.id + item.revision : '';
     el('message').value = data.draft.message;
     el('message').required = !Array.isArray(item?.fields);
-    el('knowledge').value = data.draft.knowledge || 'local';
+    el('knowledge').value = data.draft.knowledge || window.DesktopWorkbench.knowledgeScope();
     const host = el('parameters');
     host.replaceChildren();
     typedInputs=null;
@@ -910,7 +910,10 @@ window.WorkflowChat = (() => {
       if ((event.kind === 'step' || event.kind === 'node_result') && reachedStates.has(event.status)) reached.add(event.step);
       const type = specs.get(event.step)?.type;
       const hits=event.summary?.hits || event.summary?.citations;
-      if (event.kind === 'node_result' && type === 'knowledge' && Array.isArray(hits)) {
+      if (event.kind === 'knowledge_search') {
+        item.note = event.failure ? '资料检索失败' : event.citations?.length
+          ? '已检索到 '+event.citations.length+' 段知识库资料' : '本轮未命中知识资料';
+      } else if (event.kind === 'node_result' && WorkflowNodeUI.knowledgeKinds.includes(type) && hits?.length) {
         item.note = '已检索到 '+hits.length+' 段知识库资料';
       } else if (event.kind === 'node_result' && event.summary?.selected && event.summary?.label && WorkflowNodeUI.branched(type)) {
         item.note = '命中 '+event.summary.label;

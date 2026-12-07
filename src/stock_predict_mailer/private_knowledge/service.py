@@ -7,7 +7,7 @@ import re
 import sqlite3
 import unicodedata
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -17,6 +17,7 @@ from cryptography.fernet import InvalidToken
 from ..agent_service.contracts import ServiceError, utcnow
 from ..core import atomic_write
 from .aliases import expand
+from .companies import company_key, company_labels, company_pattern, label_text
 from .embedding import LOCAL_EMBEDDING, EmbeddingAdapter, configuration, endpoint_base, index_identity, local_endpoint
 from .parsing import FORMATS, clean, parse, segment_options
 
@@ -41,6 +42,53 @@ def terms(text):
     for word in re.findall(r"[\u3400-\u9fff]+", text):
         result += [word[i:i + 2] for i in range(len(word) - 1)]
     return sorted(set(result))
+
+
+ENGLISH_QUERY_FILLERS = frozenset("a an and are as at be by for from how in is it of on or that the this to was what when where which who will with".split())
+CJK_SPACE = re.compile(r"(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])")
+COMPARISON_QUERY = re.compile(r"对比|比较|相比|相较|分别|差异|\b(?:compare|versus|vs)\b", re.IGNORECASE)
+EMBEDDINGGEMMA_GENERAL_FLOOR = 0.40
+
+
+def general_terms(text):
+    """Keep intentional single Han characters and use bigrams for longer runs."""
+    words = re.findall(r"[a-z0-9_]+|[\u3400-\u9fff]+", text.casefold())
+    tokens = set()
+    for word in words:
+        if word.isascii():
+            if len(words) == 1 or word not in ENGLISH_QUERY_FILLERS:
+                tokens.add(word)
+        elif len(word) == 1:
+            tokens.add(word)
+        else:
+            tokens.update(word[i:i + 2] for i in range(len(word) - 1))
+    return sorted(tokens)
+
+
+def general_company_topic(query, rows):
+    """Separate an explicit, unambiguous company prefix from a general question."""
+    if COMPARISON_QUERY.search(query):
+        return None, query
+    text = label_text(query)
+    folded = text.casefold()
+    names = {company_key(name): name for row in rows for name in row["metadata"]["companies"] if len(name.strip()) >= 3}
+    mentions = [(name, hit) for key, name in names.items()
+                if key and key in folded and (hit := company_pattern(name).search(text))]
+    if len(mentions) == 1:
+        name, hit = mentions[0]
+        if hit.start() == 0:
+            topic = text[hit.end():].lstrip(" 的,，:：")
+            if general_terms(topic):
+                return name, topic
+    return None, query
+
+
+def company_context_matches(row, key, pattern):
+    names = {company_key(name) for name in row["metadata"]["companies"]}
+    if names == {key}:
+        return True
+    # Multi-company documents need evidence at the segment or its heading.
+    return any(pattern.search(label_text(value)) for value in (row.get("heading") or "", row["text"]))
 
 
 def day(value):
@@ -153,6 +201,7 @@ ERRORS = {"PARSE_OR_IMPORT_FAILED": "文件解析或导入失败，请检查格�
           "EMBEDDING_DIMENSION": "向量维度与活动索引不一致，请重建向量索引后重试",
           "EXTERNAL_CONSENT": "外部 Embedding 服务需要该知识库的资料外发授权",
           "INDEX_CHANGED": "资料或向量配置在处理期间变化，请重试",
+          "LABEL_SOURCE_CHANGED": "源资料已更新或下架，请重新核对当前版本",
           "INTERRUPTED": "工作进程中断，可重试已完成步骤之后的处理"}
 
 
@@ -215,7 +264,7 @@ class Knowledge:
         finally:
             con.close()
 
-    def ensure(self, owner):
+    def check_owner(self, owner):
         with self.store.db() as con:
             valid = con.execute("SELECT 1 FROM memory_owners WHERE id=?", (owner,)).fetchone()
         if not valid:
@@ -225,6 +274,9 @@ class Knowledge:
                 valid = row and con.execute("SELECT 1 FROM memory_owners WHERE id=?", (row[0],)).fetchone()
             if not valid:
                 raise ServiceError("FORBIDDEN", "私有用户不存在")
+
+    def ensure(self, owner):
+        self.check_owner(owner)
         with self.db() as con:
             con.execute("INSERT OR IGNORE INTO owners(owner) VALUES (?)", (owner,))
 
@@ -423,7 +475,8 @@ class Knowledge:
             raise ServiceError("INVALID_INPUT", "有效期结束早于文档日期")
         if not isinstance(value["source"], str) or not 1 <= len(value["source"]) <= 1000:
             raise ServiceError("INVALID_INPUT", "来源须非空")
-        for key in ("companies", "industries", "topics", "stock_codes"):
+        value["companies"] = company_labels(value["companies"])
+        for key in ("industries", "topics", "stock_codes"):
             if not isinstance(value[key], list) or len(value[key]) > 40 or any(not isinstance(v, str) or not 1 <= len(v) <= 100 for v in value[key]):
                 raise ServiceError("INVALID_INPUT", "元数据标签无效")
         if any(not stock_codes(code, explicit=True) for code in value["stock_codes"]):
@@ -473,6 +526,7 @@ class Knowledge:
         with self.db() as con:
             con.execute("BEGIN IMMEDIATE")
             row = None
+            companies = {company_key(name) for name in meta["companies"]}
             if origin and "fetched_at" in origin:
                 latest = con.execute(
                     "SELECT id,hash,metadata FROM documents WHERE owner=? AND logical=? ORDER BY uploaded DESC,id DESC LIMIT 1",
@@ -480,11 +534,21 @@ class Knowledge:
                 if latest and latest["hash"] == fingerprint:
                     previous = json.loads(latest["metadata"])
                     if (previous.get("chunk_size", 1600) == chunk_size and previous.get("segmentation") == options
-                            and set(previous.get("topics", [])) == set(meta["topics"])):
+                            and set(previous.get("topics", [])) == set(meta["topics"])
+                            and {company_key(name) for name in previous.get("companies", [])} == companies):
                         row = latest
             if row is None:
                 row = con.execute("SELECT id FROM documents WHERE owner=? AND logical=? AND hash=? AND metadata=?",
                                   (owner, logical, fingerprint, packed(meta))).fetchone()
+            if row is None and companies:
+                for candidate in con.execute("SELECT id,metadata FROM documents WHERE owner=? AND logical=? AND hash=?",
+                                             (owner, logical, fingerprint)):
+                    previous = json.loads(candidate["metadata"])
+                    previous.pop("company_labels_from", None)
+                    if ({company_key(name) for name in previous.get("companies", [])} == companies
+                            and {**previous, "companies": meta["companies"]} == meta):
+                        row = candidate
+                        break
             if row:
                 did = row[0]
             else:
@@ -496,6 +560,72 @@ class Knowledge:
                             (did, owner, logical, filename, fingerprint, packed(meta), utcnow().isoformat(), status, step))
                 con.execute("UPDATE owners SET revision=revision+1 WHERE owner=?", (owner,))
         return self.document(owner, did)
+
+    def stage_company_labels(self, owner, did, labels):
+        names = company_labels(labels)
+        if not names:
+            raise ServiceError("INVALID_INPUT", "请先确认至少一个公司标签")
+        requested = {company_key(name) for name in names}
+        self.check_owner(owner)
+        target = None
+        try:
+            with self.db() as con:
+                con.execute("BEGIN IMMEDIATE")
+                source = self._row(con, owner, did)
+                logical = source["logical"]
+                existing = con.execute("""SELECT * FROM documents WHERE owner=? AND logical=? AND status!='deleting'
+                    AND json_extract(metadata,'$.company_labels_from')=? ORDER BY uploaded DESC,id DESC""",
+                                       (owner, logical, did))
+                for row in existing:
+                    if {company_key(name) for name in json.loads(row["metadata"])["companies"]} == requested:
+                        return self._summary(row)
+                self._require_company_label_source(con, owner, logical, did)
+                meta = json.loads(source["metadata"])
+                if meta.get("companies"):
+                    raise ServiceError("LABEL_SOURCE_CHANGED", "该版本已有公司标签，请重新核对当前资料")
+                self._require_company_label_slot(con, owner, logical)
+                fragments = con.execute("SELECT ordinal,body FROM chunks WHERE owner=? AND doc=? ORDER BY ordinal",
+                                        (owner, did)).fetchall()
+                if not fragments or any(ordinal != row["ordinal"] for ordinal, row in enumerate(fragments)):
+                    raise ServiceError("INVALID_STATE", "源版本的已发布分段不完整，需要重新检查资料")
+                draft = json.loads(source["draft"] or "{}")
+                draft["chunks"] = [json.loads(row["body"]) for row in fragments]
+                version = uuid.uuid4().hex
+                if "legacy" not in meta:
+                    try:
+                        encrypted = (self.root / owner / (did + ".bin")).read_bytes()
+                        content = self.store.cipher.decrypt(encrypted)
+                    except (OSError, InvalidToken):
+                        raise ServiceError("LABEL_ORIGINAL_UNAVAILABLE", "源版本的原件无法读取，请先恢复原件") from None
+                    if hashlib.sha256(content).hexdigest() != source["hash"]:
+                        raise ServiceError("LABEL_ORIGINAL_UNAVAILABLE", "源版本的原件与已发布内容不一致")
+                    target = self.root / owner / (version + ".bin")
+                    atomic_write(target, encrypted)
+                meta.update(companies=names, company_labels_from=did)
+                con.execute("""INSERT INTO documents(id,owner,logical,filename,hash,metadata,uploaded,status,step,parsed,draft)
+                    VALUES (?,?,?,?,?,?,?,'pending','chunked',?,?)""",
+                            (version, owner, logical, source["filename"], source["hash"], packed(meta),
+                             utcnow().isoformat(), source["parsed"], packed(draft)))
+                con.execute("UPDATE owners SET revision=revision+1 WHERE owner=?", (owner,))
+                result = self._summary(self._row(con, owner, version))
+            return result
+        except BaseException:
+            if target is not None:
+                with suppress(OSError):
+                    target.unlink(missing_ok=True)
+            raise
+
+    @staticmethod
+    def _require_company_label_source(con, owner, logical, source):
+        if not con.execute("""SELECT 1 FROM documents WHERE owner=? AND logical=? AND id=?
+                    AND active=1 AND status='ready' AND step!='attachment'""", (owner, logical, source)).fetchone():
+            raise ServiceError("LABEL_SOURCE_CHANGED", ERRORS["LABEL_SOURCE_CHANGED"])
+
+    @staticmethod
+    def _require_company_label_slot(con, owner, logical):
+        if con.execute("SELECT 1 FROM documents WHERE owner=? AND logical=? AND status IN ('pending','processing') LIMIT 1",
+                       (owner, logical)).fetchone():
+            raise ServiceError("LABEL_VERSION_PENDING", "该资料已有待处理版本，请完成后重新预检")
 
     def _row(self, con, owner, did):
         row = con.execute("SELECT * FROM documents WHERE id=? AND owner=?", (did, owner)).fetchone()
@@ -628,6 +758,9 @@ class Knowledge:
             row = self._row(con, owner, did)
             if row["status"] != "failed":
                 raise ServiceError("INVALID_STATE", "只能重试失败任务")
+            if parent := json.loads(row["metadata"]).get("company_labels_from"):
+                self._require_company_label_source(con, owner, row["logical"], parent)
+                self._require_company_label_slot(con, owner, row["logical"])
             con.execute("UPDATE documents SET status='pending',error=NULL WHERE id=? AND owner=?", (did, owner))
         return self.document(owner, did)
 
@@ -651,14 +784,21 @@ class Knowledge:
         try:
             if on_start is not None:
                 on_start(did)
-            if item["parsed"]:
-                parsed = json.loads(item["parsed"])
-            else:
-                raw = self.store.cipher.decrypt((self.root / owner / (did + ".bin")).read_bytes())
-                parsed = parse(item["filename"], raw)
-                self._checkpoint(owner, did, claim, "parsed", "parsed", parsed)
             meta = json.loads(item["metadata"])
-            draft = json.loads(item["draft"]) if item["draft"] else clean(parsed, meta.get("chunk_size", 1600), meta.get("segmentation"))
+            parent = meta.get("company_labels_from")
+            if parent:
+                with self.db() as con:
+                    self._require_company_label_source(con, owner, item["logical"], parent)
+            if item["draft"]:
+                draft = json.loads(item["draft"])
+            else:
+                if item["parsed"]:
+                    parsed = json.loads(item["parsed"])
+                else:
+                    raw = self.store.cipher.decrypt((self.root / owner / (did + ".bin")).read_bytes())
+                    parsed = parse(item["filename"], raw)
+                    self._checkpoint(owner, did, claim, "parsed", "parsed", parsed)
+                draft = clean(parsed, meta.get("chunk_size", 1600), meta.get("segmentation"))
             if not draft["chunks"]:
                 raise ServiceError("REVIEW_REQUIRED", "清洗后没有有效内容")
             self._checkpoint(owner, did, claim, "chunked", "draft", draft)
@@ -684,7 +824,16 @@ class Knowledge:
                 if not active or not active["dimension"] or index_identity(self.opened(active["config"])) != index_identity(configured):
                     if not local_endpoint(configured):
                         raise ServiceError("EMBEDDING_REBUILD_REQUIRED", ERRORS["EMBEDDING_REBUILD_REQUIRED"], True)
-                    self.rebuild(owner, local_only=True)
+                    # Files from the same batch may enter the queue during the first model probe.
+                    for attempt in range(3):
+                        try:
+                            self.rebuild(owner, local_only=True)
+                            break
+                        except ServiceError as error:
+                            if error.code != "INDEX_CHANGED" or attempt == 2:
+                                raise
+                            with self.db() as con:
+                                self._claimed(con, owner, did, claim)
                     with self.db() as con:
                         active = con.execute("SELECT * FROM generations WHERE owner=? AND status='active'", (owner,)).fetchone()
 
@@ -710,6 +859,10 @@ class Knowledge:
                 newer = con.execute("""SELECT 1 FROM documents WHERE owner=? AND logical=? AND status='ready'
                     AND step='indexed' AND (uploaded,id) > (?,?) LIMIT 1""",
                     (owner, row["logical"], row["uploaded"], did)).fetchone()
+                if parent:
+                    self._require_company_label_source(con, owner, row["logical"], parent)
+                    if newer:
+                        raise ServiceError("LABEL_SOURCE_CHANGED", ERRORS["LABEL_SOURCE_CHANGED"])
                 publish = meta.get("legacy", {}).get("active", True) and not newer
                 if publish:
                     con.execute("UPDATE documents SET active=0 WHERE owner=? AND logical=?", (owner, row["logical"]))
@@ -1011,6 +1164,7 @@ class Knowledge:
         if preset not in ("general", "stock"):
             raise ServiceError("INVALID_INPUT", "检索场景须为 general 或 stock")
         stock = preset == "stock"
+        general_auto = not stock and retrieval == "auto"
         if document_format is not None and (not isinstance(document_format, str) or "." + document_format not in FORMATS):
             raise ServiceError("INVALID_INPUT", "文件格式筛选无效")
         if document_format == "htm":
@@ -1080,6 +1234,10 @@ class Knowledge:
                     continue
                 eligible.append({**dict(row), **chunk, "metadata": meta, "document_format": file_format,
                                  "anchored": row["doc"] in anchor_docs})
+            company, query_text = general_company_topic(query, eligible) if general_auto else (None, query)
+            if company:
+                subject_key, pattern = company_key(company), company_pattern(company)
+                eligible = [row for row in eligible if company_context_matches(row, subject_key, pattern)]
             ids = {row["id"] for row in eligible}
             vecs = {r[0]: json.loads(r[1]) for r in con.execute("SELECT chunk,vector FROM vectors WHERE generation=?", (active["id"],))
                     if r[0] in ids} if active and ids else {}
@@ -1089,23 +1247,34 @@ class Knowledge:
             # 别名只扩展查询词，索引仍保存原文写法：加一条说法不需要重建索引，
             # 扩展也不可能把资料里没有的内容「造」出来。
             expanded, aliases = expand(query) if stock else (query, [])
-            query_terms = terms(query)[:80]
+            query_terms = (general_terms(query_text) if general_auto else terms(query))[:80]
             if aliases:
                 query_terms = sorted(set(query_terms) | set(terms(expanded)))
             ranks = {}
             if query_terms:
-                expression = " OR ".join('"' + t.replace('"', '""') + '"' for t in query_terms)
+                # Older PDF indexes can contain spaces inside a Chinese phrase. Keep
+                # single-character candidates, then verify the stronger signal in text.
+                candidate_terms = set(query_terms)
+                if general_auto:
+                    candidate_terms.update(char for term in query_terms if not term.isascii() for char in term)
+                expression = " OR ".join('"' + t.replace('"', '""') + '"' for t in sorted(candidate_terms))
                 # FTS finds matches; owner-local token coverage ranks them without global IDF leakage.
                 matches = {r[0] for r in con.execute("""SELECT c.id FROM chunk_fts JOIN chunks c ON c.id=chunk_fts.rowid
                     WHERE chunk_fts MATCH ? AND c.owner=?""", (expression, owner))}
-                query_words, literal = set(query_terms), flat(query)
+                query_words, literal = set(query_terms), flat(query_text)
+                minimum_coverage = 2 if len(query_words) > 4 else 1
                 local = []
                 for row in eligible:
                     if row["id"] not in matches:
                         continue
                     content = row["text"] if stock else row.get("heading", "") + " " + row["text"]
-                    coverage = len(query_words.intersection(terms(content + " " + packed(row["metadata"]))))
+                    lexical_text = content + " " + packed(row["metadata"])
+                    if general_auto:
+                        lexical_text = CJK_SPACE.sub("", lexical_text)
+                    coverage = len(query_words.intersection(terms(lexical_text)))
                     exact = not stock and literal in flat(content)
+                    if general_auto and not exact and coverage < minimum_coverage:
+                        continue
                     local.append((row["id"], exact, coverage))
                 ranks = {cid: i + 1 for i, (cid, _, _) in enumerate(sorted(local, key=lambda row: (-row[1], -row[2], row[0])))}
         relations = [r for r in relations if r["chunk"] in ids and (not r["valid_from"] or r["valid_from"] <= as_of)
@@ -1119,20 +1288,29 @@ class Knowledge:
                     if relation not in edges:
                         edges.append(relation)
                     linked.update((relation["subject"], relation["object"]))
-        vector_ranks, warnings, effective_mode = {}, [], "lexical"
+        vector_ranks, similarities, warnings, effective_mode = {}, {}, [], "lexical"
         if active and active["dimension"] and vecs:
             try:
-                vector = self.adapter.embed(self.authorized_config(owner, active["config"]), [query])[0]
+                cfg = self.authorized_config(owner, active["config"])
+                vector = self.adapter.embed(cfg, [query_text])[0]
                 if len(vector) != active["dimension"]:
                     raise ServiceError("EMBEDDING_DIMENSION", "查询向量与索引维度不匹配")
-                similarities = [(r["id"], sum(a * b for a, b in zip(vector, vecs[r["id"]], strict=True)))
-                                for r in eligible if r["id"] in vecs]
-                vector_ranks = {cid: i + 1 for i, (cid, score) in enumerate(sorted(similarities, key=lambda p: (-p[1], p[0]))) if score > 0}
+                similarities = {r["id"]: sum(a * b for a, b in zip(vector, vecs[r["id"]], strict=True))
+                                for r in eligible if r["id"] in vecs}
+                vector_floor = 0.0
+                if (general_auto and cfg["provider"] == "ollama" and local_endpoint(cfg)
+                        and cfg["model"] in ("embeddinggemma", LOCAL_EMBEDDING["model"])
+                        and cfg["version"] == "1" and active["dimension"] == 768):
+                    vector_floor = EMBEDDINGGEMMA_GENERAL_FLOOR
+                retained = [(cid, score) for cid, score in similarities.items() if score > vector_floor]
+                vector_ranks = {cid: i + 1 for i, (cid, _) in enumerate(sorted(retained, key=lambda p: (-p[1], p[0])))}
                 effective_mode = "hybrid"
             except ServiceError as exc:
                 warnings.append(exc.code + ("：已降级为关键词与关系检索" if stock else "：已降级为关键词检索"))
         elif retrieval == "auto" and not (active and active["dimension"]):
             warnings.append("未启用语义向量索引，当前为关键词与关系检索" if stock else "未启用语义向量索引，当前为关键词检索")
+        if company:
+            warnings.append(f"已按资料中的公司「{company}」聚焦问题主题")
         if unmatched:
             warnings.append("主体名称没有匹配到任何可读资料；若填的是简称，请改用公司全称或股票代码")
         if stock and ANAPHORA.search(query) and not anchors:
@@ -1172,6 +1350,9 @@ class Knowledge:
                                 "fields": row["fields"], "extractions": row.get("extractions", []),
                                 "semantic_reviewed": row.get("semantic_reviewed", False), "metadata": {**meta, "data_date": row.get("data_date"),
                                     "entities": row.get("entities", {}), "stock_codes": sorted(set(meta["stock_codes"] + row.get("stock_codes", [])))}, "score": score, "warnings": item_warnings,
+                                "ranking": {"keyword_rank": ranks.get(cid), "vector_rank": vector_ranks.get(cid),
+                                            "vector_similarity": round(similarities[cid], 6) if cid in vector_ranks else None,
+                                            "stock_context": graph},
                                 "citation_path": f"/api/knowledge/citations/{row['doc']}:{row['ordinal']}",
                                 "source_hash": row["hash"], "trust": "untrusted_source_material",
                                 **({"parent_context": row["parent_context"]} if "parent_context" in row else {})})

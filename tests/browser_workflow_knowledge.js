@@ -57,6 +57,12 @@
     assert(/"source_version":\s*"[^"]+"/.test(runtime().textContent),'Knowledge receipt lost the source version');
     if(multi)assert(runtime().textContent.includes('未启用语义向量索引'),'Lexical downgrade warning not shown');
   };
+  async function openCitation(filename) {
+    const source=await wait(()=>runtime().querySelector('[aria-label="查看来源定位 '+filename+'"]'),'Citation button unavailable');
+    source.click();
+    await wait(()=>source.parentElement.textContent.includes('版本 ') &&
+      source.parentElement.textContent.includes('Retriever sample market inventory'),'Exact source version did not open');
+  }
   window.workflowKnowledgeQA={stage:'starting'};
   (async()=>{
     await wait(()=>memoryKey && window.WorkflowChat && $('workflow-canvas-nav'),'Console did not initialize');
@@ -73,11 +79,13 @@
       $('workflow-node-runtime-tab').click();
       await wait(()=>runtime().textContent.includes('SUCCESS') && runtime().textContent.includes('research-notes.txt'),'Saved run did not replay');
       receipt();
+      if(multi)await openCitation('research-notes.txt');
       await stage('replay');
       sessionStorage.removeItem(marker);
       window.workflowKnowledgeQA={stage:'completed',checks:['query picker','library dialog','Top K and threshold',
         'automatic metadata','result port','debug','workflow run','saved revision','history replay','source version',
-        ...(multi?['branch bypass and skipped nodes','runtime citation passed to LLM','lexical downgrade warning']:[])]};
+        ...(multi?['branch bypass and skipped nodes','runtime citation passed to LLM','lexical downgrade warning',
+          'workspace and private scope isolation', 'clickable historical citations']:[])]};
       return;
     }
     applyTheme('light',false);
@@ -120,6 +128,14 @@
     await stage('chooser');
     click(chooser,'添加');
     assert(config().textContent.includes(first) && config().textContent.includes(second),'Selected library rows missing');
+    if(multi){
+      const scope=config().querySelector('select[aria-label="资料范围"]') ||
+        [...config().querySelectorAll('label')].find(item=>item.textContent.startsWith('资料范围')).querySelector('select');
+      set(scope,'private');scope.dispatchEvent(new Event('change',{bubbles:true}));
+      await wait(()=>config().textContent.includes('当前资料范围无法访问已选知识库'),'Local libraries leaked into private scope');
+      set(scope,'local');scope.dispatchEvent(new Event('change',{bubbles:true}));
+      await wait(()=>config().textContent.includes(first),'Restoring local scope lost the selection');
+    }
     hit(button(config(),'☷ 召回设置'));
     const recall=await wait(()=>document.querySelector('.knowledge-recall:popover-open'),'Recall settings did not open');
     set(recall.querySelector('select'),retrieval);
@@ -188,6 +204,7 @@
     card(knowledge).click();
     await wait(()=>runtime().textContent.includes('research-notes.txt') && runtime().textContent.includes('SUCCESS'),
       'Workflow did not retrieve the second seeded document');
+    if(multi)await openCitation('research-notes.txt');
     await stage('runtime');
     if(modelNode){
       card(modelNode).click();

@@ -177,6 +177,14 @@ class KnowledgeSourceAPITests(unittest.TestCase):
         self.process()
         found = self.call("POST", "search", {"query": "NotionRiskAlpha", "topic": "项目"}, self.library)
         self.assertEqual({item["document_id"] for item in found["results"]}, {tagged["id"]})
+        submitted = self.call("POST", "import/submit", {"id": preview()["id"], "chunk_size": 400, "topics": ["项目"],
+                              "companies": ["松衡电子", "嘉禾纺织"]}, self.library)
+        self.assertNotEqual(submitted["id"], tagged["id"])
+        repeated = self.call("POST", "import/submit", {"id": preview()["id"], "chunk_size": 400, "topics": ["项目"],
+                             "companies": ["嘉禾纺织", " 松衡电子 "]}, self.library)
+        self.assertEqual(repeated["id"], submitted["id"])
+        self.assertEqual(submitted["metadata"]["companies"], ["松衡电子", "嘉禾纺织"])
+        self.process()
         self.sources.expired = True
         self.assertEqual(self.call("POST", "sources/notion/pages", {"q": ""}, status=400)["error"]["code"], "SOURCE_AUTH")
         self.assertEqual(self.call("GET", "sources")["items"][0]["state"], "failed")
@@ -197,11 +205,56 @@ class KnowledgeSourceAPITests(unittest.TestCase):
         self.assertIn("WebRiskBeta", items[0]["excerpt"])
         self.assertEqual([item["code"] for item in items[1:]], ["SOURCE_TIMEOUT", "SOURCE_URL"])
         fetched = self.call("POST", "sources/jina/preview", {"items": [retry]})["items"][0]
-        result = self.call("POST", "import/submit", {"id": fetched["id"]})
+        result = self.call("POST", "import/submit", {"id": fetched["id"], "companies": ["松衡电子"]})
         self.assertEqual(result["status"], "pending")
         self.assertFalse(self.call("GET", "queue")["worker"]["online"])
         self.process()
-        self.assertEqual(self.call("GET", "documents/" + result["id"])["status"], "ready")
+        published = self.call("GET", "documents/" + result["id"])
+        self.assertEqual(published["status"], "ready")
+        self.assertEqual(published["metadata"]["companies"], ["松衡电子"])
+
+    def test_company_preview_is_paginated_read_only_and_library_scoped(self):
+        self.create()
+
+        def upload(name, content, companies=(), library=self.library):
+            return self.call("POST", "documents", {"filename": name, "data": base64.b64encode(content.encode()).decode(),
+                             "metadata": {"companies": list(companies)}}, library, 202)
+
+        tagged = upload("定义.txt", "标签定义。", ["松衡电子", "松衡电子科技", "ACME"])
+        repeated = upload("定义.txt", "标签定义。", ["acme", "松衡电子科技", " 松衡电子 "])
+        self.assertEqual(repeated["id"], tagged["id"])
+        single = upload("待核对甲.txt", "松 衡 电 子扩产。")
+        multiple = upload("待核对乙.txt", "松衡电子科技披露计划。")
+        neither = upload("待核对丙.txt", "XACME2 披露了另外的业务。")
+        foreign = upload("默认库资料.txt", "名称不属于本轮。", ["其他公司"], library=None)
+        self.process()
+        before = self.call("GET", "documents", library=self.library)
+        preview = self.call("POST", "companies/preview", {"limit": 2}, self.library)
+        page_two = self.call("POST", "companies/preview", {"limit": 2, "offset": 2}, self.library)
+        self.assertEqual((preview["total"], preview["candidate_count"], len(preview["items"])), (3, 3, 2))
+        found = {item["document_id"]: item for item in [*preview["items"], *page_two["items"]]}
+        self.assertEqual(set(found), {single["id"], multiple["id"], neither["id"]})
+        self.assertEqual(found[single["id"]]["status"], "candidate")
+        evidence = found[single["id"]]["matches"][0]
+        self.assertEqual(evidence["company"], "松衡电子")
+        self.assertIn("扩产", self.call("GET", "citations/" + evidence["citation_id"], library=self.library)["chunk"]["text"])
+        self.assertEqual(found[multiple["id"]]["status"], "ambiguous")
+        self.assertEqual(found[neither["id"]]["status"], "unmatched")
+        self.assertEqual(self.call("GET", "documents", library=self.library), before)
+        self.assertEqual(self.call("POST", "companies/preview", {})["total"], 0)
+        self.assertEqual(self.call("GET", "documents/" + foreign["id"])["metadata"]["companies"], ["其他公司"])
+        self.call("POST", "companies/preview", {"companies": ["\t"]}, self.library, 400)
+        path = f"documents/{single['id']}/company-labels"
+        self.call("POST", path, {"companies": ["松衡电子"]}, status=404)
+        staged = self.call("POST", path, {"companies": ["松衡电子"]}, self.library, 202)
+        self.call("POST", path, {"companies": ["其他公司"]}, self.library, 409)
+        pending = self.call("POST", "companies/preview", {}, self.library)["items"]
+        self.assertEqual(next(row for row in pending if row["document_id"] == single["id"])["label_version"]["id"], staged["id"])
+
+        self.client.headers["X-Knowledge-Scope"] = "private"
+        self.client.headers["X-Memory-Key"] = self.server.engine.memory.create_owner()["key"]
+        self.call("POST", "companies/preview", {}, self.library, 404)
+        self.call("POST", path, {"companies": ["松衡电子"]}, self.library, 404)
 
 
 if __name__ == "__main__":

@@ -26,9 +26,11 @@ flowchart TD
   end
   subgraph Analysis[2. Grounded analysis]
     P --> X[Validate optional context and authorized evidence]
-    K[Upload private material] --> W[Cleaning worker and review]
-    W --> Q[Publish versioned knowledge index]
-    Q -. authorized retrieval at cutoff .-> X
+    K[Select a library and source, preview chunks and labels] --> W[Queue the import, parse, chunk and embed]
+    W --> Q[Publish the version after vector coverage is complete]
+    W -->|Failure| KR[Keep any earlier published version and show retry]
+    Q --> KB[Retrieve eligible versions using access and cutoff]
+    KB -. optional retrieval for the analysis .-> X
     X --> D{Execution mode}
     D -->|Default CLI| N[Deterministic analysis]
     D -->|Configured agents| B[Tool / role allowlists and execution budget]
@@ -39,6 +41,15 @@ flowchart TD
     G --> H
     N --> H
     H --> J[Persist report JSON and escaped HTML]
+  end
+  subgraph Professional[Professional workflows]
+    WI[Question or configured trigger] --> WG[Run a selected workflow revision]
+    WG --> WS[Optional multi-library knowledge node]
+    KB -. authorized retrieval .-> WS
+    WS --> WM[LLM or Agent with checked knowledge context]
+    WG --> WO[Outputs and recorded history]
+    WM --> WO
+    WO --> WC[Open the recorded source version]
   end
   subgraph Delivery[3. Delivery]
     J --> O{Notification explicitly requested?}
@@ -89,6 +100,8 @@ Implementation anchors: [CLI](../src/stock_predict_mailer/cli.py), [orchestrator
 2. **有依据的分析：** 上下文与获准知识证据先校验，再进行确定性或配置后的 Agent 分析；委派、工具、步骤、时间和预算受限制，错误与降级可见。最后保存分层 JSON/HTML 报告。
 3. **可靠交付：** 无通知请求时仅保留报告；请求通知后冻结邮件正文、收件人和端点。文件投递为本地模拟，服务器或工具接收不等于最终送达。不确定状态须人工核对，不能当普通重试。
 4. **之后核对观测：** 显式提供 JSON/单行 CSV，匹配标的、指标、单位、合成标记和精确目标，再校验截止与可用时间。未到期或不可用不评分；网页始终只预览，正式回执由独立 CLI 命令追加。
+
+知识库从统一入口接收资料，依次排队、解析、分段、向量化并发布。更新失败时，可继续检索先前已发布的版本。普通模式按预测日期和本轮所选库检索。专业模式可由问题或已配置的触发器启动，知识检索节点使用本轮获准的库，模型节点校验后才读取摘录，历史运行可打开当时引用的版本。
 
 CLI 可以只入队不发送，控制台也可以只生成报告。上图将交付选择概括为明确通知；MCP 服务也可能返回模拟结果，应以实际回执为准。不是所有失败都能降级：准入错误、取消、非法定义和任务总体预算/超时可直接结束任务。
 

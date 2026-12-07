@@ -1,8 +1,10 @@
 /* Fixture only: browser_console_fixture.py --port 8768 --mock-delay 2.
+   Add --workflow-knowledge-fixtures and &knowledge=1 to verify scoped citations.
    Open http://127.0.0.1:8768/?standard-report-qa and run with gstack browse eval. */
 (async () => {
   const $ = id => document.getElementById(id);
   const checks = [];
+  const withKnowledge = new URLSearchParams(location.search).has('knowledge');
   const assert = (value, message) => { if (!value) throw new Error(message); };
   const wait = async (read, label) => {
     for (let attempt = 0; attempt < 180; attempt++) {
@@ -61,6 +63,16 @@
 
     click($('desktop-sample'), '准备离线示例');
     await wait(() => $('task-data').value.includes('console-mock') && !$('desktop-sample').disabled, '合成资料');
+    let library;
+    if (withKnowledge) {
+      AnalysisInput.open('input');
+      $('task-knowledge-query').closest('details').open = true;
+      library = await wait(() => [...$('task-knowledge-library').options]
+        .find(item => item.textContent === '技术知识问答与文档解读')?.value, '加载本轮知识库');
+      input('task-knowledge-library', library);
+      input('task-knowledge-query', 'market inventory 000001.SZ');
+      click($('task-knowledge-consent'), '确认本轮入模');
+    }
     const subject = JSON.parse($('task-data').value).prediction.subject;
     const question = '普通模式验收：核对预测依据和风险。';
     input('conversation-message', question);
@@ -104,6 +116,20 @@
     await wait(() => visible($('analysis-pane-report')) &&
       $('report').querySelector('.report-head h2')?.textContent.includes(subject), '工作台显示本次报告');
     const download = await wait(() => button($('inspector-actions'), '下载 HTML 报告'), '报告下载按钮');
+    let citation;
+    if (withKnowledge) {
+      const task = Workbench.result();
+      const lookup = task.artifacts[0].parts[0].data.knowledge;
+      citation = lookup.results[0];
+      assert(task.metadata.request.knowledge_library === library && lookup.status === 'matched' &&
+        lookup.results.every(item => item.library_id === library && item.filename === 'runtime-guide.txt') &&
+        analysis.knowledge_evidence.results.some(item => item.citation_id === citation.citation_id), '报告命中未按所选库生成');
+      assert($('result-summary').textContent.includes('知识库命中'), '缺少检索状态');
+      click(button($('inspector-actions'), '查看知识证据'), '打开本轮知识证据');
+      click($('knowledge-report-evidence').querySelector('[data-knowledge-citation]'), '打开来源定位');
+      await wait(() => $('knowledge-report-evidence').textContent.includes('版本 ' + citation.source_version), '打开本轮引用的准确版本');
+      checks.push('普通模式按指定知识库生成报告，并可打开引用版本');
+    }
     click(download, '下载 HTML 报告');
     const first = await wait(() => downloads[0], '工作台生成下载链接');
     assert(first.name === `analysis-${taskId}.html` && first.blob.type.startsWith('text/html'), '工作台下载类型或任务标识不符');
@@ -127,9 +153,15 @@
     const row = await wait(() => visible(findRow()) && completed.classList.contains('active') && findRow(), '同一任务的筛选结果');
     click(row, '打开任务详情');
     const details = $('record-detail');
-    const preview = await wait(() => button(details, '查看报告与证据'), '历史报告按钮');
+    await wait(() => button(details, '查看报告与证据'), '历史报告按钮');
     assert(details.textContent.includes(taskId) && details.textContent.includes('普通模式'), '历史详情任务标识不符');
-    click(preview, '查看历史报告');
+    if (withKnowledge) {
+      click(button(details, '查看知识证据'), '打开历史知识证据');
+      click(details.querySelector('[data-knowledge-citation]'), '打开历史来源定位');
+      await wait(() => details.textContent.includes('版本 ' + citation.source_version), '历史报告引用相同版本');
+      checks.push('任务记录可打开同一个历史来源版本');
+    }
+    click(button(details, '查看报告与证据'), '查看历史报告');
     const dialog = await wait(() => document.querySelector('dialog.workflow-chat-dialog[aria-label="分析报告"][open]'), '历史报告弹窗');
     await wait(() => dialog.querySelector('iframe.wfchat-report')?.srcdoc.includes(subject), '历史报告预览');
     click(button(dialog, '下载原报告'), '下载历史原报告');

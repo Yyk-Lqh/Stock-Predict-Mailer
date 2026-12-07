@@ -9067,9 +9067,8 @@ window.WorkflowNodeUI = (() => {
     return cfg.libraries ?? (kind===multiKnowledge?[]:[cfg.library || 'default']);
   }
   let knowledgeProfiles;
-  function loadKnowledgeProfiles() {
-    const scope=AnalysisMode.capture();
-    const key=[scope.key,scope.mode,scope.knowledgeScope].join('|');
+  function loadKnowledgeProfiles(scope) {
+    const key=[scope.workspace,scope.key,scope.mode,scope.knowledgeScope].join('|');
     if(knowledgeProfiles?.key===key && Date.now()<knowledgeProfiles.expires)return knowledgeProfiles.promise;
     const promise=api('knowledge/libraries','GET',undefined,undefined,scope).then(response=>new Map(response.items.map(item=>[item.id,item])));
     knowledgeProfiles={key,promise,expires:Date.now()+10000};
@@ -9083,7 +9082,7 @@ window.WorkflowNodeUI = (() => {
     if(mode && profile)text(row,'small',profile.retrieval==='lexical'?'经济 · 倒排索引':'自动检索');
     return row;
   }
-  function knowledgeCard(host,kind,cfg) {
+  function knowledgeCard(host,kind,cfg,scope) {
     const selected=knowledgeLibraries(kind,cfg);
     if(!selected.length)return;
     const draw=profiles=>{
@@ -9091,7 +9090,7 @@ window.WorkflowNodeUI = (() => {
       for(const id of selected.slice(0,2))knowledgeBadge(host,id,profiles?.get(id));
       if(selected.length>2)text(host,'small','另有 '+(selected.length-2)+' 个知识库','hint');
     };
-    draw();loadKnowledgeProfiles().then(draw,()=>{});
+    draw();if(scope.knowledgeScope)loadKnowledgeProfiles(scope).then(draw,()=>{});
   }
   function knowledgeButton(parent,label,action) {
     const button=text(parent,'button',label);button.type='button';button.onclick=action;return button;
@@ -9110,7 +9109,7 @@ window.WorkflowNodeUI = (() => {
     };
     return panel;
   }
-  function knowledgeSettings(host,node,graph,config,cfg,refs) {
+  function knowledgeSettings(host,node,graph,config,cfg,refs,knowledgeAccess) {
     const kind=node.data.type;
     const wired=graph.edges.find(edge=>edge.target===node.id && edge.input==='source');
     let source=wired && cfg.source_mode!=='variable'?'':cfg.source || '';
@@ -9152,10 +9151,19 @@ window.WorkflowNodeUI = (() => {
     search.oninput=event=>{event.stopPropagation();drawChoices();};drawChoices();
 
     const library=text(host,'section','','workflow-knowledge-section');
+    const {context, setScope} = knowledgeAccess;
     const header=text(library,'header','','workflow-knowledge-heading');
     text(text(header,'h4','知识库'),'span',' *','workflow-required');
     const recallButton=knowledgeButton(header,'☷ 召回设置');
     const add=knowledgeButton(header,'＋',choose);add.ariaLabel='添加知识库';add.dataset.configKey='libraries';
+    const scopeField=control(library,'资料范围','select',context().knowledgeScope,{local:'本机资料',private:'私有资料'});
+    scopeField.oninput=event=>event.stopPropagation();
+    scopeField.onchange=()=>{
+      setScope(scopeField.value);
+      profiles=undefined;
+      drawLibraries();
+      loadProfiles();
+    };
     const rows=text(library,'div','','workflow-knowledge-rows');
     const messages=text(library,'small','','warn');messages.role='status';
     function drawLibraries(){
@@ -9188,7 +9196,7 @@ window.WorkflowNodeUI = (() => {
       dialog.onclose=()=>{dialog.remove();if(add.isConnected)add.focus();};
       document.body.append(dialog);dialog.showModal();
       try {
-        profiles=await loadKnowledgeProfiles();
+        profiles=await loadKnowledgeProfiles(context());
         if(!dialog.open)return;
         list.replaceChildren();apply.disabled=false;
         for(const [id,profile] of profiles){
@@ -9205,12 +9213,22 @@ window.WorkflowNodeUI = (() => {
       }catch(error){list.textContent=error.message;}
     }
     drawLibraries();
-    loadKnowledgeProfiles().then(items=>{profiles=items;drawLibraries();},error=>{messages.textContent=error.message;});
+    function loadProfiles() {
+      const scope=context();
+      const current=()=>host.isConnected && AnalysisMode.current(scope) && scope.knowledgeScope===context().knowledgeScope;
+      messages.textContent='正在读取知识库…';
+      loadKnowledgeProfiles(scope).then(items=>{
+        if(current()){profiles=items;drawLibraries();}
+      },error=>{if(current())messages.textContent=error.message;});
+    }
+    loadProfiles();
 
     const recall=knowledgePopup(library,recallButton);
     recall.classList.add('knowledge-recall');text(recall,'strong','召回设置');
     const retrieval=control(recall,'检索方式','select',cfg.retrieval || 'inherit',
       {inherit:'沿用各库设置',auto:'自动检索',lexical:'词法检索'});
+    const preset=control(recall,'检索场景','select',cfg.preset || 'stock',{general:'通用资料',stock:'股票研究'});
+    preset.dataset.configKey='preset';
     const limit=control(recall,'Top K','input',cfg.limit);
     limit.type='number';limit.min=1;limit.max=8;limit.required=true;limit.dataset.configKey='limit';
     const threshold=checkbox(recall,'启用 Score 阈值',config.score_threshold!==undefined);
@@ -9239,14 +9257,24 @@ window.WorkflowNodeUI = (() => {
       const field=control(manual,label,'input',cfg[key]);field.type=type;field.dataset.configKey=key;
       if(max)field.maxLength=max;filters[key]=field;
     }
-    const syncMode=()=>{modeButton.textContent=modes[mode][0]+'⌄';manual.hidden=mode!=='manual';};
+    const syncMode=()=>{
+      const stock=preset.value==='stock';
+      if(!stock && mode==='automatic')mode='disabled';
+      const stockCode=filters.stock_code;
+      stockCode.disabled=!stock;stockCode.closest('label').hidden=!stock;
+      automatic.disabled=!stock;
+      modeButton.textContent=modes[mode][0]+'⌄';manual.hidden=mode!=='manual';
+    };
     if(!Object.hasOwn(modes,mode))mode='disabled';
+    let automatic;
     for(const [id,[label,hint]] of Object.entries(modes)){
       const option=knowledgeButton(modeMenu,label,()=>{
         mode=id;syncMode();modeMenu.hidePopover();modeButton.focus();changed();
       });
+      if(id==='automatic')automatic=option;
       text(option,'small',hint,'hint');
     }
+    preset.addEventListener('input',syncMode);
     syncMode();
     function invalid(field,message){throw Object.assign(Error(message),{field});}
     return draft=>{
@@ -9260,9 +9288,10 @@ window.WorkflowNodeUI = (() => {
         config.library?{library:config.library}:{};
       return {...selected,source,...(wired && source?{source_mode:'variable'}:{}),
         limit:draft?limit.value:Number(limit.value),...(retrieval.value!=='inherit' || config.retrieval?{retrieval:retrieval.value}:{}),
+        ...(preset.value!=='stock' || config.preset?{preset:preset.value}:{}),
         ...(threshold.checked?{score_threshold:draft?score.value:Number(score.value)}:{}),metadata_mode:mode,
         ...(end.value?{as_of:end.value}:{}),
-        ...(mode==='manual' || draft?Object.fromEntries(Object.entries(filters).filter(([,field])=>field.value.trim())
+        ...(mode==='manual' || draft?Object.fromEntries(Object.entries(filters).filter(([,field])=>!field.disabled && field.value.trim())
           .map(([key,field])=>[key,field.value.trim()])):{})};
     };
   }
@@ -10632,7 +10661,7 @@ window.WorkflowNodeUI = (() => {
     };
   }
 
-  function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models, structure, importBody}={}) {
+  function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models, structure, importBody, knowledgeAccess}={}) {
     const kind=node.data.type, cfg={...defaults(kind),...config}, refs=upstream(graph,node.id);
     if(kind==='branch')return branchSettings(host,node,graph,cfg,refs,structure);
     if(kind==='template')return conversionSettings(host,config,refs);
@@ -10642,7 +10671,7 @@ window.WorkflowNodeUI = (() => {
     if(kind==='assign')return assignmentSettings(host,node,graph,config,refs);
     if(kind==='classifier')return classifierSettings(sections,{...config},refs,models,
       graph.edges.some(edge=>edge.target===node.id && edge.input==='source'));
-    if(knowledgeKinds.includes(kind))return knowledgeSettings(host,node,graph,config,cfg,refs);
+    if(knowledgeKinds.includes(kind))return knowledgeSettings(host,node,graph,config,cfg,refs,knowledgeAccess);
     if(kind==='human')return humanSettings(host,config,refs,structure);
     if(kind==='delivery'){
       const source=refField(host,'邮件正文',refs,cfg.source,'text');
@@ -11711,6 +11740,9 @@ window.DesktopWorkbench = (() => {
   let workspaceLoaded = false, hasViewport = false;
   const read = (key, scope = professional) => AnalysisMode.read(key, scope);
   const write = (key, value, scope = professional) => AnalysisMode.write(key, value, scope);
+  const knowledgeScope = () => read('workflow-knowledge-scope') === 'private' ? 'private' : 'local';
+  const knowledgeContext = () => ({...AnalysisMode.capture(), knowledgeScope:knowledgeScope()});
+  const setKnowledgeScope = scope => { write('workflow-knowledge-scope', scope); renderCanvas(); };
   const canvasKey = key => definition ? [key, definition.id, definition.revision].join('.') : blankCanvas ? key+'.blank' : key;
   const nodeRunKey = () => definition ? 'node-run-ids.'+definition.id : canvasKey('node-run-ids');
   const canvasVisible = () => AnalysisMode.active() === professional && document.body.dataset.view === 'analysis' &&
@@ -12622,7 +12654,8 @@ window.DesktopWorkbench = (() => {
         if(!enabled.length)text(tools,'small','暂无启用工具');
       }
     }
-    if(knowledge)NodeUI.knowledgeCard(text(article,'div','','workflow-knowledge-card'),kind,node.data.config);
+    if(knowledge)NodeUI.knowledgeCard(text(article,'div','','workflow-knowledge-card'),kind,node.data.config,
+      showingRun() ? window.KnowledgeUI.taskReference(shownTask() || {}) : knowledgeContext());
     if(listNode){
       const cfg=node.data.config, pipeline=cfg.pipeline;
       const operations=pipeline?[pipeline.filter && '过滤',pipeline.sort && (pipeline.sort.order==='desc'?'降序':'升序'),
@@ -13433,6 +13466,7 @@ window.DesktopWorkbench = (() => {
         edges:graph.edges.filter(edge=>!removed.includes(edge))},description,node.id,draft);
     };
     const config=NodeUI.settings(parameters,node,graph,configured,{inputs:sections.toolSource || inputs || parameters,sections,models,
+      knowledgeAccess:{context:knowledgeContext,setScope:setKnowledgeScope},
       options:workflowCatalog?.nodes[kind]?.options,structure,importBody:raw=>{
         const {version,nodes,edges}=normalizeGraph(safeLegacy(raw),{historical:true});
         if(raw.version!==2 || !NodeUI.isVariable({nodes}))throw Error('请选择第 2 版通用变量流程');
@@ -13922,6 +13956,16 @@ window.DesktopWorkbench = (() => {
     const result=output?.summary ?? info.output;
     const usedModel=events.findLast(event=>event.kind==='model' && event.model_id);
     const search=events.findLast(event=>event.kind==='knowledge_search');
+    const showSources=(citations,status)=>{
+      const sources=nodeSection(host,'知识库来源');
+      if(status)text(sources,'p',status,'hint');
+      const reference=window.KnowledgeUI.taskReference(record.value);
+      for(const hit of citations) {
+        const entry=text(sources,'div','','source-excerpt');
+        text(entry,'p',hit.filename,'hint');
+        window.KnowledgeUI.renderCitation(entry,hit,reference);
+      }
+    };
     if (canvasVisible()) {
       const scope=AnalysisMode.capture(), runId=record.value.id;
       NodeUI.humanAction(host,record.value,events,values=>{
@@ -13983,8 +14027,12 @@ window.DesktopWorkbench = (() => {
             selected:decision?.selected?.[0]},true);
         }
       } else if(knowledgeRun) {
+        if(search) {
+          const citations=search.citations || [];
+          showSources(citations,search.failure?'资料检索失败':citations.length?`命中 ${citations.length} 段`:'本轮未命中知识资料。');
+        }
         agentRunData(host,'输入',input ?? {},true);
-        agentRunData(host,'数据处理',search?{libraries:search.libraries,filters:search.filters,as_of:search.as_of,
+        agentRunData(host,'数据处理',search?{libraries:search.libraries,preset:search.preset,filters:search.filters,as_of:search.as_of,
           top_k:search.limit,score_threshold:search.score_threshold,citations:search.citations,failure:search.failure}:{},true);
       } else if(logicRun) {
         const evaluation=events.findLast(event=>event.kind==='branch_evaluation');
@@ -14045,7 +14093,9 @@ window.DesktopWorkbench = (() => {
     const usedAgent=events.findLast(event=>event.kind==='agent_endpoint');
     if(usedAgent)nodeSection(host,'实际 Agent 服务').append(terms([['服务',usedAgent.agent_name],['配置 ID',usedAgent.agent_id]]));
     const context=events.findLast(event=>event.kind==='model_context');
-    if(context)nodeSection(host,'知识上下文').append(terms([['来源变量',context.source],['引用',context.citations]]));
+    if(context)nodeSection(host,'知识上下文').append(terms([['来源变量',context.source],['引用',context.citations],
+      ['已排除',context.discarded ? `${context.discarded} 段来源已停用或不可访问` : null]]));
+    if(context?.citations?.length)showSources(context.citations);
     if(search && !knowledgeRun)nodeSection(host,'多库检索记录').append(terms([
       ['截止日期',search.as_of],['检索库',search.libraries.map(item=>
         `${item.name} · ${({auto:'自动',lexical:'词法'})[item.retrieval] || item.retrieval} · ${item.candidates} 段`)],
@@ -14198,16 +14248,16 @@ window.DesktopWorkbench = (() => {
     const form=dialog.querySelector('form'), fields=form.querySelector('[data-workflow-run-fields]'), status=form.querySelector('[role=status]');
     form.elements.message.value=draft.message || '';
     const knowledge=form.elements.knowledge;
-    knowledge.value=draft.knowledge || scope.knowledgeScope;
+    knowledge.value=knowledgeScope();
     knowledge.closest('label').hidden=!NodeUI.needsLibrary(snapshot.graph);
     const values={...draft.values};
     const inputs=NodeUI.runFields(fields,start.data.config.fields,values,{
       showPrefill:true, context:()=>({...scope,knowledgeScope:knowledge.value,knowledgeLibrary:'default'}),
       changed:(name,value)=>{values[name]=value;persist();}
     });
-    knowledge.onchange=()=>inputs.loadFiles(true);
+    knowledge.onchange=()=>{setKnowledgeScope(knowledge.value);inputs.loadFiles(true);};
     function persist() {
-      write(draftKey,{message:form.elements.message.value,knowledge:knowledge.value,values},scope);
+      write(draftKey,{message:form.elements.message.value,values},scope);
     }
     form.oninput=persist;
     dialog.querySelector('[data-close]').onclick=()=>dialog.close();
@@ -14519,7 +14569,7 @@ window.DesktopWorkbench = (() => {
   }
   function openDebug(node) {
     if(debugDialog?.open) return;
-    const scope = AnalysisMode.capture();
+    const scope = NodeUI.isVariable(graph) ? knowledgeContext() : AnalysisMode.capture();
     const dialog=document.createElement('dialog');debugDialog=dialog;dialog.className='plugin-dialog workflow-run-dialog';
     dialog.innerHTML='<form><h3></h3><label>测试任务 JSON<textarea name="request" rows="10" required></textarea></label>'+
       '<p class="hint">使用输入运行本次调试所依赖的上游节点。归档和投递在调试中跳过。</p>'+
@@ -15399,7 +15449,7 @@ window.DesktopWorkbench = (() => {
     runtime.states.clear(); runtime.details.clear(); update();
   }
   return {update, panel, setMode, restoreWorkspace, saveIdentityState, resumeWorkspace, closeDialogs, clearRuntime, historyOpen: historyPanel,
-    useDefinition, savedDefinition, canvasSnapshot, openRecordedRun, fitCanvas, legacyDefinitions() {
+    useDefinition, savedDefinition, canvasSnapshot, openRecordedRun, fitCanvas, knowledgeScope, legacyDefinitions() {
       const current=read('workflow'), library=read('workflow-library') || [];
       return [...library, ...(current?.mode==='custom' ? [{label:'本机已保存流程', graph:current, key:'saved-canvas'}] : [])];
     },
@@ -17386,7 +17436,7 @@ window.WorkflowChat = (() => {
     el('form').dataset.signature = item ? item.id + item.revision : '';
     el('message').value = data.draft.message;
     el('message').required = !Array.isArray(item?.fields);
-    el('knowledge').value = data.draft.knowledge || 'local';
+    el('knowledge').value = data.draft.knowledge || window.DesktopWorkbench.knowledgeScope();
     const host = el('parameters');
     host.replaceChildren();
     typedInputs=null;
@@ -17702,7 +17752,10 @@ window.WorkflowChat = (() => {
       if ((event.kind === 'step' || event.kind === 'node_result') && reachedStates.has(event.status)) reached.add(event.step);
       const type = specs.get(event.step)?.type;
       const hits=event.summary?.hits || event.summary?.citations;
-      if (event.kind === 'node_result' && type === 'knowledge' && Array.isArray(hits)) {
+      if (event.kind === 'knowledge_search') {
+        item.note = event.failure ? '资料检索失败' : event.citations?.length
+          ? '已检索到 '+event.citations.length+' 段知识库资料' : '本轮未命中知识资料';
+      } else if (event.kind === 'node_result' && WorkflowNodeUI.knowledgeKinds.includes(type) && hits?.length) {
         item.note = '已检索到 '+hits.length+' 段知识库资料';
       } else if (event.kind === 'node_result' && event.summary?.selected && event.summary?.label && WorkflowNodeUI.branched(type)) {
         item.note = '命中 '+event.summary.label;

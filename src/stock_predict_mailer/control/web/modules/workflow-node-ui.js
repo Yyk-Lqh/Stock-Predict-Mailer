@@ -1315,9 +1315,8 @@ window.WorkflowNodeUI = (() => {
     return cfg.libraries ?? (kind===multiKnowledge?[]:[cfg.library || 'default']);
   }
   let knowledgeProfiles;
-  function loadKnowledgeProfiles() {
-    const scope=AnalysisMode.capture();
-    const key=[scope.key,scope.mode,scope.knowledgeScope].join('|');
+  function loadKnowledgeProfiles(scope) {
+    const key=[scope.workspace,scope.key,scope.mode,scope.knowledgeScope].join('|');
     if(knowledgeProfiles?.key===key && Date.now()<knowledgeProfiles.expires)return knowledgeProfiles.promise;
     const promise=api('knowledge/libraries','GET',undefined,undefined,scope).then(response=>new Map(response.items.map(item=>[item.id,item])));
     knowledgeProfiles={key,promise,expires:Date.now()+10000};
@@ -1331,7 +1330,7 @@ window.WorkflowNodeUI = (() => {
     if(mode && profile)text(row,'small',profile.retrieval==='lexical'?'经济 · 倒排索引':'自动检索');
     return row;
   }
-  function knowledgeCard(host,kind,cfg) {
+  function knowledgeCard(host,kind,cfg,scope) {
     const selected=knowledgeLibraries(kind,cfg);
     if(!selected.length)return;
     const draw=profiles=>{
@@ -1339,7 +1338,7 @@ window.WorkflowNodeUI = (() => {
       for(const id of selected.slice(0,2))knowledgeBadge(host,id,profiles?.get(id));
       if(selected.length>2)text(host,'small','另有 '+(selected.length-2)+' 个知识库','hint');
     };
-    draw();loadKnowledgeProfiles().then(draw,()=>{});
+    draw();if(scope.knowledgeScope)loadKnowledgeProfiles(scope).then(draw,()=>{});
   }
   function knowledgeButton(parent,label,action) {
     const button=text(parent,'button',label);button.type='button';button.onclick=action;return button;
@@ -1358,7 +1357,7 @@ window.WorkflowNodeUI = (() => {
     };
     return panel;
   }
-  function knowledgeSettings(host,node,graph,config,cfg,refs) {
+  function knowledgeSettings(host,node,graph,config,cfg,refs,knowledgeAccess) {
     const kind=node.data.type;
     const wired=graph.edges.find(edge=>edge.target===node.id && edge.input==='source');
     let source=wired && cfg.source_mode!=='variable'?'':cfg.source || '';
@@ -1400,10 +1399,19 @@ window.WorkflowNodeUI = (() => {
     search.oninput=event=>{event.stopPropagation();drawChoices();};drawChoices();
 
     const library=text(host,'section','','workflow-knowledge-section');
+    const {context, setScope} = knowledgeAccess;
     const header=text(library,'header','','workflow-knowledge-heading');
     text(text(header,'h4','知识库'),'span',' *','workflow-required');
     const recallButton=knowledgeButton(header,'☷ 召回设置');
     const add=knowledgeButton(header,'＋',choose);add.ariaLabel='添加知识库';add.dataset.configKey='libraries';
+    const scopeField=control(library,'资料范围','select',context().knowledgeScope,{local:'本机资料',private:'私有资料'});
+    scopeField.oninput=event=>event.stopPropagation();
+    scopeField.onchange=()=>{
+      setScope(scopeField.value);
+      profiles=undefined;
+      drawLibraries();
+      loadProfiles();
+    };
     const rows=text(library,'div','','workflow-knowledge-rows');
     const messages=text(library,'small','','warn');messages.role='status';
     function drawLibraries(){
@@ -1436,7 +1444,7 @@ window.WorkflowNodeUI = (() => {
       dialog.onclose=()=>{dialog.remove();if(add.isConnected)add.focus();};
       document.body.append(dialog);dialog.showModal();
       try {
-        profiles=await loadKnowledgeProfiles();
+        profiles=await loadKnowledgeProfiles(context());
         if(!dialog.open)return;
         list.replaceChildren();apply.disabled=false;
         for(const [id,profile] of profiles){
@@ -1453,12 +1461,22 @@ window.WorkflowNodeUI = (() => {
       }catch(error){list.textContent=error.message;}
     }
     drawLibraries();
-    loadKnowledgeProfiles().then(items=>{profiles=items;drawLibraries();},error=>{messages.textContent=error.message;});
+    function loadProfiles() {
+      const scope=context();
+      const current=()=>host.isConnected && AnalysisMode.current(scope) && scope.knowledgeScope===context().knowledgeScope;
+      messages.textContent='正在读取知识库…';
+      loadKnowledgeProfiles(scope).then(items=>{
+        if(current()){profiles=items;drawLibraries();}
+      },error=>{if(current())messages.textContent=error.message;});
+    }
+    loadProfiles();
 
     const recall=knowledgePopup(library,recallButton);
     recall.classList.add('knowledge-recall');text(recall,'strong','召回设置');
     const retrieval=control(recall,'检索方式','select',cfg.retrieval || 'inherit',
       {inherit:'沿用各库设置',auto:'自动检索',lexical:'词法检索'});
+    const preset=control(recall,'检索场景','select',cfg.preset || 'stock',{general:'通用资料',stock:'股票研究'});
+    preset.dataset.configKey='preset';
     const limit=control(recall,'Top K','input',cfg.limit);
     limit.type='number';limit.min=1;limit.max=8;limit.required=true;limit.dataset.configKey='limit';
     const threshold=checkbox(recall,'启用 Score 阈值',config.score_threshold!==undefined);
@@ -1487,14 +1505,24 @@ window.WorkflowNodeUI = (() => {
       const field=control(manual,label,'input',cfg[key]);field.type=type;field.dataset.configKey=key;
       if(max)field.maxLength=max;filters[key]=field;
     }
-    const syncMode=()=>{modeButton.textContent=modes[mode][0]+'⌄';manual.hidden=mode!=='manual';};
+    const syncMode=()=>{
+      const stock=preset.value==='stock';
+      if(!stock && mode==='automatic')mode='disabled';
+      const stockCode=filters.stock_code;
+      stockCode.disabled=!stock;stockCode.closest('label').hidden=!stock;
+      automatic.disabled=!stock;
+      modeButton.textContent=modes[mode][0]+'⌄';manual.hidden=mode!=='manual';
+    };
     if(!Object.hasOwn(modes,mode))mode='disabled';
+    let automatic;
     for(const [id,[label,hint]] of Object.entries(modes)){
       const option=knowledgeButton(modeMenu,label,()=>{
         mode=id;syncMode();modeMenu.hidePopover();modeButton.focus();changed();
       });
+      if(id==='automatic')automatic=option;
       text(option,'small',hint,'hint');
     }
+    preset.addEventListener('input',syncMode);
     syncMode();
     function invalid(field,message){throw Object.assign(Error(message),{field});}
     return draft=>{
@@ -1508,9 +1536,10 @@ window.WorkflowNodeUI = (() => {
         config.library?{library:config.library}:{};
       return {...selected,source,...(wired && source?{source_mode:'variable'}:{}),
         limit:draft?limit.value:Number(limit.value),...(retrieval.value!=='inherit' || config.retrieval?{retrieval:retrieval.value}:{}),
+        ...(preset.value!=='stock' || config.preset?{preset:preset.value}:{}),
         ...(threshold.checked?{score_threshold:draft?score.value:Number(score.value)}:{}),metadata_mode:mode,
         ...(end.value?{as_of:end.value}:{}),
-        ...(mode==='manual' || draft?Object.fromEntries(Object.entries(filters).filter(([,field])=>field.value.trim())
+        ...(mode==='manual' || draft?Object.fromEntries(Object.entries(filters).filter(([,field])=>!field.disabled && field.value.trim())
           .map(([key,field])=>[key,field.value.trim()])):{})};
     };
   }
@@ -2880,7 +2909,7 @@ window.WorkflowNodeUI = (() => {
     };
   }
 
-  function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models, structure, importBody}={}) {
+  function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models, structure, importBody, knowledgeAccess}={}) {
     const kind=node.data.type, cfg={...defaults(kind),...config}, refs=upstream(graph,node.id);
     if(kind==='branch')return branchSettings(host,node,graph,cfg,refs,structure);
     if(kind==='template')return conversionSettings(host,config,refs);
@@ -2890,7 +2919,7 @@ window.WorkflowNodeUI = (() => {
     if(kind==='assign')return assignmentSettings(host,node,graph,config,refs);
     if(kind==='classifier')return classifierSettings(sections,{...config},refs,models,
       graph.edges.some(edge=>edge.target===node.id && edge.input==='source'));
-    if(knowledgeKinds.includes(kind))return knowledgeSettings(host,node,graph,config,cfg,refs);
+    if(knowledgeKinds.includes(kind))return knowledgeSettings(host,node,graph,config,cfg,refs,knowledgeAccess);
     if(kind==='human')return humanSettings(host,config,refs,structure);
     if(kind==='delivery'){
       const source=refField(host,'邮件正文',refs,cfg.source,'text');

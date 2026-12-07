@@ -824,7 +824,16 @@ class Knowledge:
                 if not active or not active["dimension"] or index_identity(self.opened(active["config"])) != index_identity(configured):
                     if not local_endpoint(configured):
                         raise ServiceError("EMBEDDING_REBUILD_REQUIRED", ERRORS["EMBEDDING_REBUILD_REQUIRED"], True)
-                    self.rebuild(owner, local_only=True)
+                    # Files from the same batch may enter the queue during the first model probe.
+                    for attempt in range(3):
+                        try:
+                            self.rebuild(owner, local_only=True)
+                            break
+                        except ServiceError as error:
+                            if error.code != "INDEX_CHANGED" or attempt == 2:
+                                raise
+                            with self.db() as con:
+                                self._claimed(con, owner, did, claim)
                     with self.db() as con:
                         active = con.execute("SELECT * FROM generations WHERE owner=? AND status='active'", (owner,)).fetchone()
 

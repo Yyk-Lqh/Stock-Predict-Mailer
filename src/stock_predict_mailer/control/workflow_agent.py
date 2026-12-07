@@ -6,7 +6,7 @@ import asyncio
 from jinja2 import TemplateError
 
 from ..agent_service.contracts import ServiceError, decode
-from . import workflow_llm, workflow_stock
+from . import workflow_knowledge, workflow_llm, workflow_stock
 from .models import FINANCIAL_ANALYSIS_SYSTEM, SYSTEM, analysis_model_data, mock_analysis_result, response_usage
 
 CONFIG = {"strategy", "instruction", "instruction_mode", "max_iterations", "allowed_tools", "disabled_tools",
@@ -226,11 +226,10 @@ async def execute(engine, config, request, values, settings, budget, spec, key, 
     validate_profile(config, profile, settings, key)
     tools = choose_tools(config, values, key)
     context = resolve(values, config["context"], key) if "context" in config else None
-    scope = {**values, config["context"]: "[See the separately supplied knowledge excerpts.]"} if context is not None else values
     if context is not None:
-        budget.progress.emit("model_context", step=key, source=config["context"],
-                             citations=[{**{k: hit[k] for k in workflow_llm.CITATION_FIELDS if k in hit},
-                                         "source_version": hit.get("source_version") or hit.get("document_id")} for hit in context])
+        context = await workflow_knowledge.model_context(engine.knowledge, request["_knowledge_owner"],
+                                                         context, budget, key, config["context"])
+    scope = {**values, config["context"]: "[See the separately supplied knowledge excerpts.]"} if context is not None else values
     query = workflow_llm.render_message(config["template"], "plain", scope, key, "template", budget)
     system = workflow_llm.render_message(config.get("instruction", ""), config.get("instruction_mode", "plain"), scope,
                                          key, "instruction", budget)

@@ -13,13 +13,13 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
 from ..agent_service.contracts import ServiceError, decode
+from . import workflow_knowledge
 from .models import response_usage, valid_workflow_parameter, workflow_model_parameters
 
 CONFIG = {"shared_model", "messages", "schema", "separate_reasoning", "stream", "retry", "on_error",
           "vision", "memory_turns"}
 OUTPUTS = {"text": "text", "reasoning_content": "text", "usage": "object"}
 TERMINAL = {"CANCELLED", "TASK_TIMEOUT", "BUDGET_EXHAUSTED", "STEP_LIMIT", "FORBIDDEN", "WORKFLOW_PROFILE_CHANGED"}
-CITATION_FIELDS = ("citation_id", "filename", "document_id", "source_hash", "source_version", "library_id")
 class WorkflowTemplateEnvironment(ImmutableSandboxedEnvironment):
     def getattr(self, obj, attribute):
         if isinstance(obj, dict):
@@ -334,9 +334,8 @@ async def evaluate(engine, cfg, request, values, settings, budget, spec, key, *,
 
     context = resolve(values, cfg["context"], key) if "context" in cfg else None
     if context is not None:
-        origins = [{**{name: hit[name] for name in CITATION_FIELDS if name in hit},
-                    "source_version": hit.get("source_version") or hit.get("document_id")} for hit in context]
-        budget.progress.emit("model_context", step=key, source=cfg["context"], citations=origins)
+        context = await workflow_knowledge.model_context(engine.knowledge, request["_knowledge_owner"],
+                                                         context, budget, key, cfg["context"])
     messages, system, assistant = None, "", ""
     history_scope = memory_scope(cfg, request, spec)
     # Keep retrieval excerpts in a dedicated data message, even when the prompt cites that variable.

@@ -2845,7 +2845,7 @@ window.Workbench = (() => {
       }
     }
   }
-  async function newAnalysis() {
+  async function newAnalysis({expertId, current = () => true, signal} = {}) {
     if (AnalysisMode.active() === 'legacy') {
       if (window.DesktopWorkbench) await window.DesktopWorkbench.setMode('hall');
       else await switchMode('standard');
@@ -2853,12 +2853,13 @@ window.Workbench = (() => {
     saveDraft();
     const start = AnalysisMode.capture();
     await ensureBrowserMemory();
-    if (!AnalysisMode.current({...start, key: memoryKey})) return;
+    if (!AnalysisMode.current({...start, key: memoryKey}) || !current()) return;
     const scope = AnalysisMode.capture(), expected = revision(scope.mode);
-    const item = await api('conversations', 'POST', {}, undefined, scope);
-    if (!AnalysisMode.current(scope) || expected !== revision(scope.mode)) return;
+    const item = await api('conversations', 'POST', {}, signal, scope);
+    if (!AnalysisMode.current(scope) || expected !== revision(scope.mode) || !current()) return;
     await select(item.id, {save: false});
-    if (!AnalysisMode.current(scope)) return;
+    if (!AnalysisMode.current(scope) || selected !== item.id || document.body.dataset.view !== 'analysis') return;
+    if (expertId && !window.ComposerControls.selectExpert(expertId)) notice('该专家当前不可用，请在输入区重新选择。', true);
     heading('新建分析');
     $('conversation-message').focus();
     return item.id;
@@ -7116,6 +7117,15 @@ window.ComposerControls = (() => {
   function currentExpert() {
     return experts.find(expert=>expert.id===$('task-expert').value) || experts[0];
   }
+  function selectExpert(id) {
+    const expert = experts.find(item => item.id === id);
+    if (!expert || AnalysisMode.active() !== 'standard' || $('task-form').inert) return false;
+    $('task-expert').value = id;
+    if (!expert.market) marketSelection = null;
+    draftWrite(draftSnapshot());
+    update();
+    return true;
+  }
   function expertChoices(host) {
     const selected = currentExpert();
     const stale=$('task-expert').value && selected.id!==$('task-expert').value;
@@ -7137,11 +7147,7 @@ window.ComposerControls = (() => {
           text(group,'h4',section,'hint');groups.set(section,group);
         }
         const entry=row(expert.name,()=>{
-          if (AnalysisMode.active() !== 'standard' || $('task-form').inert) return;
-          $('task-expert').value = expert.id;
-          if (!expert.market) marketSelection = null;
-          draftWrite(draftSnapshot());
-          close(true); update();
+          if (selectExpert(expert.id)) close(true);
         },!stale&&selected.id===expert.id,groups.get(section));
         text(entry,'small',expert.description,'hint');
         renderExpertTags(entry, expert.tags);
@@ -7490,7 +7496,7 @@ window.ComposerControls = (() => {
   desktop.addEventListener('change',syncMenu);
   new ResizeObserver(positionOptions).observe(dock);
   syncMenu();update();return {update,close,openModels,icon,button,effortPicker,effortLabel:level=>labels[levels.indexOf(level)]||'默认',modelChoices,speechInput,
-    setExperts(catalog){experts=catalog?.[0]?.id==='general'?catalog:[general];update();},
+    setExperts(catalog){experts=catalog?.[0]?.id==='general'?catalog:[general];update();}, selectExpert,
     applyExpert(request){
       delete request.expert_id;delete request.expert_market;
       const id=$('task-expert').value;
@@ -19115,7 +19121,7 @@ window.ExpertSettings = (() => {
     '投研与交易项目': 'M4 7h6l2 2h8v10H4V7zm4 6h8m-8 3h5',
     '宏观与资产配置': 'M12 4a8 8 0 1 0 8 8h-8V4zm3 0v5h5a7 7 0 0 0-5-5z',
   };
-  let catalog = [], installed = new Set(), controller, pending, epoch = 0;
+  let catalog = [], installed = new Set(), controller, pending, starting, epoch = 0;
   let category = '', installedOnly = false, loaded = false, directoryError = '', categoryKey = '';
   const saving = new Map(), errors = new Map();
   const publish = () => window.ComposerControls.setExperts(catalog.filter(expert => expert.id === 'general' || installed.has(expert.id)));
@@ -19150,6 +19156,28 @@ window.ExpertSettings = (() => {
     icon.append(path); title.append(icon);
   }
 
+  async function startAnalysis(expert) {
+    if (starting || saving.has(expert.id) || !installed.has(expert.id)) return;
+    const scope = AnalysisMode.capture();
+    const ticket = {id: expert.id};
+    starting = ticket; render();
+    const sameOwner = () => starting === ticket && AnalysisMode.sameOwner(scope);
+    const inSettings = () => sameOwner() && document.body.dataset.view === 'settings' && !$('experts').hidden;
+    const current = () => inSettings() && AnalysisMode.active() === 'standard' && installed.has(expert.id);
+    try {
+      if (AnalysisMode.active() !== 'standard') await window.DesktopWorkbench.setMode('hall', {read: false});
+      if (current()) await window.Workbench.newAnalysis({expertId: expert.id, current, signal: AbortSignal.timeout(8000)});
+    } catch (error) {
+      if (sameOwner()) notice('无法新建分析。' + error.message, true);
+    } finally {
+      if (starting === ticket) {
+        const restoreFocus = inSettings() && document.activeElement === document.body;
+        starting = null; render();
+        if (restoreFocus) host.querySelector(`[data-expert-card="${expert.id}"] [data-expert-start]`)?.focus();
+      }
+    }
+  }
+
   function render() {
     const focused = document.activeElement;
     const focusedId = focused?.closest('[data-expert-card]')?.dataset.expertCard;
@@ -19171,8 +19199,13 @@ window.ExpertSettings = (() => {
       renderExpertTags(card, expert.tags);
       const footer = text(card, 'div', '', 'expert-card-footer');
       const info = text(footer, 'p', '', 'expert-card-status'); info.role = 'status';
-      const control = text(footer, 'button', '', 'btn');
+      const actions = text(footer, 'div', '', 'expert-card-actions');
+      const control = text(actions, 'button', '', 'btn');
       control.type = 'button';
+      const start = text(actions, 'button', starting?.id === expert.id ? '正在新建…' : '新建分析', 'btn primary');
+      start.type = 'button'; start.dataset.expertStart = '';
+      start.setAttribute('aria-label', `用${expert.name}新建分析`);
+      start.onclick = () => startAnalysis(expert);
       const detail = text(card, 'details', '', 'expert-card-details');
       detail.open = expanded.has(expert.id);
       const summary = text(detail, 'summary', '查看详情');
@@ -19191,7 +19224,9 @@ window.ExpertSettings = (() => {
         const verb = installed.has(expert.id) ? '卸载' : '安装';
         card.dataset.installed = String(installed.has(expert.id));
         card.dataset.failed = String(errors.has(expert.id));
-        control.disabled = saving.has(expert.id);
+        start.hidden = !installed.has(expert.id);
+        start.disabled = Boolean(starting) || saving.has(expert.id);
+        control.disabled = saving.has(expert.id) || starting?.id === expert.id;
         control.classList.toggle('primary', !installed.has(expert.id));
         info.textContent = saving.has(expert.id) ? `${verb}中…` :
           errors.get(expert.id) || (installed.has(expert.id) ? '已安装' : '未安装');
@@ -19199,7 +19234,7 @@ window.ExpertSettings = (() => {
         control.setAttribute('aria-label', control.textContent + expert.name);
       };
       update();
-      if (focusedId === expert.id) (focused.tagName === 'SUMMARY' ? summary : control).focus({preventScroll: true});
+      if (focusedId === expert.id) (focused.tagName === 'SUMMARY' ? summary : focused.hasAttribute('data-expert-start') ? start : control).focus({preventScroll: true});
       control.onclick = async () => {
         if (control.disabled || saving.has(expert.id)) return;
         const scope = AnalysisMode.capture();
@@ -19267,7 +19302,7 @@ window.ExpertSettings = (() => {
   }
   function identityChanged() {
     ++epoch; controller?.abort(); pending = null;
-    saving.clear(); errors.clear();
+    saving.clear(); errors.clear(); starting = null;
     catalog = []; installed.clear(); search.value = ''; category = ''; installedOnly = false; loaded = false; directoryError = '';
     host.removeAttribute('aria-busy'); renderCategories();
     publish(); render(); return refresh();

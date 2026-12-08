@@ -10,7 +10,7 @@ window.ExpertSettings = (() => {
     '投研与交易项目': 'M4 7h6l2 2h8v10H4V7zm4 6h8m-8 3h5',
     '宏观与资产配置': 'M12 4a8 8 0 1 0 8 8h-8V4zm3 0v5h5a7 7 0 0 0-5-5z',
   };
-  let catalog = [], installed = new Set(), controller, pending, epoch = 0;
+  let catalog = [], installed = new Set(), controller, pending, starting, epoch = 0;
   let category = '', installedOnly = false, loaded = false, directoryError = '', categoryKey = '';
   const saving = new Map(), errors = new Map();
   const publish = () => window.ComposerControls.setExperts(catalog.filter(expert => expert.id === 'general' || installed.has(expert.id)));
@@ -45,6 +45,28 @@ window.ExpertSettings = (() => {
     icon.append(path); title.append(icon);
   }
 
+  async function startAnalysis(expert) {
+    if (starting || saving.has(expert.id) || !installed.has(expert.id)) return;
+    const scope = AnalysisMode.capture();
+    const ticket = {id: expert.id};
+    starting = ticket; render();
+    const sameOwner = () => starting === ticket && AnalysisMode.sameOwner(scope);
+    const inSettings = () => sameOwner() && document.body.dataset.view === 'settings' && !$('experts').hidden;
+    const current = () => inSettings() && AnalysisMode.active() === 'standard' && installed.has(expert.id);
+    try {
+      if (AnalysisMode.active() !== 'standard') await window.DesktopWorkbench.setMode('hall', {read: false});
+      if (current()) await window.Workbench.newAnalysis({expertId: expert.id, current, signal: AbortSignal.timeout(8000)});
+    } catch (error) {
+      if (sameOwner()) notice('无法新建分析。' + error.message, true);
+    } finally {
+      if (starting === ticket) {
+        const restoreFocus = inSettings() && document.activeElement === document.body;
+        starting = null; render();
+        if (restoreFocus) host.querySelector(`[data-expert-card="${expert.id}"] [data-expert-start]`)?.focus();
+      }
+    }
+  }
+
   function render() {
     const focused = document.activeElement;
     const focusedId = focused?.closest('[data-expert-card]')?.dataset.expertCard;
@@ -66,8 +88,13 @@ window.ExpertSettings = (() => {
       renderExpertTags(card, expert.tags);
       const footer = text(card, 'div', '', 'expert-card-footer');
       const info = text(footer, 'p', '', 'expert-card-status'); info.role = 'status';
-      const control = text(footer, 'button', '', 'btn');
+      const actions = text(footer, 'div', '', 'expert-card-actions');
+      const control = text(actions, 'button', '', 'btn');
       control.type = 'button';
+      const start = text(actions, 'button', starting?.id === expert.id ? '正在新建…' : '新建分析', 'btn primary');
+      start.type = 'button'; start.dataset.expertStart = '';
+      start.setAttribute('aria-label', `用${expert.name}新建分析`);
+      start.onclick = () => startAnalysis(expert);
       const detail = text(card, 'details', '', 'expert-card-details');
       detail.open = expanded.has(expert.id);
       const summary = text(detail, 'summary', '查看详情');
@@ -86,7 +113,9 @@ window.ExpertSettings = (() => {
         const verb = installed.has(expert.id) ? '卸载' : '安装';
         card.dataset.installed = String(installed.has(expert.id));
         card.dataset.failed = String(errors.has(expert.id));
-        control.disabled = saving.has(expert.id);
+        start.hidden = !installed.has(expert.id);
+        start.disabled = Boolean(starting) || saving.has(expert.id);
+        control.disabled = saving.has(expert.id) || starting?.id === expert.id;
         control.classList.toggle('primary', !installed.has(expert.id));
         info.textContent = saving.has(expert.id) ? `${verb}中…` :
           errors.get(expert.id) || (installed.has(expert.id) ? '已安装' : '未安装');
@@ -94,7 +123,7 @@ window.ExpertSettings = (() => {
         control.setAttribute('aria-label', control.textContent + expert.name);
       };
       update();
-      if (focusedId === expert.id) (focused.tagName === 'SUMMARY' ? summary : control).focus({preventScroll: true});
+      if (focusedId === expert.id) (focused.tagName === 'SUMMARY' ? summary : focused.hasAttribute('data-expert-start') ? start : control).focus({preventScroll: true});
       control.onclick = async () => {
         if (control.disabled || saving.has(expert.id)) return;
         const scope = AnalysisMode.capture();
@@ -162,7 +191,7 @@ window.ExpertSettings = (() => {
   }
   function identityChanged() {
     ++epoch; controller?.abort(); pending = null;
-    saving.clear(); errors.clear();
+    saving.clear(); errors.clear(); starting = null;
     catalog = []; installed.clear(); search.value = ''; category = ''; installedOnly = false; loaded = false; directoryError = '';
     host.removeAttribute('aria-busy'); renderCategories();
     publish(); render(); return refresh();

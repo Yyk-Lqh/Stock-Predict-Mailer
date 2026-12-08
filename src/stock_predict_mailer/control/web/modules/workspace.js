@@ -220,7 +220,7 @@ window.Workbench = (() => {
       }
     }
   }
-  async function newAnalysis() {
+  async function newAnalysis({expertId, current = () => true, signal} = {}) {
     if (AnalysisMode.active() === 'legacy') {
       if (window.DesktopWorkbench) await window.DesktopWorkbench.setMode('hall');
       else await switchMode('standard');
@@ -228,12 +228,13 @@ window.Workbench = (() => {
     saveDraft();
     const start = AnalysisMode.capture();
     await ensureBrowserMemory();
-    if (!AnalysisMode.current({...start, key: memoryKey})) return;
+    if (!AnalysisMode.current({...start, key: memoryKey}) || !current()) return;
     const scope = AnalysisMode.capture(), expected = revision(scope.mode);
-    const item = await api('conversations', 'POST', {}, undefined, scope);
-    if (!AnalysisMode.current(scope) || expected !== revision(scope.mode)) return;
+    const item = await api('conversations', 'POST', {}, signal, scope);
+    if (!AnalysisMode.current(scope) || expected !== revision(scope.mode) || !current()) return;
     await select(item.id, {save: false});
-    if (!AnalysisMode.current(scope)) return;
+    if (!AnalysisMode.current(scope) || selected !== item.id || document.body.dataset.view !== 'analysis') return;
+    if (expertId && !window.ComposerControls.selectExpert(expertId)) notice('该专家当前不可用，请在输入区重新选择。', true);
     heading('新建分析');
     $('conversation-message').focus();
     return item.id;

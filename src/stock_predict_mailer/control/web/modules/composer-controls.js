@@ -78,6 +78,15 @@ window.ComposerControls = (() => {
   function currentExpert() {
     return experts.find(expert=>expert.id===$('task-expert').value) || experts[0];
   }
+  function selectExpert(id) {
+    const expert = experts.find(item => item.id === id);
+    if (!expert || AnalysisMode.active() !== 'standard' || $('task-form').inert) return false;
+    $('task-expert').value = id;
+    if (!expert.market) marketSelection = null;
+    draftWrite(draftSnapshot());
+    update();
+    return true;
+  }
   function expertChoices(host) {
     const selected = currentExpert();
     const stale=$('task-expert').value && selected.id!==$('task-expert').value;
@@ -99,11 +108,7 @@ window.ComposerControls = (() => {
           text(group,'h4',section,'hint');groups.set(section,group);
         }
         const entry=row(expert.name,()=>{
-          if (AnalysisMode.active() !== 'standard' || $('task-form').inert) return;
-          $('task-expert').value = expert.id;
-          if (!expert.market) marketSelection = null;
-          draftWrite(draftSnapshot());
-          close(true); update();
+          if (selectExpert(expert.id)) close(true);
         },!stale&&selected.id===expert.id,groups.get(section));
         text(entry,'small',expert.description,'hint');
         renderExpertTags(entry, expert.tags);
@@ -452,7 +457,7 @@ window.ComposerControls = (() => {
   desktop.addEventListener('change',syncMenu);
   new ResizeObserver(positionOptions).observe(dock);
   syncMenu();update();return {update,close,openModels,icon,button,effortPicker,effortLabel:level=>labels[levels.indexOf(level)]||'默认',modelChoices,speechInput,
-    setExperts(catalog){experts=catalog?.[0]?.id==='general'?catalog:[general];update();},
+    setExperts(catalog){experts=catalog?.[0]?.id==='general'?catalog:[general];update();}, selectExpert,
     applyExpert(request){
       delete request.expert_id;delete request.expert_market;
       const id=$('task-expert').value;

@@ -12,6 +12,14 @@
 
 `GET /api/session` 的 `task_records_activity: true` 表示当前进程支持任务贡献图。贡献图请求 `activity=1`，返回 `activity.start`、`activity.end` 和有任务的 `activity.days`（`date`、`count`）。统计最近 365 个 UTC 日，沿用任务记录的身份、模式、状态和搜索条件，覆盖全部分页。点选日期用 `updated_day=YYYY-MM-DD` 筛选同一记录范围，图表仍展示整个期间。`updated_day` 和 `activity` 均不可与个人资料使用的 `day` 同传。旧后端缺少该能力标记时，控制台使用原任务列表参数。
 
+普通分析可在 `POST /api/tasks` 提交 `expert_id`。`GET /api/session` 的 `analysis_experts` 返回内置目录，提示词由服务端登记。当前身份用 `GET /api/memory/experts` 读取 `catalog` 和 `installed`，并用 `PUT /api/memory/experts/{id}` 安装、`DELETE` 卸载。安装和卸载幂等，使用现有身份和 CSRF 校验。省略字段或提交 `general` 沿用通用分析，未知 ID 或专业任务携带该字段返回 `INVALID_INPUT`，未安装的专科返回 `EXPERT_NOT_INSTALLED`。配置了外部 A2A 主 Agent 时，专科请求返回 `EXPERT_MODEL_REQUIRED`，该服务可继续处理通用分析。
+
+目录条目还返回分类、别名、能力标签、必需及可选输入、交付结果、示例和工具前提，用于设置和普通模式显示。新分析始终由服务端按当前注册表解析提示词。
+
+设置为 `tool_calls` 的工作区模型可按需使用本轮已授权的标的 MCP 上下文工具。可使用行情的专科须显式传 `expert_market: true`，且当轮标的是工具支持的沪深代码。工具执行时复核主 Agent 与 MCP 的只读授权，只传当轮标的；私有资料依旧使用本轮独立的知识查询与外发开关。专科最多执行两轮补查，在现有模型、工具次数、时间和费用限额内工作。只有真正返回的证据可被专家研判引用。无能力、无结果或调用失败时，报告使用已有证据并记录限制。
+
+普通任务的 `metadata.request.expert` 保存提交时的 `id`、`name` 和 `version`，报告用同一快照。`analysis.expert_review` 区分来源陈述、推断、情景和风险。`analysis.expert_tools` 保存本轮补查的状态、来源、截止时间和有界结果，`execution` 保存实际模型。相同 `submission_id` 与原输入直接返回现有任务，更换专家属于新输入。卸载只影响新提交，运行中任务仍使用提交时的提示词，历史报告读取原快照，旧任务可以没有专家字段。
+
 专业任务提交包含 `workflow`。带有效 `X-Memory-Key` 提交的新任务由该所有者访问，包括独立普通分析、独立画布和单节点调试。旧无主任务及省略密钥的兼容预测入口沿用既有规则。两种模式均可传入 `model_id` 和 `tools`，后者只接受主 Agent 已授权的 MCP 工具。工具配置、模型配置和知识库仍使用原有权限。使用知识检索的任务在 `metadata.request.knowledge_scope` 写入实际检索范围。任务已保存但执行器无法启动时，任务收据为 `failed` 并带有可重试的 `TASK_START_FAILED`。重放原提交标识可读取原收据，重新执行使用新标识。`DELETE /api/tasks/{id}` 删除指定模式的终态任务及其进度，保留会话消息。取消、删除、人工继续及邮件回执更正均校验模式及原有权限。`GET /api/forecasts` 也接受模式请求头，在扫描和分页前过滤关联任务。
 
 普通分析的可选字段 `knowledge_library` 接受当前访问范围内的库 ID，省略时使用 `default`。请求的 `X-Knowledge-Scope` 和私有身份凭据决定可访问范围。任务回执保存 `metadata.request.knowledge_library` 与 `knowledge_scope`。历史任务缺少库 ID 时仍可按默认库查引用。

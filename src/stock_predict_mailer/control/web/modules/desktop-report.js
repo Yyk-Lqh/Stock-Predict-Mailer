@@ -100,6 +100,7 @@ window.DesktopReport = (() => {
     const lines = [`${data.prediction?.subject || '预测'} · 报告阅读重点`, '摘自当前报告，未生成新结论。',
       `任务：${TASK_STATE[task.status.state] || task.status.state}；分析：${data.status === 'degraded' ? '降级' : data.status === 'ok' ? '正常' : data.status}`,
       data.prediction?.synthetic ? '合成数据，不代表真实验证。' : '数据来源为上游声明，未独立核实。'];
+    if (data.expert) lines.push(`分析专家：${data.expert.name} · v${data.expert.version}`);
     for (const [title, items] of [['Agent 推断', data.inferences], ['风险', data.risks], ['限制与未知', data.limitations]]) {
       if (!items?.length) continue;
       lines.push(title);
@@ -231,8 +232,87 @@ window.DesktopReport = (() => {
   }, true);
   desktop.addEventListener('change', install);
   install();
+  function expert(host, data, taskValue) {
+    if (!data.expert) return;
+    const {id,name,version}=data.expert, review=data.expert_review;
+    const section=text(host,'section','','block expert-report');
+    const destinations = new Map();
+    let returnLink;
+    function linkFinding(row, ref) {
+      const name = factId(ref);
+      const destination = destinations.get(ref);
+      const isPrediction = ref === `prediction:${data.prediction?.prediction_id}`;
+      const fact = data.facts?.find(item => item.id === name);
+      if (!destination && !isPrediction && !fact) {
+        text(row, 'span', `${name}（无可定位记录）`, 'hint');
+        return;
+      }
+      const label = destination?.label || (isPrediction ? '上游预测' : `${name} · ${fact.name}`);
+      const link = button(label, () => {
+        const item = destination?.item || target(ref);
+        if (!item?.isConnected) return;
+        if (destination) destination.details.open = true;
+        returnLink?.remove();
+        returnLink = button('返回专家研判', () => { returnLink.remove(); reveal(link); }, 'btn tiny');
+        item.append(returnLink);
+        reveal(item);
+      }, 'btn tiny desktop-summary-ref');
+      link.dataset.expertEvidence = ref;
+      link.title = ref;
+      link.setAttribute('aria-label', `查看依据 ${label}`);
+      row.append(link);
+    }
+    text(section,'h3',`分析专家：${name} · v${version}`);
+    if(data.expert_tools?.length) {
+      const details=text(section,'details','');
+      text(details,'summary','本轮只读工具回执');
+      for(const item of data.expert_tools) {
+        const receipt = text(details, 'div', '', 'source-excerpt');
+        const state={returned:'取得证据',empty:'无结果',failed:'失败'}[item.status];
+        text(receipt,'p',[`[${item.id}] ${item.tool}`,state,item.source,item.as_of,item.code,item.synthetic?'合成数据':'来源声明数据'].filter(Boolean).join(' · '));
+        if (item.status === 'returned') {
+          if (item.data) text(receipt,'pre',JSON.stringify(item.data,null,2));
+          destinations.set(item.id, {item: receipt, details, label: `工具回执 · ${item.tool}`});
+        }
+      }
+    }
+    if (!review) {
+      if (id!=='general') text(section,'p','本轮未生成通过校验的专家研判，请查看执行过程和限制。','hint');
+      return;
+    }
+    const cited = new Set(review.findings.flatMap(item => item.evidence_ids));
+    const excerpts = data.knowledge_evidence?.results?.filter(item => cited.has(item.citation_id));
+    if (excerpts?.length) {
+      const details = text(section, 'details', '');
+      text(details, 'summary', '本轮引用的知识资料');
+      const context = window.KnowledgeUI.taskReference(taskValue);
+      for (const excerpt of excerpts) {
+        const item = text(details, 'article', '', 'source-excerpt');
+        text(item, 'h4', excerpt.filename || excerpt.citation_id);
+        text(item, 'p', excerpt.text || excerpt.quote || '', 'source-text');
+        text(item, 'p', [excerpt.metadata?.document_date, excerpt.citation_id].filter(Boolean).join(' · '), 'hint');
+        window.KnowledgeUI.renderCitation(item, excerpt, context);
+        destinations.set(excerpt.citation_id, {item, details, label: `知识资料 · ${excerpt.filename || excerpt.citation_id}`});
+      }
+    }
+    const labels={fact:'来源陈述',inference:'研判',scenario:'情景假设',risk:'风险'};
+    const findings=text(section,'ul','');
+    for (const item of review.findings) {
+      const finding = text(findings,'li',`${labels[item.kind]}：${item.text}`);
+      if (item.evidence_ids.length) {
+        const refs = text(finding, 'div', '依据 ', 'expert-finding-refs');
+        for (const ref of item.evidence_ids) linkFinding(refs, ref);
+      }
+    }
+    for (const [title,items] of [['尚缺资料',review.missing_inputs],['验证条件',review.verification]]) {
+      if (!items.length) continue;
+      text(section,'h4',title);
+      const list=text(section,'ul','');
+      for (const item of items) text(list,'li',item);
+    }
+  }
   return {
-    render,
+    render, expert,
     snapshot() { return {id:task?.id, overview, reading:document.body.classList.contains('desktop-report-reading')}; },
     restore(value) {
       if (!value?.id || value.id !== task?.id) return;

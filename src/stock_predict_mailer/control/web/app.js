@@ -1628,6 +1628,7 @@ function renderReport(task) {
   text(meta, 'span', `分析 ${analysis.analysis_id || '—'}`);
   text(meta, 'span', `模式 ${analysis.mode || '—'}`);
   host.append(meta);
+  window.DesktopReport?.expert(host, analysis, task);
 
   if (analysis.forecast_evidence) {
     const archive = block('事前预测归档', '本轮已固定评价口径，未来观测不会改变这份报告。', 'forecast');

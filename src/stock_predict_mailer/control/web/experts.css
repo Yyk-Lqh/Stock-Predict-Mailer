@@ -31,4 +31,6 @@
 .expert-card-details dt { font-weight: 600; margin-top: 8px; }
 .expert-card-details dd { margin: 0; }
 .composer-expert-list .expert-tags { display: flex; margin-top: 5px; }
+.expert-finding-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 3px 8px; }
+.expert-finding-refs button { overflow-wrap: anywhere; }
 #experts :is(button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

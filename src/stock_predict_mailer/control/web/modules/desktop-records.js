@@ -232,12 +232,18 @@ window.DesktopRecords = (() => {
     text(header,'span',TASK_STATE[state]||state,'tag');
     detailHost.replaceChildren(header);
     const meta=document.createElement('dl');meta.className='kv';detailHost.append(meta);
+    const expert=task.metadata?.request?.expert;
+    if(expert) { text(meta,'dt','分析专家');text(meta,'dd',`${expert.name} · v${expert.version}`); }
+    if(expert&&result?.execution?.model) { text(meta,'dt','实际模型');text(meta,'dd',result.execution.model); }
     for(const [label,value] of [['分析模式',RECORD_MODE[mode]],['更新时间',fmt(task.status.timestamp)],['任务 ID',task.id],['流程',flow?.name],['执行版本',flow?.revision||workflow?.version]]){
       if(value){text(meta,'dt',label);text(meta,'dd',value);}
     }
     if(task.metadata?.error){text(detailHost,'h3','失败原因');text(detailHost,'p',[task.metadata.error.code,task.metadata.error.message].filter(Boolean).join(' · '),'warn');}
     const operations=document.createElement('div');operations.className='actions mt-16';detailHost.append(operations);
-    if(result?.analysis)operations.append(action('查看报告与证据',()=>window.WorkflowChat?.showTaskReport(task.id,entry.ctx,()=>owns(entry)&&viewing())));
+    if(result?.analysis)operations.append(action('查看报告与证据',()=> {
+      if (mode === 'standard' && result.analysis.expert_review) return openRecord(task);
+      return window.WorkflowChat?.showTaskReport(task.id,entry.ctx,()=>owns(entry)&&viewing());
+    }));
     if(result?.knowledge) {
       const evidence = entry.knowledgePanel ||= document.createElement('section');
       operations.after(evidence);

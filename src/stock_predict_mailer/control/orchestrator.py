@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from ..agent_service.analysis import INFERENCES, RECOMMENDATIONS, AnalysisAgent, identity, validate_analysis
+from ..agent_service.analysis import INFERENCES, RECOMMENDATIONS, AnalysisAgent, identity, validate_analysis, validate_expert_review
 from ..agent_service.charts import build_charts, chart_data, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction, utcnow
 from ..agent_service.forecast_archive import ForecastArchive
@@ -23,6 +23,8 @@ from ..delivery import address
 from ..mail_core.transports import MCPTransport
 from ..private_knowledge.service import Knowledge
 from .a2a import A2AClient
+from .analysis_experts import installations as expert_installations
+from .analysis_experts import resolve as resolve_expert
 from .execution import DEFAULT_EFFORT, LABELS, Effort, Progress, envelope
 from .mcp_layer import MCPLayer
 from .memory import LOCAL_KNOWLEDGE_OWNER, Memory, MemoryEntry, ReportFormat, explicit_memory
@@ -49,6 +51,8 @@ class TaskRequest(Closed):
     reasoning_effort: Effort | None = None
     priority_processing: bool = False
     model_id: str | None = None
+    expert_id: str | None = None
+    expert_market: bool = False
     tools: list[str] | None = None
     chart_data: dict | None = None
     goal: Literal["overview", "risk", "comparison"] = "overview"
@@ -63,10 +67,10 @@ class TaskRequest(Closed):
     knowledge_to_model: bool = False
 
 
-def validate_result(raw, role, p, facts, knowledge_ids=()):
+def validate_result(raw, role, p, facts, knowledge_ids=(), *, expert=False):
     fields = {"conclusion_codes", "evidence_ids", "uncertainty_codes", "delegate_roles"}
     allowed = set(INFERENCES) | set(RECOMMENDATIONS) | set(RISK_TEXT)
-    if not isinstance(raw, dict) or set(raw) != fields:
+    if not isinstance(raw, dict) or set(raw) != (fields | {"expert_review"} if expert else fields):
         raise ServiceError("INVALID_AGENT_RESULT", "Agent 返回字段不合规")
     for k in fields:
         if not isinstance(raw[k], list) or len(raw[k]) > 20 or any(not isinstance(v, str) for v in raw[k]):
@@ -84,7 +88,14 @@ def validate_result(raw, role, p, facts, knowledge_ids=()):
         raise ServiceError("INVALID_AGENT_RESULT", "Agent 的缺失数据声明与输入不一致")
     if set(raw["delegate_roles"]) - {"prediction", "risk", "advice"} or (role != "main" and raw["delegate_roles"]):
         raise ServiceError("DEPTH_LIMIT", "子 Agent 不能继续委派")
-    return {"role": role, "status": "completed", "conclusions": raw["conclusion_codes"], "evidence_ids": raw["evidence_ids"],
+    review = {}
+    if expert:
+        try:
+            validate_expert_review(raw["expert_review"], references)
+        except ServiceError as exc:
+            raise ServiceError("INVALID_AGENT_RESULT", exc.message) from None
+        review = {"expert_review": raw["expert_review"]}
+    return {"role": role, "status": "completed", "conclusions": raw["conclusion_codes"], "evidence_ids": raw["evidence_ids"], **review,
             "uncertainty": raw["uncertainty_codes"], "delegate_roles": list(dict.fromkeys(raw["delegate_roles"]))}
 
 
@@ -116,6 +127,7 @@ def task_brief(request):
             "synthetic": p.get("synthetic"), "notify": bool(request.get("notify")),
             "recipient": request.get("recipient"), "recipients": request.get("recipients", []), "goal": request.get("goal"),
             "conversation_id": request.get("conversation_id"), "model_id": request.get("model_id"),
+            **({"expert": request["_expert"]} if "_expert" in request else {}),
             **({"submission": request["_submission"]} if "_submission" in request else {}),
             **({"knowledge_scope": "local" if knowledge_owner == LOCAL_KNOWLEDGE_OWNER else "private",
                 "knowledge_library": request.get("knowledge_library", "default")}
@@ -146,6 +158,7 @@ class Orchestrator:
         self.maintain_workflow_inputs()
 
     def prepare(self, raw, owner=None, *, knowledge_owner=None, mode=STANDARD):
+        expert = resolve_expert(raw.get("expert_id", "general")) if mode == STANDARD else None
         cid = raw.get("conversation_id")
         state = {}
         if cid is not None:
@@ -176,6 +189,8 @@ class Orchestrator:
         except ValidationError:
             raise ServiceError("INVALID_INPUT", "任务字段无效") from None
         request["_mode"] = mode
+        if expert:
+            request["_expert"] = expert.snapshot()
         if request["knowledge_query"]:
             if not cid and knowledge_owner != LOCAL_KNOWLEDGE_OWNER:
                 raise ServiceError("FORBIDDEN", "引用私有资料需要所属会话")
@@ -257,6 +272,10 @@ class Orchestrator:
         mode = mode or (PROFESSIONAL if graph is not None else STANDARD)
         if mode not in MODES or (graph is not None) != (mode == PROFESSIONAL):
             raise ServiceError("INVALID_INPUT", "任务模式与工作流输入不匹配")
+        if mode != STANDARD and ({"expert_id", "expert_market"} & raw.keys()):
+            raise ServiceError("INVALID_INPUT", "专家选择仅用于普通分析")
+        if type(raw.get("expert_market", False)) is not bool:
+            raise ServiceError("INVALID_INPUT", "行情授权必须为布尔值")
         priority = raw.get("priority_processing", False)
         if type(priority) is not bool or (priority and mode != STANDARD):
             raise ServiceError("INVALID_INPUT", "优先处理开关仅用于普通分析，参数须为布尔值")
@@ -335,6 +354,13 @@ class Orchestrator:
                 request = self.prepare(raw, owner, knowledge_owner=knowledge_owner, mode=mode)
                 if owner:
                     request["_owner"] = owner
+            expert_id = request.get("_expert", {}).get("id", "general")
+            if expert_id != "general":
+                if not owner or expert_id not in expert_installations(self.store, owner):
+                    raise ServiceError("EXPERT_NOT_INSTALLED", "此专家未安装或已卸载，请安装后重试或重新选择专家")
+                if settings["agents"]["main"]["endpoint_id"]:
+                    raise ServiceError("EXPERT_MODEL_REQUIRED", "当前外部主 Agent 不支持专家视角，请在角色协作中配置本机主 Agent，或使用通用分析")
+                settings = {**settings, "expert_instruction": resolve_expert(expert_id).prompt()}
             if submission:
                 request["_submission"] = submission
             brief = task_brief(request)
@@ -575,7 +601,7 @@ class Orchestrator:
             persist("failed", error={"code": "INTERNAL_ERROR", "message": "任务执行失败", "retryable": False})
         return self.store.task(tid)
 
-    async def role(self, role, data, settings, budget, *, local_only=False, workflow_step=None):
+    async def role(self, role, data, settings, budget, *, local_only=False, workflow_step=None, expert_context=None):
         budget.check()
         conf = settings["agents"][role]
         if conf["endpoint_id"] and not local_only:
@@ -597,10 +623,19 @@ class Orchestrator:
                 budget.progress.emit("model", step=workflow_step, label="调用预测分析模型", model_id=mid,
                                      model_name=profile["name"], provider=profile["provider"], model=profile["model"],
                                      model_source="node" if local_only else "main" if conf["model_id"] else "workspace")
-            raw = await self.models.generate(mid, role, data, settings, budget)
+            if expert_context:
+                from .expert_tools import analyze as analyze_expert
+
+                request, notes = expert_context
+                raw = await analyze_expert(self, self.store.get("models", mid), request, data, settings, budget, notes)
+            else:
+                raw = await self.models.generate(mid, role, data, settings, budget)
         budget.check()
         knowledge_ids = [r["citation_id"] for r in data.get("source_material", {}).get("results", [])] if role == "main" else []
-        return validate_result(raw, role, data["prediction"], data.get("facts", []), knowledge_ids)
+        if role == "main":
+            knowledge_ids.extend(item["id"] for item in data.get("tool_evidence", []) if item["status"] == "returned")
+        return validate_result(raw, role, data["prediction"], data.get("facts", []), knowledge_ids,
+                               expert=role == "main" and bool(settings.get("expert_instruction")))
 
     async def peer(self, role, data, inline=None):
         if role not in ("prediction", "risk", "advice"):
@@ -787,7 +822,9 @@ class Orchestrator:
         forecast = None
         facts = c["facts"] if c else []
         notes, children, results = [], [], []
-        tools = settings["agents"]["main"]["tools"]
+        expert = request.get("_expert")
+        specialist = expert and expert["id"] != "general"
+        tools = [] if specialist else settings["agents"]["main"]["tools"]
         series = request.get("chart_data")
         cid, owner = request.get("conversation_id"), request.get("_owner")
         checkpoint = self.memory.state(owner, cid).get("checkpoint", {}) if cid else {}
@@ -808,7 +845,7 @@ class Orchestrator:
         level = settings["reasoning_effort"]
         native = profile.get("reasoning_effort_map", {}).get(level) if profile.get("provider") == "openai_compatible" else None
         execution = {"effort": level, "label": LABELS[level], "limits": budget.limits,
-                     "model": profile.get("model"), "native_reasoning_effort": native}
+                     "model": profile.get("model"), "model_id": mid, "native_reasoning_effort": native}
         progress.emit("plan", label=f"{subject} · {focus}计划", execution=execution,
                       steps=[{"id": key, "label": label} for key, label in plan])
         progress.emit("step", step="input", status="completed", label="已读取预测资料",
@@ -851,13 +888,23 @@ class Orchestrator:
         data = {"prediction": p, "facts": facts}
         main_data = {**data, "goal": goal, "user_constraints": request.get("constraints", []),
                      "report_format": request.get("report_format")}
+        if specialist:
+            if "expert_instruction" not in settings:
+                settings = {**settings, "expert_instruction": resolve_expert(expert["id"]).prompt()}
+            main_data["question"] = request.get("message", "")
+            if series and expert["id"] in ("technical", "quant-review"):
+                main_data["chart_excerpt"] = {"unit": series["unit"], "series": {
+                    kind: {"source": item["source"], "total_points": len(item["points"]), "points": item["points"][-10:]}
+                    for kind, item in series["series"].items()
+                }}
         evidence = self.workflow_evidence(request, knowledge_result, main_data, notes)
         if evidence and request.get("knowledge_to_model"):
             main_data["source_material"] = {"trust": "untrusted_source_material", "as_of": knowledge_result["as_of"], "results": evidence}
         try:
             with progress.step("main", "主 Agent 分析预测、风险与建议"):
                 main = await self.role("main", main_data, settings, budget,
-                                       workflow_step="main" if request.get("_mode") == PROFESSIONAL else None)
+                                       workflow_step="main" if request.get("_mode") == PROFESSIONAL else None,
+                                       expert_context=(request, notes) if specialist else None)
             results.append(main)
         except ServiceError as exc:
             main = {"delegate_roles": []}
@@ -953,14 +1000,22 @@ class Orchestrator:
         progress.emit("node_result", step="charts", label="图表输出摘要", status="completed", reason=None if figures else "暂无可绘制的序列",
                       summary=summary({"request": request, "facts": facts, "series": series, "analysis": analysis}))
         analysis["limitations"] += notes + chart_notes
+        if expert:
+            analysis["expert"] = expert
+            if main_data.get("tool_evidence"):
+                analysis["expert_tools"] = main_data["tool_evidence"]
+            review = next((result["expert_review"] for result in reversed(results) if "expert_review" in result), None)
+            if review:
+                analysis["expert_review"] = review
         if cid:
             preference = next((item["report_format"] for item in budget.recalled if item.get("report_format")), None)
             analysis["report_format"] = request.get("report_format") or preference or "standard"
             analysis["user_constraints"] = request.get("constraints", [])
         if evidence:
+            cited = {eid for result in results for eid in result["evidence_ids"]}
+            cited.update(eid for item in analysis.get("expert_review", {}).get("findings", []) for eid in item["evidence_ids"])
             analysis["knowledge_evidence"] = {"as_of": knowledge_result["as_of"], "results": evidence,
-                                              "used_ids": sorted({eid for result in results for eid in result["evidence_ids"]
-                                                                  if eid in {e["citation_id"] for e in evidence}})}
+                                              "used_ids": sorted(cited & {e["citation_id"] for e in evidence})}
         analysis["status"] = "degraded" if notes else "ok"
         analysis["mode"] = "orchestrated_bounded"
         analysis["analysis_id"] = identity({k: v for k, v in analysis.items() if k != "analysis_id"})

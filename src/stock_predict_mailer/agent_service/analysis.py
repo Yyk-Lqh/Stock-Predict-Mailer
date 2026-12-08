@@ -111,10 +111,34 @@ class AnalysisAgent:
         return result
 
 
+def validate_expert_review(review, allowed):
+    keys(review, ("findings", "missing_inputs", "verification"))
+    findings = review["findings"]
+    if not isinstance(findings, list) or not 1 <= len(findings) <= 6:
+        fail("专家研判须包含 1 至 6 项")
+    for item in findings:
+        keys(item, ("kind", "text", "evidence_ids"))
+        kind, refs = item["kind"], item["evidence_ids"]
+        if kind not in ("fact", "inference", "scenario", "risk"):
+            fail("专家研判类型无效")
+        if not isinstance(item["text"], str) or not item["text"].strip() or len(item["text"]) > 320:
+            fail("专家研判文本无效")
+        if (not isinstance(refs, list) or len(refs) > 5 or (kind in ("fact", "inference") and not refs)
+                or any(not isinstance(ref, str) or ref not in allowed for ref in refs)):
+            fail("专家研判引用不在本轮授权证据内")
+    for key in ("missing_inputs", "verification"):
+        items = review[key]
+        if not isinstance(items, list) or len(items) > 5 or any(
+            not isinstance(item, str) or not item.strip() or len(item) > 160 for item in items
+        ):
+            fail("专家研判的缺失资料或验证条件无效")
+
+
 def validate_analysis(value, settings=None):
     settings = settings or {}
     keys(value, ("schema_version", "analysis_id", "generated_at", "status", "mode", "prediction", "facts", "inferences",
-                 "recommendations", "limitations", "risks"), ("charts", "report_format", "user_constraints", "knowledge_evidence", "input_evidence", "forecast_evidence", "report_renderer"))
+                 "recommendations", "limitations", "risks"), ("charts", "report_format", "user_constraints", "knowledge_evidence",
+                 "input_evidence", "forecast_evidence", "report_renderer", "expert", "expert_review", "expert_tools"))
     if "report_renderer" in value:
         _validate_renderer(value["report_renderer"], "report")
     if "knowledge_evidence" in value:
@@ -138,6 +162,10 @@ def validate_analysis(value, settings=None):
             ids.append(item["citation_id"])
         if not isinstance(evidence["used_ids"], list) or any(eid not in ids for eid in evidence["used_ids"]):
             fail("知识引用无效")
+    if "expert" in value:
+        keys(value["expert"], ("id", "name", "version"))
+        if any(not isinstance(part, str) or not 1 <= len(part) <= 64 for part in value["expert"].values()):
+            fail("专家标识无效")
     unsigned = {k: v for k, v in value.items() if k != "analysis_id"}
     if identity(unsigned) != value["analysis_id"] or value["schema_version"] != "1" or value["status"] not in ("ok", "degraded"):
         fail("分析摘要、版本或状态无效")
@@ -154,6 +182,26 @@ def validate_analysis(value, settings=None):
             chart_data({"series": chart["series"], "unit": chart["unit"]}, value["prediction"])
     context({"schema_version": "1", "context_id": "analysis", "subject": value["prediction"]["subject"], "facts": value["facts"]},
             value["prediction"]["subject"], max_age=settings.get("max_context_age_seconds", 86400))
+    tool_ids = set()
+    if "expert_tools" in value:
+        receipts = value["expert_tools"]
+        if "expert" not in value or not isinstance(receipts, list) or not 1 <= len(receipts) <= 2:
+            fail("专家工具回执无效")
+        for index, receipt in enumerate(receipts, 1):
+            keys(receipt, ("id", "tool", "status", "source", "as_of", "synthetic"), ("code", "data"))
+            if (receipt["id"] != f"expert-tool:{index}" or receipt["status"] not in ("returned", "empty", "failed")
+                    or type(receipt["synthetic"]) is not bool or any(
+                        not isinstance(receipt[key], str) for key in ("tool", "source", "as_of")
+                    )):
+                fail("专家工具回执字段无效")
+            if receipt["status"] == "returned":
+                tool_ids.add(receipt["id"])
+    if "expert_review" in value:
+        if "expert" not in value:
+            fail("专家研判缺少角色标识")
+        evidence_ids = [item["citation_id"] for item in value.get("knowledge_evidence", {}).get("results", [])]
+        allowed = {"prediction:" + value["prediction"]["prediction_id"], *(f["id"] for f in value["facts"]), *evidence_ids, *tool_ids}
+        validate_expert_review(value["expert_review"], allowed)
     if value["generated_at"] != value["prediction"]["generated_at"] or value["mode"] not in ("deterministic_no_llm", "http_bounded_agent", "orchestrated_bounded"):
         fail("分析时间或模式无效")
     for field in ("inferences", "recommendations", "limitations", "risks"):

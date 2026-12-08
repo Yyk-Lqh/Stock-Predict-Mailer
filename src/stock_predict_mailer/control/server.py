@@ -28,6 +28,8 @@ from ..private_knowledge.parsing import FORMATS as KNOWLEDGE_FORMATS
 from ..private_knowledge.sources import MAX_CONTENT, KnowledgeSources, segment_preview
 from . import account_profile
 from .a2a import SESSION_COOKIE, A2AService, card
+from .analysis_experts import CATALOG as ANALYSIS_EXPERTS
+from .analysis_experts import installations as expert_installations
 from .forecast_preview import evaluate as forecast_evaluate
 from .forecast_preview import preview as forecast_preview
 from .forecast_views import detail as forecast_detail
@@ -57,6 +59,7 @@ CONSOLE_ASSETS = {
     "/knowledge-import.js": ("modules/knowledge-import.js", "text/javascript; charset=utf-8"),
     "/knowledge-company-preview.mjs": ("knowledge-company-preview.mjs", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/experts.css": ("experts.css", "text/css; charset=utf-8"),
     **{f"/theme-{name}.png": (f"theme-{name}.png", "image/png")
        for name in ("blue-gradient", "lavender-grid", "yellow-glow", "purple-grid", "candy-stripes", "mist-type",
                     "ocean-glow", "rose-glow", "lime-mint", "pastel-cloud", "blue-sky", "pool-drift")},
@@ -274,6 +277,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                 if method == "GET" and path == "/api/session":
                     self.output({"csrf_token": csrf, "browser_memory_access": True, "task_records_activity": True,
                                  "priority_model_calls": True,
+                                 "analysis_experts": ANALYSIS_EXPERTS,
                                  "workspace_id": workspace_id,
                                  "owner": self.validated_memory_owner(self.headers.get("X-Memory-Key", "")),
                                  "temperature_note": "温度控制随机性，不是预测准确率或置信度；默认 0.2。"})
@@ -628,6 +632,12 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         self.output(engine.memory.create_owner(), 201)
                         return
                     owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                    if kind == "memory" and route == ["experts"] and method == "GET":
+                        self.output({"catalog": ANALYSIS_EXPERTS, "installed": expert_installations(store, owner)})
+                        return
+                    if kind == "memory" and len(route) == 2 and route[0] == "experts" and method in ("PUT", "DELETE"):
+                        self.output({"installed": expert_installations(store, owner, route[1], install=method == "PUT")})
+                        return
                     if kind == "memory" and route == ["profile"] and method in ("GET", "PUT"):
                         self.output(account_profile.profile(engine.memory, owner, self.body() if method == "PUT" else None))
                         return

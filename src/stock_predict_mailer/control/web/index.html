@@ -165,7 +165,7 @@
 
   <section class="view guide-page" data-view-pane="overview" aria-labelledby="guide-heading" hidden>
     <header class="page-head guide-start">
-      <div><h1 id="guide-heading" tabindex="-1">使用指引</h1><p>从合成示例跑通第一轮分析，或查找具体功能与恢复步骤。</p></div>
+      <div><h1 id="guide-heading" tabindex="-1">使用指引</h1><p>第一次使用可先跑合成示例。准备好自己的预测后，进入普通模式提问，或在专业模式中搭建可复用的流程。</p></div>
       <a class="btn" href="#overview/help" data-guide-topic="help">查看常见问题</a>
     </header>
     <label class="field guide-mobile-index"><span>选择指引章节</span><select id="guide-topic"></select></label>
@@ -198,21 +198,19 @@
       <div class="guide-articles">
         <article class="card guide-article" data-guide-chapter="start" aria-labelledby="guide-start-title">
           <h2 id="guide-start-title" tabindex="-1">快速上手</h2>
-          <p>用合成预测生成第一份报告，随后从任务记录回看。</p>
+          <p>用本机 Mock 模型和合成预测生成第一份报告。示例无需外部模型密钥，默认关闭邮件。</p>
           <div class="actions guide-start-actions">
             <button type="button" class="btn primary" id="try-sample">用示例预测试一遍</button>
             <button type="button" class="btn" id="start-analysis">打开普通分析工作台</button>
             <a href="#overview/analysis" data-guide-topic="analysis">使用自己的资料</a>
           </div>
-          <dl class="guide-facts"><div><dt>入口</dt><dd>使用指引 → 用示例预测试一遍。</dd></div><div><dt>准备</dt><dd>示例使用本机 Mock 模型和合成资料。使用自己的资料时，先在「模型服务」启用模型，再从「默认参数」或对话模型选择器选用。</dd></div></dl>
           <ol id="steps">
-            <li>点击「用示例预测试一遍」。控制台切到普通模式，另建会话并填入 <code>DEMO.SZ</code> 预测和示例事实。已有输入可保留在原会话。</li>
-            <li>输入「请概括预测方向、依据和主要风险」，按「发送消息」。可先从「分析资料」检查标的、有效期和事实。</li>
-            <li>在「查看进度」或「工作进度」观察执行。完成后点击「查看报告」，核对报告上的合成数据标记。</li>
-            <li>从左栏进入「任务记录」，搜索 <code>DEMO.SZ</code>，打开对应任务，点击「查看报告与证据」。</li>
+            <li>点击「用示例预测试一遍」。控制台切到普通模式，另开会话并填入 <code>DEMO.SZ</code> 预测和示例事实。若提示保留原草稿，确认后继续。</li>
+            <li>在「分析资料」核对预填标的、有效期和事实。输入「请概括预测方向、依据和主要风险」，再点击「发送消息」开始执行。</li>
+            <li>通过「查看进度」核对任务状态。完成后点击「查看报告」，查看报告中的合成数据标记、依据和限制。</li>
+            <li>去左栏「任务记录」选普通模式，搜索 <code>DEMO.SZ</code>，从对应任务重新打开同一份报告。</li>
           </ol>
-          <p><strong>完成标志</strong> 同一任务在工作台和任务记录均可打开报告。</p>
-          <p><strong>遇到问题</strong> 看发送按钮附近的提示，按提示补齐资料或重新选模型。进度读取中断时先到任务记录核对原请求。</p>
+          <p><strong>遇到问题</strong> 先看发送按钮附近的提示。若页面显示未取得提交回执，先到任务记录核对，再按页面提示恢复提交。</p>
           <section class="guide-checks" aria-labelledby="guide-checks-title">
             <h3 id="guide-checks-title">普通模式就绪检查</h3>
             <dl id="vitals">
@@ -226,32 +224,33 @@
               <button type="button" class="btn tiny" id="guide-retry" hidden>重新读取状态</button>
             </div>
           </section>
-          <p class="hint mt-14">预测结果来自上游模型，本系统只提供解读与风险提示，不作收益保证。</p>
+          <p class="hint mt-14">准备正式分析时，先在「模型服务」启用模型，再通过「默认参数」或对话中的模型选择器选用。合成示例用于验证操作流程。</p>
         </article>
         <article class="card guide-article" data-guide-chapter="analysis" aria-labelledby="guide-analysis-title" hidden>
           <h2 id="guide-analysis-title" tabindex="-1">普通模式与分析会话</h2>
-          <p>提交自己的预测与问题，或回到原会话继续追问。</p>
-          <dl class="guide-facts"><div><dt>入口</dt><dd>切到普通模式，在左栏点「新建分析」或「分析会话」。</dd></div><div><dt>准备</dt><dd>可用模型、上游预测和需要核对的资料。预测须包含标的、预测周期、模型版本和有效期。</dd></div></dl>
+          <p>带着上游预测和具体问题开始单轮分析，或在原会话继续追问。</p>
+          <dl class="guide-facts"><div><dt>入口</dt><dd>普通模式 → 左栏「新建分析」或「分析会话」。</dd></div><div><dt>准备</dt><dd>可用模型和有效预测。准备好标的、预测周期、模型版本和有效期；如有事实，核对出处、观测时间与可用时间。</dd></div></dl>
           <ol>
-            <li>打开「分析资料」，填写或导入预测。补充事实时填写出处、观测时间和可用时间；可添入会参与本轮分析的知识资料。</li>
-            <li>在输入区写清问题与约束。按需从对话工具选择模型、知识范围和已授权的连接器，并确认本轮邮件授权。</li>
-            <li>发送后从「工作进度」查看执行，完成后读报告。追问时从「分析会话」选择原会话，检查上一轮预测和继承的约束再发送。</li>
+            <li>打开「分析资料」，填写或导入预测，再添加需要核对的事实。要做后续评估时，勾选「本轮先归档预测，再进行分析」，填写目标时点、评价口径和基准。</li>
+            <li>在输入区写明问题与约束。提交前检查本轮模型、分析参数、知识库和连接器。确实要投递时，再开启本轮邮件并选定已授权的收件人。</li>
+            <li>从「设置 → 专家模式」安装所需专家。回到输入区点「通用分析」或当前专家名称，为本轮选一个视角。配置支持工具调用的模型后，专科可在现有授权内按需补查。已选专家随会话草稿恢复，报告和任务详情可查看名称、版本与工具回执。</li>
+            <li>从「工作进度」查看任务的受理及执行状态。离开页面后任务继续运行；返回原会话或任务记录即可查看最新状态。</li>
+            <li>在「分析会话」打开原会话后再追问。检查沿用的预测和约束，过期预测应更换为同标的的新预测。邮件需要逐轮确认。</li>
           </ol>
-          <p><strong>完成标志</strong> 新问题加到同一会话，进度与报告按轮次可回看。</p>
-          <p><strong>遇到问题</strong> 草稿按工作区、身份、模式与会话恢复。原预测已过期时换成同标的的新预测。近期上下文和约束可沿用，邮件发送须在本轮确认。</p>
+          <p><strong>草稿与恢复</strong> 草稿按工作区、身份、模式和会话恢复。遇到会话读取失败，可从工作台重新读取；进度暂未更新时，到 <a href="#overview/records" data-guide-topic="records">任务记录</a> 核对原请求。</p>
           <div class="actions"><button type="button" class="btn" data-guide-route="analysis" data-guide-mode="standard">打开普通分析工作台</button></div>
         </article>
         <article class="card guide-article" data-guide-chapter="records" aria-labelledby="guide-records-title" hidden>
           <h2 id="guide-records-title" tabindex="-1">任务记录与报告</h2>
-          <p>定位某次运行，核对结果、证据、错误或投递状态。</p>
-          <dl class="guide-facts"><div><dt>入口</dt><dd>左栏「任务记录」。先选普通或专业模式，早期数据可选历史记录范围。</dd></div><div><dt>准备</dt><dd>标的、流程名称、任务 ID，或要查的状态。</dd></div></dl>
+          <p>按模式、日期和状态找到原任务，核对执行过程、报告和投递结果。</p>
+          <dl class="guide-facts"><div><dt>入口</dt><dd>左栏「任务记录」。先确认记录范围，早期未归入普通或专业模式的记录可在「历史任务」中查找。</dd></div><div><dt>查找线索</dt><dd>标的、流程名称、任务 ID 或错误码。可配合状态和日期筛选。</dd></div></dl>
           <ol>
-            <li>用搜索和状态筛选定位任务。打开记录查看「执行过程」，已提交表示等待执行，运行中可刷新或在详情中取消。</li>
-            <li>已完成且生成报告时点击「查看报告与证据」。下载入口以结果类型为准，部分专业运行提供「下载研究报告」。</li>
-            <li>关闭报告，再用「返回任务列表」回到原筛选。需要继续追问时选择「打开分析会话」。专业任务可打开对应流程运行。</li>
+            <li>在「任务贡献图」点选日期，或用日期控件筛选。图表统计近 365 个 UTC 日，按任务状态更新时间归日，并随记录范围、搜索和状态条件更新。</li>
+            <li>打开任务查看「执行过程」。运行中可按详情提供的操作取消；失败时先看失败原因和首个异常步骤。专业流程也可能返回文本或结构化数据。</li>
+            <li>如有报告，点击「查看报告与证据」，核对预测、来源引用、合成标记和降级说明。按页面提供的格式下载。关闭报告后用「返回任务列表」继续查阅，或从详情打开原会话及对应流程运行。</li>
           </ol>
-          <p><strong>完成标志</strong> 详情与报告的任务对应，返回时仍可在原列表找到这条记录。</p>
-          <p><strong>遇到问题</strong> 降级完成时阅读报告限制；失败时检查「失败原因」和首个失败步骤。已取消或完成但缺少产物时，先核对执行过程，再从对应入口修正后发起新一轮。删除仅在终态任务且有操作入口时可用。</p>
+          <p><strong>预测归档</strong> 在同页切到「预测归档」查看主动归档的预测，按待到期、已到期待观测或已评估筛选。到期后可按提示预览观测并核对标的、单位和目标时点，再按该记录提供的入口登记。</p>
+          <p><strong>活动范围</strong> 个人资料的「任务活动」只统计当前身份和模式下近 28 个 UTC 日的个人主任务。查资料页的某日活动时，使用该页的日期选择和当日任务列表。</p>
           <div class="actions">
             <button type="button" class="btn" data-guide-route="records" data-guide-mode="standard">普通模式任务记录</button>
             <button type="button" class="btn" data-guide-route="records" data-guide-mode="professional">专业模式任务记录</button>
@@ -260,17 +259,17 @@
         </article>
         <article class="card guide-article" data-guide-chapter="workflows" aria-labelledby="guide-workflows-title" hidden>
           <h2 id="guide-workflows-title" tabindex="-1">专业模式与工作流</h2>
-          <p>用「需求回显」流程熟悉画布、校验、执行和回看。</p>
-          <dl class="guide-facts"><div><dt>入口</dt><dd>切到专业模式，打开「流程目录」。从目录打开模板，或点击「新建流程」进入画布。</dd></div><div><dt>准备</dt><dd>此示例只传递输入文本。含 LLM 或 Agent 的流程另需启用模型与已授权的工具。</dd></div></dl>
+          <p>在「流程目录」找模板，在「画布」配置和发布版本，在「流程对话」使用已保存的手动流程。</p>
+          <dl class="guide-facts"><div><dt>入口</dt><dd>专业模式 →「流程目录」。可打开现有流程，也可点击「新建流程」进入画布。</dd></div><div><dt>准备</dt><dd>下面的回显示例无需模型。含 LLM、Agent、知识检索或邮件的流程，按节点配置相应模型、权限和通道。</dd></div></dl>
           <ol>
             <li>点击「新建流程」，从节点库添加「用户输入」。点击该节点输出端，从弹出的节点库添加「输出」，画布会连好两个节点。</li>
             <li>选择「输出」节点。在「输出变量」添加 <code>result</code>，通过变量选择器选择开始节点的 <code>message</code>。保存节点配置。</li>
-            <li>点击「校验流程」检查连线和变量，选择「保存流程」，填写流程名称后「保存流程版本」。可从「调试」单测所选节点。</li>
+            <li>点击「校验流程」检查连线和变量。需要隔离错误时用「调试」运行所选节点；校验通过后从「保存流程」填写名称并保存版本。</li>
             <li>保存后从流程目录重新打开该流程，点「运行流程」。在「需求」输入「本地流程验收」，再点「开始运行」。也可在「流程对话」选择已保存的流程并发送相同文本。</li>
             <li>在画布「运行记录」或流程对话「运行历史」打开本次结果，核对原文本、节点状态和执行版本。</li>
           </ol>
-          <p><strong>完成标志</strong> 输出与输入一致，运行详情可以回看开始和输出节点。</p>
-          <p><strong>遇到问题</strong> 校验失败时从问题列表定位节点或端口，检查草稿是否已保存。自动触发版本需从相应触发入口执行。</p>
+          <p><strong>运行与版本</strong> 回显示例应输出原文本。自动触发流程按已启用版本执行，保存新版本后要在相应入口启用该版本。运行停在人工介入时，由本次运行的所有者打开原运行并提交表单。</p>
+          <p><strong>遇到问题</strong> 从校验列表定位节点、端口或变量。排查已有运行时，先核对它实际使用的版本，再看节点输入、输出和错误事件。</p>
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="workflow-catalog">打开专业模式流程目录</button>
             <button type="button" class="btn" data-guide-route="workflow-canvas">打开专业模式当前画布</button>

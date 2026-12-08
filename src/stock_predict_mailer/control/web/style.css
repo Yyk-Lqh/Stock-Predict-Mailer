@@ -1395,6 +1395,12 @@ body[data-view="analysis"] #analysis-composer { padding: 14px 12px 10px; border-
 .composer-category-detail { min-width: 0; padding: 12px; }
 .composer-category-detail h3 { margin: 4px 9px 8px; }
 .composer-category-detail input[type="search"] { width: 100%; margin: 0 0 6px; }
+.composer-expert-list { max-height: 225px; overflow: auto; }
+.expert-catalog { display: grid; gap: 12px; }
+.composer-expert-list small { display: block; margin: 2px 0 0; }
+#analysis-composer .expert-popover { width: min(300px, 100%); }
+#composer-expert span { max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 760px) { #composer-expert span { max-width: 5em; } }
 .composer-connector-list { max-height: 170px; overflow-y: auto; }
 .composer-connector-list .composer-menu-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
 .composer-connector-list small { flex: none; font-size: 10px; color: var(--ink-3); }

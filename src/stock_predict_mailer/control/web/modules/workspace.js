@@ -74,6 +74,9 @@ window.Workbench = (() => {
   }
   function clearFollowup() {
     window.ForecastUI?.reset();
+    window.ComposerControls?.close();
+    window.ComposerControls?.consumeExpertMarket();
+    $('task-expert').value = '';
     taskControlsDirty = false;
     for (const id of ['task-complexity', 'task-goal', 'task-effort']) $(id).value = PREDICTION_TEMPLATE_DEFAULTS[id];
     $('task-notify').checked = false;

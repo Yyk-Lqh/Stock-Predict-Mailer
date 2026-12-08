@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stock-Research-Workbench · 预测分析控制台</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/experts.css">
 </head>
 <body>
 <div class="animated-theme-background" aria-hidden="true">
@@ -500,6 +501,7 @@
                 <option value="comparison">历史预测对比</option>
               </select>
             </label>
+            <input type="hidden" id="task-expert">
             <label class="field"><span>推理强度</span>
               <select id="task-effort">
                 <option value="">使用默认档位</option>
@@ -811,6 +813,7 @@
         <div class="settings-nav-group">
           <p>分析配置</p>
           <button type="button" data-panel="models" class="active" aria-current="location" data-summary="管理工作区的模型连接、密钥和能力。" data-keywords="API Key Mock 提供商 服务 价格">模型服务</button>
+          <button type="button" data-panel="experts" data-summary="安装普通模式可选的分析专家。" data-keywords="专家 模式 安装 策略 提示词">专家模式</button>
           <button type="button" data-panel="settings" data-config-group="defaults" data-summary="配置默认模型、温度和推理强度。" data-keywords="模型 温度 推理 默认 生成 settings 协作">默认参数</button>
           <button type="button" data-panel="roles" data-config-group="roles" data-summary="为主 Agent 和其他角色设置模型及参数覆盖。" data-keywords="主 Agent 子 Agent 协作 专家">角色协作</button>
           <button type="button" data-panel="endpoints" data-config-group="endpoints" data-summary="配置外部 Agent 的连接和费用预留。" data-keywords="A2A 地址 认证 token">外部 Agent</button>
@@ -831,6 +834,21 @@
       </header>
       <p id="settings-search-location" class="hint" role="status" hidden></p>
 
+    <section id="experts" class="panel stack" hidden>
+      <div class="expert-toolbar">
+        <label class="field"><span>搜索专家</span><input id="expert-search" type="search" placeholder="搜索名称、别名、用途或标签"></label>
+        <div id="expert-install-filter" class="expert-filters" role="group" aria-label="安装状态">
+          <button type="button" class="btn" aria-pressed="true">全部</button>
+          <button type="button" class="btn" aria-pressed="false">已安装</button>
+        </div>
+      </div>
+      <div id="expert-category-filter" class="expert-filters" role="group" aria-label="专家分类" hidden></div>
+      <div class="expert-catalog-feedback">
+        <p id="expert-settings-status" class="hint" role="status"></p>
+        <button type="button" id="expert-settings-retry" class="btn" hidden>重新读取</button>
+      </div>
+      <div class="expert-catalog" id="expert-catalog"></div>
+    </section>
     <section id="models" class="panel">
       <div class="section-head">
         <h2>已配置模型</h2>
@@ -886,7 +904,7 @@
         </div>
         <div class="grid-2 mt-14">
           <label class="field"><span>原生推理强度映射（JSON）</span><textarea id="model-effort-map" class="mono" rows="2">{}</textarea></label>
-          <label class="field"><span>工作流模型能力（逗号分隔）</span><input id="model-workflow-capabilities" placeholder="stream, stream_usage, json_schema"><small>可选 stream、stream_usage、json_schema、reasoning_content、image_url、pdf_file、tool_calls。按供应商实际能力填写。</small></label>
+          <label class="field"><span>模型能力（逗号分隔）</span><input id="model-workflow-capabilities" placeholder="stream, stream_usage, json_schema"><small>按供应商实际能力填写。可选 stream、stream_usage、json_schema、reasoning_content、image_url、pdf_file、tool_calls。专家按需补查使用 tool_calls。</small></label>
           <label class="field"><span>生成参数（JSON）</span><textarea id="model-params" class="mono" rows="2">{"max_tokens":512}</textarea></label>
         </div>
         <div class="submit-bar">

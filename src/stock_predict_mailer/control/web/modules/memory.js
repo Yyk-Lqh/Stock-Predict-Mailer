@@ -360,6 +360,7 @@ async function useMemoryKey(key, {owner, adoptLegacy = false} = {}) {
   memoryKey = key;
   if (!await AnalysisMode.setIdentity(key, {owner, adoptLegacy})) return;
   sessionStorage.setItem('spm_memory_key', memoryKey);
+  window.ExpertSettings?.identityChanged();
   window.DesktopWorkbench?.restoreWorkspace({reset:changing});
   if (changing) await window.Workbench?.identityChanged();
   if (AnalysisMode.capture().key !== key) return;

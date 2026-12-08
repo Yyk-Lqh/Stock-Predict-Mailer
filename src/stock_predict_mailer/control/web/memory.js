@@ -188,7 +188,7 @@ window.ConsoleNavigation = (() => {
   }
   function commit(value, replace = false, panel = null) {
     const hasSection = value === 'personalization' && panel !== defaultPersonalPanel ||
-      value === 'settings' && panel === 'memory' || value === 'overview' && panel !== 'start';
+      value === 'settings' && ['memory', 'experts'].includes(panel) || value === 'overview' && panel !== 'start';
     const section = hasSection && panel ? '/' + panel : '';
     const nextHash = '#' + value + section, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
     const prior = history.state;
@@ -257,7 +257,7 @@ window.ConsoleNavigation = (() => {
   }
   function restore() {
     const hash = location.hash.slice(1);
-    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization', 'settings/memory': 'memory'};
+    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization', 'settings/memory': 'memory', 'settings/experts': 'settings'};
     const personal = /^personalization(?:\/([^/]+))?$/.exec(hash);
     const guide = /^overview(?:\/([^/]+))?$/.exec(hash);
     const saved = history.state;
@@ -266,7 +266,7 @@ window.ConsoleNavigation = (() => {
     const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
     const value = personal ? 'personalization' : guide ? 'overview' : Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
       pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial || 'analysis';
-    const panel = personal ? personal[1] : guide ? guide[1] : {models: 'models', collab: 'settings'}[hash] || state?.panel;
+    const panel = personal ? personal[1] : guide ? guide[1] : {models: 'models', collab: 'settings', 'settings/experts': 'experts'}[hash] || state?.panel;
     ready = true;
     navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, replace: true});
   }
@@ -1268,6 +1268,7 @@ window.SettingsNavigation = (() => {
     $('settings-panel-heading').textContent = current.textContent.trim();
     $('settings-panel-description').textContent = current.dataset.summary;
     window.MemoryManagement?.view(active === 'memory');
+    if (active === 'experts') window.ExpertSettings?.refresh();
     window.ConsoleNavigation?.panelChanged(active);
   }
 
@@ -1904,6 +1905,7 @@ async function useMemoryKey(key, {owner, adoptLegacy = false} = {}) {
   memoryKey = key;
   if (!await AnalysisMode.setIdentity(key, {owner, adoptLegacy})) return;
   sessionStorage.setItem('spm_memory_key', memoryKey);
+  window.ExpertSettings?.identityChanged();
   window.DesktopWorkbench?.restoreWorkspace({reset:changing});
   if (changing) await window.Workbench?.identityChanged();
   if (AnalysisMode.capture().key !== key) return;
@@ -2697,6 +2699,9 @@ window.Workbench = (() => {
   }
   function clearFollowup() {
     window.ForecastUI?.reset();
+    window.ComposerControls?.close();
+    window.ComposerControls?.consumeExpertMarket();
+    $('task-expert').value = '';
     taskControlsDirty = false;
     for (const id of ['task-complexity', 'task-goal', 'task-effort']) $(id).value = PREDICTION_TEMPLATE_DEFAULTS[id];
     $('task-notify').checked = false;
@@ -7032,6 +7037,18 @@ window.MailRecipients=(()=>{
 })();
 
 /* Composer tools use existing model, execution and mail authorization contracts. */
+function matchesExpert(expert, query) {
+  const normalize = value => value.normalize('NFKC').toLowerCase();
+  const searchable = normalize([expert.name, expert.group, expert.description, ...(expert.aliases || []), ...(expert.tags || [])].join(' '));
+  return normalize(query).trim().split(/\s+/).every(word => searchable.includes(word));
+}
+
+function renderExpertTags(host, tags) {
+  if (!tags?.length) return;
+  const list = text(host, 'span', '', 'expert-tags');
+  for (const tag of tags) text(list, 'span', tag);
+}
+
 window.ComposerControls = (() => {
   const dock=$('analysis-composer'),toolbar=dock.querySelector('.analysis-composer-controls'),send=$('analysis-send'),message=$('conversation-message');
   const icons={plus:'M12 5v14M5 12h14',shield:'M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6ZM9 12l2 2 4-4',mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8',arrow:'M12 19V5m-6 6 6-6 6 6',stop:'M6 6h12v12H6Z',next:'m10 6 6 6-6 6',files:'M6 3h8l4 4v14H6zM14 3v5h4M9 13h6m-6 4h6',mode:'M4 7h6m4 0h6M4 17h10m4 0h2M10 4v6m4 4v6',expert:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 20a8 6 0 0 1 16 0',skills:'M12 3v18M3 12h18M6 6l12 12M6 18 18 6',connectors:'m10 13 4-4m-7 1-3 3a4 4 0 0 0 6 6l3-3m-2-8 3-3a4 4 0 0 1 6 6l-3 3'};
@@ -7042,6 +7059,7 @@ window.ComposerControls = (() => {
   const left=document.createElement('div'),right=document.createElement('div');left.className='composer-tools-left';right.className='composer-tools-right';
   const plus=$('analysis-data-open');plus.className='composer-tool composer-add';plus.onclick=null;
   const permission=button('composer-permission','操作权限',icon('shield')+'<span></span>');
+  const expertButton=button('composer-expert','选择专家',icon('expert')+'<span></span>');
   const effort=button('composer-effort','选择模型与推理强度','<span class="composer-priority-badge" hidden>'+icon('bolt')+'</span><span class="composer-model-name"></span><span class="composer-effort-label"></span>');
   const modelName=effort.querySelector('.composer-model-name'), effortLabel=effort.querySelector('.composer-effort-label');
   const priorityBadge=effort.querySelector('.composer-priority-badge');
@@ -7056,9 +7074,14 @@ window.ComposerControls = (() => {
   send.innerHTML=icon('arrow');send.className='composer-send';send.setAttribute('aria-label','发送消息');send.title='发送消息 · Enter';
   const cancel=$('task-cancel');cancel.innerHTML=icon('stop');cancel.className='composer-tool';cancel.setAttribute('aria-label','停止任务');cancel.title='停止任务';
   $('analysis-session-label').hidden=true;
-  left.append(plus,permission);right.append(options,voice,cancel,send);toolbar.prepend(left);toolbar.append(right);
+  left.append(plus,permission,expertButton);right.append(options,voice,cancel,send);toolbar.prepend(left);toolbar.append(right);
   let active=null,trigger=null,flushEffort=null,paintPriority=null;
   let prioritySupported=false, priorityChoice=null;
+  const general={id:'general',name:'通用分析',group:'综合研究',description:'沿用标准预测解读、依据与风险提示',tags:['预测解读','风险提示']};
+  let experts=[general];
+  let marketSelection;
+  const marketSelected=()=>marketSelection && AnalysisMode.current(marketSelection) &&
+    (!marketSelection.cid || marketSelection.cid===$('conversation-id').value);
   const panel=document.createElement('div');panel.className='composer-popover';panel.hidden=true;panel.id='composer-popover';panel.setAttribute('role','dialog');dock.append(panel);
   const desktop=matchMedia('(min-width: 761px)');
   const useCategories=()=>desktop.matches&&!dock.classList.contains('desktop-canvas-composer');
@@ -7089,6 +7112,53 @@ window.ComposerControls = (() => {
     for (const option of field.options) {
       row(option.textContent,()=>{field.value=option.value;changed(field);close(true);},option.selected,host);
     }
+  }
+  function currentExpert() {
+    return experts.find(expert=>expert.id===$('task-expert').value) || experts[0];
+  }
+  function expertChoices(host) {
+    const selected = currentExpert();
+    const stale=$('task-expert').value && selected.id!==$('task-expert').value;
+    const choices = stale ? experts : [selected, ...experts.filter(expert => expert !== selected)];
+    if(stale)text(host,'p','草稿中的专家当前不可用，请重新选择。','hint');
+    const search=document.createElement('input');
+    search.type='search';search.placeholder='搜索专家';search.setAttribute('aria-label','搜索专家');
+    const list=text(host,'div','','composer-expert-list');
+    host.insertBefore(search,list);
+    function filter() {
+      const groups=new Map();
+      list.replaceChildren();
+      for(const expert of choices) {
+        if(!matchesExpert(expert,search.value))continue;
+        const section = !stale && selected === expert && expert.id !== 'general' ? '当前选择' : expert.group;
+        if(!groups.has(section)) {
+          const group=text(list,'div','');
+          group.setAttribute('role','group');group.setAttribute('aria-label',section);
+          text(group,'h4',section,'hint');groups.set(section,group);
+        }
+        const entry=row(expert.name,()=>{
+          if (AnalysisMode.active() !== 'standard' || $('task-form').inert) return;
+          $('task-expert').value = expert.id;
+          if (!expert.market) marketSelection = null;
+          draftWrite(draftSnapshot());
+          close(true); update();
+        },!stale&&selected.id===expert.id,groups.get(section));
+        text(entry,'small',expert.description,'hint');
+        renderExpertTags(entry, expert.tags);
+      }
+      if(!groups.size)text(list,'p','没有匹配的专家。','hint');
+    }
+    search.oninput=filter;filter();
+    if(!stale && selected.market) {
+      const label=text(host,'label','','check');
+      const field=document.createElement('input');field.type='checkbox';field.checked=Boolean(marketSelected());
+      field.onchange=()=>{marketSelection=field.checked?{...AnalysisMode.capture(),cid:$('conversation-id').value}:null;};
+      label.append(field,document.createTextNode('允许本轮按需查询沪深日线'));
+    }
+    row('安装或管理专家',()=>{
+      close();window.ConsoleNavigation.navigate('settings',{panel:'experts',focus:true});
+    },false,host);
+    row('角色协作设置',()=>settingsPage('roles'),false,host);
   }
   function connectors(host) {
     const search=document.createElement('input');
@@ -7160,10 +7230,7 @@ window.ComposerControls = (() => {
         },false,host);
       }],
       ['mode','分析模式',host=>fieldChoices(host,'task-complexity')],
-      ['expert','模型与专家',host=>{
-        modelChoices(host);
-        row('专家协作设置',()=>settingsPage('roles'),false,host);
-      }],
+      ...(AnalysisMode.active()==='standard'?[['expert','专家',expertChoices]]:[]),
       ['skills','分析技能',host=>{
         fieldChoices(host,'task-goal');
         const plugins=$('hall-plugins-open');
@@ -7308,16 +7375,23 @@ window.ComposerControls = (() => {
   }
   function show(kind,source){
     if(active===kind){close();return;}
+    if(kind==='expert'&&!desktop.matches&&!$('report-inspector').hidden) {
+      window.Workbench?.inspector(false);
+      document.body.classList.add('report-dismissed');
+    }
     close();active=kind;trigger=source;panel.replaceChildren();panel.hidden=false;
-    panel.classList.toggle('composer-popover-left',kind==='add'||kind==='permission');
+    panel.classList.toggle('composer-popover-left',kind==='add'||kind==='permission'||kind==='expert');
     const cascade=kind==='add'&&useCategories();
     panel.classList.toggle('composer-cascade',cascade);
     panel.classList.toggle('composer-options-popover',kind==='effort'||kind==='models');
     panel.classList.toggle('composer-model-popover',kind==='models');
+    panel.classList.toggle('expert-popover',kind==='expert');
     source.setAttribute('aria-expanded','true');
     if(kind==='add'){
       if(cascade)categories();
       else{title('添加分析资料');files(panel);}
+    }else if(kind==='expert'){
+      title('专家');expertChoices(panel);
     }else if(kind==='permission'){
       title('操作权限');
       row('仅分析与生成报告',()=>{$('task-notify').checked=false;changed($('task-notify'));showPermission();},!$('task-notify').checked);
@@ -7344,7 +7418,7 @@ window.ComposerControls = (() => {
     AnalysisMode.write('model', id);
     close(true); update(); window.DesktopWorkbench?.update();
   }
-  for(const [node,kind]of [[plus,'add'],[permission,'permission'],[effort,'effort']]){
+  for(const [node,kind]of [[plus,'add'],[permission,'permission'],[expertButton,'expert'],[effort,'effort']]){
     node.setAttribute('aria-haspopup','dialog');node.setAttribute('aria-controls',panel.id);node.setAttribute('aria-expanded','false');
     node.onclick=()=>{if(trigger===node&&!panel.hidden)close();else show(kind,node);};
   }
@@ -7389,6 +7463,13 @@ window.ComposerControls = (() => {
   function update(){
     plus.innerHTML=icon('plus');plus.title=$('analysis-data-status').textContent;
     permission.querySelector('span').textContent=$('task-notify').checked?'授权邮件':'仅分析';
+    const expert=currentExpert();
+    expertButton.hidden=AnalysisMode.active()!=='standard';
+    const unavailable=$('task-expert').value && expert.id!==$('task-expert').value;
+    const expertLabel=unavailable?'专家不可用，请重新选择':expert.name;
+    expertButton.querySelector('span').textContent=expertLabel;
+    expertButton.setAttribute('aria-label','选择专家，当前：'+expertLabel);
+    expertButton.title=expertLabel;
     const selected=profiles.find(p=>p.enabled&&p.id===AnalysisMode.model());
     modelName.textContent=selected?.name||'选择模型';
     effort.dataset.effort=effective();
@@ -7409,6 +7490,15 @@ window.ComposerControls = (() => {
   desktop.addEventListener('change',syncMenu);
   new ResizeObserver(positionOptions).observe(dock);
   syncMenu();update();return {update,close,openModels,icon,button,effortPicker,effortLabel:level=>labels[levels.indexOf(level)]||'默认',modelChoices,speechInput,
+    setExperts(catalog){experts=catalog?.[0]?.id==='general'?catalog:[general];update();},
+    applyExpert(request){
+      delete request.expert_id;delete request.expert_market;
+      const id=$('task-expert').value;
+      if(AnalysisMode.active()!=='standard'||!id||id==='general')return;
+      request.expert_id=id;
+      if(currentExpert().market&&marketSelected())request.expert_market=true;
+    },
+    consumeExpertMarket(){marketSelection=null;},
     prioritySelection, prioritySupported:()=>prioritySupported,setPrioritySupport:supported=>{prioritySupported=supported;},
     consumePriority(choice){if(choice&&choice===priorityChoice){priorityChoice=null;update();}}};
 })();
@@ -18925,4 +19015,181 @@ window.RelativePicker = (() => {
     schedule();
   }
   new ResizeObserver(([entry]) => resize(Math.round(entry.contentRect.width))).observe(canvas);
+})();
+
+/* Installation lives with the authenticated workspace identity. */
+window.ExpertSettings = (() => {
+  const search = $('expert-search'), host = $('expert-catalog');
+  const status = $('expert-settings-status'), retry = $('expert-settings-retry');
+  const installation = $('expert-install-filter'), categories = $('expert-category-filter');
+  const symbols = {
+    '股票与市场': 'M4 17h16M5 13l4-4 4 3 6-7m-4 0h4v4',
+    '公司与财务': 'M5 19V5h14v14H5zm3-9h8m-8 4h3m2 0h3',
+    '量化与复盘': 'M4 19h16M6 15V9m4 6v-3m4 3V6m4 9V9',
+    '投研与交易项目': 'M4 7h6l2 2h8v10H4V7zm4 6h8m-8 3h5',
+    '宏观与资产配置': 'M12 4a8 8 0 1 0 8 8h-8V4zm3 0v5h5a7 7 0 0 0-5-5z',
+  };
+  let catalog = [], installed = new Set(), controller, pending, epoch = 0;
+  let category = '', installedOnly = false, loaded = false, directoryError = '', categoryKey = '';
+  const saving = new Map(), errors = new Map();
+  const publish = () => window.ComposerControls.setExperts(catalog.filter(expert => expert.id === 'general' || installed.has(expert.id)));
+
+  function renderCategories() {
+    const groups = Object.keys(symbols).filter(group => catalog.some(expert => expert.group === group));
+    const key = groups.join('|');
+    if (key !== categoryKey) {
+      categoryKey = key;
+      categories.replaceChildren();
+      for (const group of ['', ...groups]) {
+        const button = text(categories, 'button', group || '全部分类', 'btn');
+        button.type = 'button'; button.dataset.category = group;
+        button.onclick = () => { category = group; updateFilters(); render(); };
+      }
+    }
+    categories.hidden = !groups.length;
+    updateFilters();
+  }
+
+  function updateFilters() {
+    [...installation.children].forEach((button, index) => button.setAttribute('aria-pressed', Boolean(index) === installedOnly));
+    for (const button of categories.children) button.setAttribute('aria-pressed', button.dataset.category === category);
+  }
+
+  function cardIcon(title, group) {
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const path = document.createElementNS(icon.namespaceURI, 'path');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    path.setAttribute('d', symbols[group] || symbols['投研与交易项目']);
+    icon.append(path); title.append(icon);
+  }
+
+  function render() {
+    const focused = document.activeElement;
+    const focusedId = focused?.closest('[data-expert-card]')?.dataset.expertCard;
+    const expanded = new Set([...host.querySelectorAll('details[open]')].map(detail => detail.closest('article').dataset.expertCard));
+    const available = catalog.filter(expert => expert.id !== 'general');
+    const visible = available.filter(expert => (!category || expert.group === category) &&
+      (!installedOnly || installed.has(expert.id)) && matchesExpert(expert, search.value));
+    if (loaded && !directoryError && !host.hasAttribute('aria-busy')) {
+      status.textContent = `显示 ${visible.length} / ${available.length} 位专家 · 已安装 ${installed.size} 位`;
+    }
+    host.replaceChildren();
+    for (const expert of visible) {
+      const card = text(host, 'article', '', 'expert-card');
+      card.dataset.expertCard = expert.id;
+      const title = text(card, 'div', '', 'expert-card-title');
+      cardIcon(title, expert.group);
+      text(title, 'h3', expert.name);
+      text(card, 'p', expert.description);
+      renderExpertTags(card, expert.tags);
+      const footer = text(card, 'div', '', 'expert-card-footer');
+      const info = text(footer, 'p', '', 'expert-card-status'); info.role = 'status';
+      const control = text(footer, 'button', '', 'btn');
+      control.type = 'button';
+      const detail = text(card, 'details', '', 'expert-card-details');
+      detail.open = expanded.has(expert.id);
+      const summary = text(detail, 'summary', '查看详情');
+      summary.setAttribute('aria-label', `查看${expert.name}详情`);
+      const fields = text(detail, 'dl', '');
+      for (const [label, value] of [
+        ['适用问题', expert.description], ['需要的输入', expert.required], ['可选资料', expert.optional],
+        ['分析方法', expert.method], ['交付结果', expert.output], ['示例', expert.example],
+        ['提示词版本', 'v' + expert.version], ['工具前提', '模型支持工具调用且本轮有只读授权。' +
+          (expert.market ? '沪深日线还需在普通模式中单独允许。' : '') + expert.tool_method + '。'],
+      ]) {
+        if (!value) continue;
+        text(fields, 'dt', label); text(fields, 'dd', value);
+      }
+      const update = () => {
+        const verb = installed.has(expert.id) ? '卸载' : '安装';
+        card.dataset.installed = String(installed.has(expert.id));
+        card.dataset.failed = String(errors.has(expert.id));
+        control.disabled = saving.has(expert.id);
+        control.classList.toggle('primary', !installed.has(expert.id));
+        info.textContent = saving.has(expert.id) ? `${verb}中…` :
+          errors.get(expert.id) || (installed.has(expert.id) ? '已安装' : '未安装');
+        control.textContent = errors.has(expert.id) ? '重试' + verb : verb;
+        control.setAttribute('aria-label', control.textContent + expert.name);
+      };
+      update();
+      if (focusedId === expert.id) (focused.tagName === 'SUMMARY' ? summary : control).focus({preventScroll: true});
+      control.onclick = async () => {
+        if (control.disabled || saving.has(expert.id)) return;
+        const scope = AnalysisMode.capture();
+        const add = !installed.has(expert.id);
+        const focused = document.activeElement === control;
+        const ticket = {};
+        saving.set(expert.id,ticket); errors.delete(expert.id); update();
+        const current = () => saving.get(expert.id) === ticket && AnalysisMode.sameOwner(scope);
+        if (pending) controller.abort();
+        host.removeAttribute('aria-busy');
+        ++epoch;
+        try {
+          const response = await api('memory/experts/' + encodeURIComponent(expert.id), add ? 'PUT' : 'DELETE', undefined,
+            AbortSignal.timeout(8000), scope);
+          if (!current()) return;
+          if (response.installed.includes(expert.id)) installed.add(expert.id); else installed.delete(expert.id);
+          publish();
+        } catch (error) {
+          if (current()) errors.set(expert.id,(add ? '安装失败。' : '卸载失败。') + error.message);
+        } finally {
+          if (current()) {
+            saving.delete(expert.id);
+            render();
+            if (focused && document.activeElement === document.body) {
+              const next = host.querySelector(`[data-expert-card="${expert.id}"] button`);
+              (next || installation.children[1]).focus();
+            }
+          }
+        }
+      };
+    }
+    if (loaded && !visible.length) text(host, 'p', !available.length ? '专家目录暂无可安装角色。' :
+      installedOnly && !installed.size ? '尚未安装专家。可切换到「全部」查看目录。' : '没有匹配的专家。', 'hint');
+  }
+  function refresh() {
+    if (saving.size) return;
+    if (pending && !controller.signal.aborted) return pending;
+    const scope = AnalysisMode.capture();
+    if (!scope.key) { status.textContent = '工作区身份尚未就绪。'; return; }
+    const revision = ++epoch;
+    const current = () => revision === epoch && AnalysisMode.sameOwner(scope);
+    const fromRetry = document.activeElement === retry;
+    controller = new AbortController();
+    host.setAttribute('aria-busy', 'true');
+    status.textContent = '正在读取专家目录…'; retry.hidden = true;
+    const request = api('memory/experts', 'GET', undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]), scope)
+      .then(value => {
+        if (!current()) return;
+        catalog = value.catalog; installed = new Set(value.installed); loaded = true; directoryError = '';
+        host.removeAttribute('aria-busy'); renderCategories();
+        publish(); render();
+        if (fromRetry && document.activeElement === document.body) search.focus();
+      }).catch(error => {
+        if (!current()) return;
+        const needsRestart = error.status === 404;
+        directoryError = needsRestart
+          ? '当前控制台尚未加载专家安装接口。请用原启动方式重启控制台，再刷新页面。'
+          : '专家目录读取失败。' + error.message;
+        host.removeAttribute('aria-busy'); status.textContent = directoryError;
+        retry.textContent = needsRestart ? '刷新页面' : '重新读取';
+        retry.onclick = needsRestart ? () => window.location.reload() : refresh;
+        retry.hidden = false;
+      }).finally(() => { if (pending === request) pending = null; });
+    return pending = request;
+  }
+  function identityChanged() {
+    ++epoch; controller?.abort(); pending = null;
+    saving.clear(); errors.clear();
+    catalog = []; installed.clear(); search.value = ''; category = ''; installedOnly = false; loaded = false; directoryError = '';
+    host.removeAttribute('aria-busy'); renderCategories();
+    publish(); render(); return refresh();
+  }
+  search.oninput = render;
+  [...installation.children].forEach((button, index) => {
+    button.onclick = () => { installedOnly = Boolean(index); updateFilters(); render(); };
+  });
+  window.addEventListener('focus', refresh);
+  return {refresh, identityChanged};
 })();

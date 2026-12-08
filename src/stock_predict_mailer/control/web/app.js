@@ -1412,6 +1412,7 @@ function draftSnapshot() {
     complexity: $('task-complexity').value,
     goal: $('task-goal').value,
     effort: $('task-effort').value,
+    expert: $('task-expert').value,
     message: $('conversation-message').value,
     constraints: $('conversation-constraints').value,
     format: $('conversation-format').value,
@@ -1442,6 +1443,8 @@ function draftBanner(message) {
 }
 function draftRestore() {
   const stored = AnalysisMode.read(draftKey());
+  $('task-expert').value = stored?.expert || '';
+  ComposerControls.update();
   if (!stored || typeof stored.data !== 'string') { draftBanner(null); return false; }
   let payload = {};
   try { payload = JSON.parse(stored.data) || {}; } catch (_) { /* Keep an unfinished JSON edit. */ }
@@ -1476,6 +1479,7 @@ function draftRestore() {
 }
 function draftClear() {
   clearTimeout(draftTimer);
+  $('task-expert').value = '';
   draftWrite(null);
   draftBanner(null);
   for (const id of ['conversation-message', 'conversation-constraints', 'conversation-format', 'remember-text', 'remember-format', 'task-recipient']) $(id).value = '';
@@ -2018,6 +2022,7 @@ $('task-form').onsubmit = async event => {
       if (remember.length) request.remember = remember;
     }
     if (window.KnowledgeUI) Object.assign(request, window.KnowledgeUI.selection());
+    ComposerControls.applyExpert(request);
     const chosenModel = AnalysisMode.read('model');
     if (chosenModel) request.model_id = chosenModel;
     const priority = window.ComposerControls.prioritySelection();
@@ -2059,6 +2064,7 @@ $('task-form').onsubmit = async event => {
     const task = await api('tasks', 'POST', body, undefined, scope);
     if (taskMode(task) !== scope.mode || !AnalysisMode.sameOwner(scope)) return;
     window.ComposerControls.consumePriority(priority);
+    if (sameSelection()) ComposerControls.consumeExpertMarket();
     if (body.submission_id && AnalysisMode.read(submissionKey, scope)?.id === body.submission_id) {
       AnalysisMode.write(submissionKey, null, scope);
     }

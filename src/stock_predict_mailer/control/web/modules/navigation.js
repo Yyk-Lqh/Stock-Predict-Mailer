@@ -121,7 +121,7 @@ window.ConsoleNavigation = (() => {
   }
   function commit(value, replace = false, panel = null) {
     const hasSection = value === 'personalization' && panel !== defaultPersonalPanel ||
-      value === 'settings' && panel === 'memory' || value === 'overview' && panel !== 'start';
+      value === 'settings' && ['memory', 'experts'].includes(panel) || value === 'overview' && panel !== 'start';
     const section = hasSection && panel ? '/' + panel : '';
     const nextHash = '#' + value + section, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
     const prior = history.state;
@@ -190,7 +190,7 @@ window.ConsoleNavigation = (() => {
   }
   function restore() {
     const hash = location.hash.slice(1);
-    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization', 'settings/memory': 'memory'};
+    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization', 'settings/memory': 'memory', 'settings/experts': 'settings'};
     const personal = /^personalization(?:\/([^/]+))?$/.exec(hash);
     const guide = /^overview(?:\/([^/]+))?$/.exec(hash);
     const saved = history.state;
@@ -199,7 +199,7 @@ window.ConsoleNavigation = (() => {
     const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
     const value = personal ? 'personalization' : guide ? 'overview' : Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
       pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial || 'analysis';
-    const panel = personal ? personal[1] : guide ? guide[1] : {models: 'models', collab: 'settings'}[hash] || state?.panel;
+    const panel = personal ? personal[1] : guide ? guide[1] : {models: 'models', collab: 'settings', 'settings/experts': 'experts'}[hash] || state?.panel;
     ready = true;
     navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, replace: true});
   }

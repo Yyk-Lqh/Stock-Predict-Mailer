@@ -6,7 +6,7 @@ from pathlib import Path
 WEB = Path(__file__).resolve().parents[1] / "src" / "stock_predict_mailer" / "control" / "web"
 MODULES = ("navigation", "magic-calendar-dates", "magic-calendar-effects", "magic-calendar", "account-pages", "memory", "tools-center", "workspace", "knowledge", "pony-door", "pony-model", "pony-screen-games", "pony-screen-market", "pony-screen", "pony-reference", "pony-rig", "pony-children", "pony-progress", "hall-data", "hall-wall", "market-feed", "plugin-board", "pony-office", "analysis-input", "mail-recipients", "composer-controls", "observation-preview", "forecasts", "workflow-node-ui", "workflow-node-upgrade", "workflow-canvas-ui", "desktop-workbench", "desktop-report", "desktop-library", "desktop-settings", "desktop-records", "desktop-poll", "desktop-sessions", "desktop-interactions", "workflow-chat", "console-guide", "relative-picker")
 records = MODULES.index("desktop-records")
-MODULES = (*MODULES[:records], "records-activity", *MODULES[records:], "personalization-globe")
+MODULES = (*MODULES[:records], "records-activity", *MODULES[records:], "personalization-globe", "expert-settings")
 # Includes the personal calendar, embedded theme artwork and the offline globe.
 # Account memory, tool availability and chapter navigation for the usage guide.
 # The task record contribution chart shares a canvas for both views.
@@ -14,7 +14,7 @@ MODULES = (*MODULES[:records], "records-activity", *MODULES[records:], "personal
 # The analysis inspector adapts prediction and fact fields to the panel width.
 # Knowledge recall includes cited answers, index readiness and external Embedding setup.
 BUDGETS = {"memory.js": 3_252_000, "app.js": 109_500, "style.css": 332_000,
-           "modules/knowledge-import.js": 45_000, "knowledge-company-preview.mjs": 6_000}
+           "experts.css": 3_600, "modules/knowledge-import.js": 45_000, "knowledge-company-preview.mjs": 6_000}
 
 
 def webp_data(name):

@@ -59,6 +59,7 @@ CONSOLE_ASSETS = {
     "/knowledge-import.js": ("modules/knowledge-import.js", "text/javascript; charset=utf-8"),
     "/knowledge-company-preview.mjs": ("knowledge-company-preview.mjs", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/experts.css": ("experts.css", "text/css; charset=utf-8"),
     **{f"/theme-{name}.png": (f"theme-{name}.png", "image/png")
        for name in ("blue-gradient", "lavender-grid", "yellow-glow", "purple-grid", "candy-stripes", "mist-type",
                     "ocean-glow", "rose-glow", "lime-mint", "pastel-cloud", "blue-sky", "pool-drift")},

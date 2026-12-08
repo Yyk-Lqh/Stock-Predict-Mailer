@@ -30,6 +30,7 @@ window.SettingsNavigation = (() => {
     $('settings-panel-heading').textContent = current.textContent.trim();
     $('settings-panel-description').textContent = current.dataset.summary;
     window.MemoryManagement?.view(active === 'memory');
+    if (active === 'experts') window.ExpertSettings?.refresh();
     window.ConsoleNavigation?.panelChanged(active);
   }
 

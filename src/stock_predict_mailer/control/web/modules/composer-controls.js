@@ -1,4 +1,16 @@
 /* Composer tools use existing model, execution and mail authorization contracts. */
+function matchesExpert(expert, query) {
+  const normalize = value => value.normalize('NFKC').toLowerCase();
+  const searchable = normalize([expert.name, expert.group, expert.description, ...(expert.aliases || []), ...(expert.tags || [])].join(' '));
+  return normalize(query).trim().split(/\s+/).every(word => searchable.includes(word));
+}
+
+function renderExpertTags(host, tags) {
+  if (!tags?.length) return;
+  const list = text(host, 'span', '', 'expert-tags');
+  for (const tag of tags) text(list, 'span', tag);
+}
+
 window.ComposerControls = (() => {
   const dock=$('analysis-composer'),toolbar=dock.querySelector('.analysis-composer-controls'),send=$('analysis-send'),message=$('conversation-message');
   const icons={plus:'M12 5v14M5 12h14',shield:'M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6ZM9 12l2 2 4-4',mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8',arrow:'M12 19V5m-6 6 6-6 6 6',stop:'M6 6h12v12H6Z',next:'m10 6 6 6-6 6',files:'M6 3h8l4 4v14H6zM14 3v5h4M9 13h6m-6 4h6',mode:'M4 7h6m4 0h6M4 17h10m4 0h2M10 4v6m4 4v6',expert:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 20a8 6 0 0 1 16 0',skills:'M12 3v18M3 12h18M6 6l12 12M6 18 18 6',connectors:'m10 13 4-4m-7 1-3 3a4 4 0 0 0 6 6l3-3m-2-8 3-3a4 4 0 0 1 6 6l-3 3'};
@@ -9,6 +21,7 @@ window.ComposerControls = (() => {
   const left=document.createElement('div'),right=document.createElement('div');left.className='composer-tools-left';right.className='composer-tools-right';
   const plus=$('analysis-data-open');plus.className='composer-tool composer-add';plus.onclick=null;
   const permission=button('composer-permission','操作权限',icon('shield')+'<span></span>');
+  const expertButton=button('composer-expert','选择专家',icon('expert')+'<span></span>');
   const effort=button('composer-effort','选择模型与推理强度','<span class="composer-priority-badge" hidden>'+icon('bolt')+'</span><span class="composer-model-name"></span><span class="composer-effort-label"></span>');
   const modelName=effort.querySelector('.composer-model-name'), effortLabel=effort.querySelector('.composer-effort-label');
   const priorityBadge=effort.querySelector('.composer-priority-badge');
@@ -23,9 +36,14 @@ window.ComposerControls = (() => {
   send.innerHTML=icon('arrow');send.className='composer-send';send.setAttribute('aria-label','发送消息');send.title='发送消息 · Enter';
   const cancel=$('task-cancel');cancel.innerHTML=icon('stop');cancel.className='composer-tool';cancel.setAttribute('aria-label','停止任务');cancel.title='停止任务';
   $('analysis-session-label').hidden=true;
-  left.append(plus,permission);right.append(options,voice,cancel,send);toolbar.prepend(left);toolbar.append(right);
+  left.append(plus,permission,expertButton);right.append(options,voice,cancel,send);toolbar.prepend(left);toolbar.append(right);
   let active=null,trigger=null,flushEffort=null,paintPriority=null;
   let prioritySupported=false, priorityChoice=null;
+  const general={id:'general',name:'通用分析',group:'综合研究',description:'沿用标准预测解读、依据与风险提示',tags:['预测解读','风险提示']};
+  let experts=[general];
+  let marketSelection;
+  const marketSelected=()=>marketSelection && AnalysisMode.current(marketSelection) &&
+    (!marketSelection.cid || marketSelection.cid===$('conversation-id').value);
   const panel=document.createElement('div');panel.className='composer-popover';panel.hidden=true;panel.id='composer-popover';panel.setAttribute('role','dialog');dock.append(panel);
   const desktop=matchMedia('(min-width: 761px)');
   const useCategories=()=>desktop.matches&&!dock.classList.contains('desktop-canvas-composer');
@@ -56,6 +74,53 @@ window.ComposerControls = (() => {
     for (const option of field.options) {
       row(option.textContent,()=>{field.value=option.value;changed(field);close(true);},option.selected,host);
     }
+  }
+  function currentExpert() {
+    return experts.find(expert=>expert.id===$('task-expert').value) || experts[0];
+  }
+  function expertChoices(host) {
+    const selected = currentExpert();
+    const stale=$('task-expert').value && selected.id!==$('task-expert').value;
+    const choices = stale ? experts : [selected, ...experts.filter(expert => expert !== selected)];
+    if(stale)text(host,'p','草稿中的专家当前不可用，请重新选择。','hint');
+    const search=document.createElement('input');
+    search.type='search';search.placeholder='搜索专家';search.setAttribute('aria-label','搜索专家');
+    const list=text(host,'div','','composer-expert-list');
+    host.insertBefore(search,list);
+    function filter() {
+      const groups=new Map();
+      list.replaceChildren();
+      for(const expert of choices) {
+        if(!matchesExpert(expert,search.value))continue;
+        const section = !stale && selected === expert && expert.id !== 'general' ? '当前选择' : expert.group;
+        if(!groups.has(section)) {
+          const group=text(list,'div','');
+          group.setAttribute('role','group');group.setAttribute('aria-label',section);
+          text(group,'h4',section,'hint');groups.set(section,group);
+        }
+        const entry=row(expert.name,()=>{
+          if (AnalysisMode.active() !== 'standard' || $('task-form').inert) return;
+          $('task-expert').value = expert.id;
+          if (!expert.market) marketSelection = null;
+          draftWrite(draftSnapshot());
+          close(true); update();
+        },!stale&&selected.id===expert.id,groups.get(section));
+        text(entry,'small',expert.description,'hint');
+        renderExpertTags(entry, expert.tags);
+      }
+      if(!groups.size)text(list,'p','没有匹配的专家。','hint');
+    }
+    search.oninput=filter;filter();
+    if(!stale && selected.market) {
+      const label=text(host,'label','','check');
+      const field=document.createElement('input');field.type='checkbox';field.checked=Boolean(marketSelected());
+      field.onchange=()=>{marketSelection=field.checked?{...AnalysisMode.capture(),cid:$('conversation-id').value}:null;};
+      label.append(field,document.createTextNode('允许本轮按需查询沪深日线'));
+    }
+    row('安装或管理专家',()=>{
+      close();window.ConsoleNavigation.navigate('settings',{panel:'experts',focus:true});
+    },false,host);
+    row('角色协作设置',()=>settingsPage('roles'),false,host);
   }
   function connectors(host) {
     const search=document.createElement('input');
@@ -127,10 +192,7 @@ window.ComposerControls = (() => {
         },false,host);
       }],
       ['mode','分析模式',host=>fieldChoices(host,'task-complexity')],
-      ['expert','模型与专家',host=>{
-        modelChoices(host);
-        row('专家协作设置',()=>settingsPage('roles'),false,host);
-      }],
+      ...(AnalysisMode.active()==='standard'?[['expert','专家',expertChoices]]:[]),
       ['skills','分析技能',host=>{
         fieldChoices(host,'task-goal');
         const plugins=$('hall-plugins-open');
@@ -275,16 +337,23 @@ window.ComposerControls = (() => {
   }
   function show(kind,source){
     if(active===kind){close();return;}
+    if(kind==='expert'&&!desktop.matches&&!$('report-inspector').hidden) {
+      window.Workbench?.inspector(false);
+      document.body.classList.add('report-dismissed');
+    }
     close();active=kind;trigger=source;panel.replaceChildren();panel.hidden=false;
-    panel.classList.toggle('composer-popover-left',kind==='add'||kind==='permission');
+    panel.classList.toggle('composer-popover-left',kind==='add'||kind==='permission'||kind==='expert');
     const cascade=kind==='add'&&useCategories();
     panel.classList.toggle('composer-cascade',cascade);
     panel.classList.toggle('composer-options-popover',kind==='effort'||kind==='models');
     panel.classList.toggle('composer-model-popover',kind==='models');
+    panel.classList.toggle('expert-popover',kind==='expert');
     source.setAttribute('aria-expanded','true');
     if(kind==='add'){
       if(cascade)categories();
       else{title('添加分析资料');files(panel);}
+    }else if(kind==='expert'){
+      title('专家');expertChoices(panel);
     }else if(kind==='permission'){
       title('操作权限');
       row('仅分析与生成报告',()=>{$('task-notify').checked=false;changed($('task-notify'));showPermission();},!$('task-notify').checked);
@@ -311,7 +380,7 @@ window.ComposerControls = (() => {
     AnalysisMode.write('model', id);
     close(true); update(); window.DesktopWorkbench?.update();
   }
-  for(const [node,kind]of [[plus,'add'],[permission,'permission'],[effort,'effort']]){
+  for(const [node,kind]of [[plus,'add'],[permission,'permission'],[expertButton,'expert'],[effort,'effort']]){
     node.setAttribute('aria-haspopup','dialog');node.setAttribute('aria-controls',panel.id);node.setAttribute('aria-expanded','false');
     node.onclick=()=>{if(trigger===node&&!panel.hidden)close();else show(kind,node);};
   }
@@ -356,6 +425,13 @@ window.ComposerControls = (() => {
   function update(){
     plus.innerHTML=icon('plus');plus.title=$('analysis-data-status').textContent;
     permission.querySelector('span').textContent=$('task-notify').checked?'授权邮件':'仅分析';
+    const expert=currentExpert();
+    expertButton.hidden=AnalysisMode.active()!=='standard';
+    const unavailable=$('task-expert').value && expert.id!==$('task-expert').value;
+    const expertLabel=unavailable?'专家不可用，请重新选择':expert.name;
+    expertButton.querySelector('span').textContent=expertLabel;
+    expertButton.setAttribute('aria-label','选择专家，当前：'+expertLabel);
+    expertButton.title=expertLabel;
     const selected=profiles.find(p=>p.enabled&&p.id===AnalysisMode.model());
     modelName.textContent=selected?.name||'选择模型';
     effort.dataset.effort=effective();
@@ -376,6 +452,15 @@ window.ComposerControls = (() => {
   desktop.addEventListener('change',syncMenu);
   new ResizeObserver(positionOptions).observe(dock);
   syncMenu();update();return {update,close,openModels,icon,button,effortPicker,effortLabel:level=>labels[levels.indexOf(level)]||'默认',modelChoices,speechInput,
+    setExperts(catalog){experts=catalog?.[0]?.id==='general'?catalog:[general];update();},
+    applyExpert(request){
+      delete request.expert_id;delete request.expert_market;
+      const id=$('task-expert').value;
+      if(AnalysisMode.active()!=='standard'||!id||id==='general')return;
+      request.expert_id=id;
+      if(currentExpert().market&&marketSelected())request.expert_market=true;
+    },
+    consumeExpertMarket(){marketSelection=null;},
     prioritySelection, prioritySupported:()=>prioritySupported,setPrioritySupport:supported=>{prioritySupported=supported;},
     consumePriority(choice){if(choice&&choice===priorityChoice){priorityChoice=null;update();}}};
 })();

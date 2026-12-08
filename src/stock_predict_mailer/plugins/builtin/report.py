@@ -16,6 +16,7 @@ from ..contract import declare
 
 LEGEND = {"observed": ("历史观测", "#17634d"), "forecast": ("模型预测", "#2356a3"),
           "backtest": ("历史预测", "#a64b29")}
+EXPERT_FINDINGS = {"fact": "来源陈述", "inference": "研判", "scenario": "情景假设", "risk": "风险"}
 
 
 def lines(analysis, timezone):
@@ -31,6 +32,22 @@ def lines(analysis, timezone):
     result += [f"[{f['id']}] {f['name']}：{f['value']} {f['unit']}；来源：{f['source']}；观测：{f['observed_at']}；"
                f"可用：{f['available_at']}" for f in analysis["facts"]] or ["无可用上下文。"]
     result += ["Agent 推断"] + [f"{i['text']}（依据：{', '.join(i['evidence_ids'])}）" for i in analysis["inferences"]]
+    if expert := analysis.get("expert"):
+        result.append(f"分析专家：{expert['name']} · v{expert['version']}")
+        if review := analysis.get("expert_review"):
+            for item in review["findings"]:
+                refs = f"（依据：{'、'.join(item['evidence_ids'])}）" if item["evidence_ids"] else ""
+                result.append(f"{EXPERT_FINDINGS[item['kind']]}：{item['text']}{refs}")
+            for label, key in (("尚缺资料", "missing_inputs"), ("验证条件", "verification")):
+                if review[key]:
+                    result.extend((label, *review[key]))
+        elif expert["id"] != "general":
+            result.append("本轮未生成通过校验的专家研判，请查看执行过程和限制。")
+        for receipt in analysis.get("expert_tools", []):
+            state = {"returned": "取得证据", "empty": "无结果", "failed": "失败"}[receipt["status"]]
+            parts = [state, receipt["source"], receipt["as_of"], receipt.get("code"),
+                     "合成数据" if receipt["synthetic"] else "来源声明数据"]
+            result.append(f"[{receipt['id']}] {receipt['tool']}：{' · '.join(filter(None, parts))}")
     if analysis.get("forecast_evidence"):
         evidence = analysis["forecast_evidence"]
         d, r = evidence["definition"], evidence["definition"]["reference"]

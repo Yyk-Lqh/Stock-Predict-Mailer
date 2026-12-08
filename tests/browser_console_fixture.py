@@ -75,7 +75,7 @@ def seed_long_workflow_trace(store):
     store.append_event = append_with_trace
 
 
-def start_agent_provider(server, port, prediction=False):
+def start_agent_provider(server, port, prediction=False, *, expert=False):
     provider = ThreadingHTTPServer(("127.0.0.1", port), Provider)
     provider.requests = []
     tool_call = {"content": None, "tool_calls": [{"id": "browser_call", "type": "function",
@@ -85,10 +85,30 @@ def start_agent_provider(server, port, prediction=False):
         receipt = json.dumps({"conclusion_codes": ["MODEL_UP"], "evidence_ids": ["prediction:browser-agent-prediction"],
                               "uncertainty_codes": [], "delegate_roles": []})
         provider.actions = [tool_call, receipt, tool_call, receipt]
+    if expert:
+        provider.actions = []
+
+        def reply(payload):
+            data = json.loads(payload["messages"][-1]["content"])["data"]
+            if payload.get("tools") and not data.get("tool_evidence"):
+                return {"content": None, "tool_calls": [{"id": "fixture-expert-context", "type": "function", "function": {
+                    "name": "context_1", "arguments": json.dumps({"subject": data["prediction"]["subject"]}),
+                }}]}
+            selected = [data["allowed_evidence_ids"][0],
+                        *(fact["id"] for fact in data.get("facts", [])[:1]),
+                        *(item["citation_id"] for item in data.get("source_material", {}).get("results", [])[:1]),
+                        *(item["id"] for item in data.get("tool_evidence", []) if item["status"] == "returned")]
+            return json.dumps({"conclusion_codes": ["INSUFFICIENT"], "evidence_ids": selected,
+                               "uncertainty_codes": ["MODEL_UNVERIFIED"], "delegate_roles": [], "expert_review": {
+                                   "findings": [{"kind": "inference", "text": "合成资料需核对现金流口径。", "evidence_ids": selected}],
+                                   "missing_inputs": ["经营现金流明细"], "verification": ["检查原文与回执"],
+                               }})
+
+        provider.reply = reply
     worker = threading.Thread(target=provider.serve_forever, daemon=True)
     worker.start()
     model = server.store.put("models", {"name": "deepseek-v4-flash", "provider": "openai_compatible",
-                                "model": "deepseek-v4-flash", "base_url": f"http://127.0.0.1:{port}/v1",
+                                "model": "deepseek-v4-flash", "base_url": f"http://127.0.0.1:{provider.server_port}/v1",
                                 "api_key": "browser-agent-fixture", "input_usd_per_million": 0, "output_usd_per_million": 0,
                                 "supported_parameters": ["temperature", "max_tokens", "top_p"],
                                 "workflow_capabilities": ["tool_calls"]})
@@ -96,7 +116,7 @@ def start_agent_provider(server, port, prediction=False):
                                   "args": ["-m", "stock_predict_mailer.control.mock_services"],
                                   "allowed_tools": ["get_context"], "effects": {"get_context": "read"}})
     settings = server.store.settings()
-    if prediction:
+    if prediction or expert:
         settings["default_model_id"] = model["id"]
     settings["agents"]["main"]["tools"] = [mcp["id"] + ":get_context"]
     server.store.save_settings(settings)
@@ -189,12 +209,15 @@ def main():
     parser.add_argument("--llm-schema-port", type=int, help="Serve a deterministic OpenAI-compatible schema draft on loopback.")
     parser.add_argument("--agent-provider-port", type=int, help="Serve local Agent model and read-only MCP fixtures.")
     parser.add_argument("--agent-prediction", action="store_true", help="Return an Agent result with verified forecast evidence.")
+    parser.add_argument("--expert-fixture", action="store_true", help="Return expert findings with synthetic source and tool evidence.")
     parser.add_argument("--classifier-provider-port", type=int, help="Serve a deterministic semantic classifier on loopback.")
     parser.add_argument("--mock-delay", type=float, default=0, help="Synthetic model latency in seconds, for cancellation checks (0–5).")
     parser.add_argument("--stop-on-stdin-eof", action="store_true", help="Stop and clean up when the browser runner closes stdin.")
     args = parser.parse_args()
     if not 0 <= args.mock_delay <= 5:
         parser.error("--mock-delay must be between 0 and 5")
+    if args.expert_fixture and (args.agent_provider_port or args.agent_prediction):
+        parser.error("--expert-fixture uses its own local Agent provider")
     stopped = threading.Event()
     schema_provider = None
     stock_provider = None
@@ -260,6 +283,13 @@ def main():
                 knowledge.upload(namespace, filename, f"Retriever sample market inventory receipt for {code}.".encode(),
                                  {"document_date": "2026-01-01", "available_date": "2026-01-05", "stock_codes": [code]})
                 assert knowledge.process_one()["status"] == "ready"
+        if args.expert_fixture:
+            knowledge = server.engine.knowledge
+            owner = knowledge.library_owner(server.engine.memory.local_knowledge_owner(), "default")
+            knowledge.profile(owner, {**knowledge.profile(owner), "retrieval": "lexical"})
+            knowledge.upload(owner, "synthetic-cash-flow.txt", b"Fixture evidence: cash-flow declined as receivables rose.",
+                             {"document_date": "2025-01-01", "available_date": "2025-01-02"})
+            assert knowledge.process_one()["status"] == "ready"
         if args.mock_delay:
             generate = server.engine.models.generate
 
@@ -282,7 +312,8 @@ def main():
                 "market_state": {"type": "string", "enum": ["open", "closed"]}}, "required": ["market_state"]}),
                 "检查需求并给出可验证的步骤。"]
             threading.Thread(target=schema_provider.serve_forever, daemon=True).start()
-        agent_provider = start_agent_provider(server, args.agent_provider_port, args.agent_prediction) if args.agent_provider_port else None
+        agent_provider = (start_agent_provider(server, args.agent_provider_port or 0, args.agent_prediction, expert=args.expert_fixture)
+                          if args.agent_provider_port or args.expert_fixture else None)
         classifier_provider = start_classifier_provider(server, args.classifier_provider_port) if args.classifier_provider_port else None
         if args.stop_on_stdin_eof:
             def stop_when_parent_exits():

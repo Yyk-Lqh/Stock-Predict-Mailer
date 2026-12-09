@@ -5,6 +5,7 @@ window.DesktopReport = (() => {
   const focusAttributes = new Map();
   let task = null, tools = null, header = null, pane = 'progress', overview = false;
   let source = null, selected = [], originRecord = null, overridesExpand = false, officeInert = null;
+  let followupRun = null;
   const analysis = () => ['failed', 'canceled'].includes(task?.status.state) ? null : task?.artifacts?.[0]?.parts?.[0]?.data?.analysis;
   const result = () => task?.artifacts?.[0]?.parts?.[0]?.data;
   const factId = ref => String(ref).replace(/^fact:/, '');
@@ -181,6 +182,7 @@ window.DesktopReport = (() => {
   function render(value) {
     const changed = task?.id !== value.id;
     if (changed) { setReading(false); overview = false; }
+    if (followupRun?.taskId !== value.id) followupRun = null;
     restoreOriginal(); task = value;
     ensureTools();
     const readingTools = desktop.matches && Boolean(analysis());
@@ -232,6 +234,38 @@ window.DesktopReport = (() => {
   }, true);
   desktop.addEventListener('change', install);
   install();
+  function expertFollowup(section, taskValue, checks) {
+    const id = taskValue.id;
+    const question = ['请继续核对上一轮报告中的待办事项。逐项说明现有证据能确认什么，还需要补充哪些资料。',
+      ...checks.flatMap(([title, items]) => [`【${title}】`, ...items.map(item => `- ${item}`)])].join('\n');
+    const feedback = text(section, 'p', '', 'hint'); feedback.role = 'status';
+    const reportVisible = () => currentTask === id && !$('report-inspector').hidden && !$('analysis-pane-report').hidden;
+    const followup = button('继续核对', async () => {
+      if (followupRun?.taskId === id && followupRun.pending) return;
+      const run = {taskId:id, pending:true, message:'正在确认会话的最新报告…', paint};
+      followupRun = run;
+      paint(run);
+      try {
+        run.message = await window.Workbench.draftExpertFollowup(taskValue, question, reportVisible) || '';
+      } catch (error) {
+        run.message = [403, 404].includes(error.status)
+          ? '原会话已删除或当前无权访问。' : '无法确认会话，请重试。' + error.message;
+      } finally {
+        run.pending = false;
+        if (followupRun === run) run.paint(run);
+      }
+    }, 'btn tiny');
+    function paint(run) {
+      feedback.textContent = run.message;
+      followup.setAttribute('aria-disabled', String(run.pending));
+    }
+    feedback.before(followup);
+    if (followupRun?.taskId === id) {
+      // A terminal task refresh may replace the report while the session check is pending.
+      followupRun.paint = paint;
+      paint(followupRun);
+    }
+  }
   function expert(host, data, taskValue) {
     if (!data.expert) return;
     const {id,name,version}=data.expert, review=data.expert_review;
@@ -304,11 +338,14 @@ window.DesktopReport = (() => {
         for (const ref of item.evidence_ids) linkFinding(refs, ref);
       }
     }
-    for (const [title,items] of [['尚缺资料',review.missing_inputs],['验证条件',review.verification]]) {
-      if (!items.length) continue;
+    const checks = [['尚缺资料',review.missing_inputs],['验证条件',review.verification]].filter(([,items]) => items.length);
+    for (const [title,items] of checks) {
       text(section,'h4',title);
       const list=text(section,'ul','');
       for (const item of items) text(list,'li',item);
+    }
+    if (checks.length && taskMode(taskValue) === 'standard' && taskValue.status.state === 'completed' && taskBrief(taskValue).conversation_id) {
+      expertFollowup(section, taskValue, checks);
     }
   }
   return {
@@ -321,6 +358,6 @@ window.DesktopReport = (() => {
     },
     panel(value) { pane = value; if (value !== 'report') setReading(false); syncExpand(); },
     visibility(open) { if (!open) setReading(false); else syncExpand(); },
-    clear() { setReading(false); restoreOriginal(); task = null; overview = false; document.body.classList.remove('desktop-report-overview'); if (tools) tools.hidden = true; syncExpand(); }
+    clear() { setReading(false); restoreOriginal(); task = followupRun = null; overview = false; document.body.classList.remove('desktop-report-overview'); if (tools) tools.hidden = true; syncExpand(); }
   };
 })();

@@ -37,19 +37,25 @@ window.ComposerControls = (() => {
   const cancel=$('task-cancel');cancel.innerHTML=icon('stop');cancel.className='composer-tool';cancel.setAttribute('aria-label','停止任务');cancel.title='停止任务';
   $('analysis-session-label').hidden=true;
   left.append(plus,permission,expertButton);right.append(options,voice,cancel,send);toolbar.prepend(left);toolbar.append(right);
-  let active=null,trigger=null,flushEffort=null,paintPriority=null;
+  let active=null,trigger=null,flushEffort=null,paintPriority=null,refreshExpertPreparation=null;
   let prioritySupported=false, priorityChoice=null;
   const general={id:'general',name:'通用分析',group:'综合研究',description:'沿用标准预测解读、依据与风险提示',tags:['预测解读','风险提示']};
   let experts=[general];
   let marketSelection;
-  const marketSelected=()=>marketSelection && AnalysisMode.current(marketSelection) &&
-    (!marketSelection.cid || marketSelection.cid===$('conversation-id').value);
+  const marketTicker = () => {
+    const subject = window.AnalysisInput?.currentPrediction()?.subject;
+    return typeof subject === 'string' && /^(?:(?:sh|sz)[0-9]{6}|[0-9]{6}\.(?:sh|sz))$/i.test(subject)
+      ? subject.toUpperCase() : '';
+  };
+  const marketSelected = () => Boolean(marketSelection && AnalysisMode.current(marketSelection) &&
+    marketSelection.cid === $('conversation-id').value && marketSelection.expert === currentExpert().id &&
+    marketSelection.ticker === marketTicker());
   const panel=document.createElement('div');panel.className='composer-popover';panel.hidden=true;panel.id='composer-popover';panel.setAttribute('role','dialog');dock.append(panel);
   const desktop=matchMedia('(min-width: 761px)');
   const useCategories=()=>desktop.matches&&!dock.classList.contains('desktop-canvas-composer');
   const levels=['light','medium','high','extreme','ultra'],labels=['轻度','中','高','极高','Ultra'];
   const effective=()=>$('task-effort').value||settings?.default_reasoning_effort||'high';
-  function close(focus=false){flushEffort?.();flushEffort=paintPriority=null;panel.hidden=true;trigger?.setAttribute('aria-expanded','false');if(focus)trigger?.focus();active=null;}
+  function close(focus=false){flushEffort?.();flushEffort=paintPriority=refreshExpertPreparation=null;panel.hidden=true;trigger?.setAttribute('aria-expanded','false');if(focus)trigger?.focus();active=null;}
   function row(label,callback,selected=false,host=panel){const b=document.createElement('button');b.type='button';b.className='composer-menu-row';b.textContent=label;b.onclick=callback;if(selected){b.classList.add('selected');b.setAttribute('aria-current','true');}host.append(b);return b;}
   function title(text){const h=document.createElement('h3');h.textContent=text;panel.append(h);panel.setAttribute('aria-label',text);}
   function note(text){const p=document.createElement('p');p.className='hint';p.textContent=text;panel.append(p);}
@@ -61,6 +67,10 @@ window.ComposerControls = (() => {
     close();
     showView('settings');
     showPanel(tab);
+  }
+  function openKnowledgeQuery() {
+    close(); AnalysisInput.open('input');
+    const query = $('task-knowledge-query'); query.closest('details').open = true; query.focus();
   }
   function modelChoices(host,actions=host,select=pickModel) {
     const enabled=profiles.filter(profile=>profile.enabled);
@@ -78,14 +88,65 @@ window.ComposerControls = (() => {
   function currentExpert() {
     return experts.find(expert=>expert.id===$('task-expert').value) || experts[0];
   }
+  function expertRuntime() {
+    if (consoleConfigState !== 'ready') return {reason:'工具配置暂不可确认，请稍后重新打开。'};
+    if (settings?.agents?.main?.endpoint_id) return {reason:'当前使用外部主 Agent。请配置本机主 Agent，或切回通用分析。'};
+    const model = profiles.find(item => item.enabled && item.id === AnalysisMode.model());
+    if (!model) return {reason:'当前没有可用模型，请先选择模型。'};
+    if (model.provider === 'mock') return {reason:'Mock 模型仅模拟分析，无法按需调用工具。'};
+    if (model.has_secret === false) return {reason:'当前模型缺少 API 密钥，请到模型服务检查配置。'};
+    if (!model.workflow_capabilities?.includes('tool_calls')) return {reason:'当前模型未声明工具调用能力，将使用已有资料。'};
+    return {model, toolCount: new Set(AnalysisMode.tools()).size};
+  }
   function selectExpert(id) {
     const expert = experts.find(item => item.id === id);
     if (!expert || AnalysisMode.active() !== 'standard' || $('task-form').inert) return false;
+    if (expert.id !== currentExpert().id) marketSelection = null;
     $('task-expert').value = id;
-    if (!expert.market) marketSelection = null;
     draftWrite(draftSnapshot());
     update();
     return true;
+  }
+  function expertPreparation(host, expert) {
+    const details = text(host, 'details', '', 'expert-preparation input-editor');
+    text(details, 'summary', '本轮准备');
+    if (expert.required) text(details, 'p', `需要的资料 · ${expert.required}`, 'hint');
+    if (expert.output) text(details, 'p', `预期产物 · ${expert.output}`, 'hint');
+    const runtime = text(details, 'p', '', 'hint'); runtime.dataset.expertRuntime = ''; runtime.role = 'status';
+    const knowledge = text(details, 'p', '', 'hint'); knowledge.dataset.expertKnowledge = '';
+    const market = expert.market ? text(details, 'label', '', 'check') : null;
+    const field = market && document.createElement('input');
+    const caption = market && document.createElement('span');
+    if (market) {
+      field.type = 'checkbox'; field.dataset.expertMarket = '';
+      market.append(field, caption);
+      field.onchange = () => {
+        const ticker = marketTicker();
+        marketSelection = field.checked && ticker && expertRuntime().model ?
+          {...AnalysisMode.capture(), cid:$('conversation-id').value, expert:expert.id, ticker} : null;
+        refreshExpertPreparation?.();
+      };
+    }
+    row('填写分析资料', () => {
+      close(); AnalysisInput.open('input'); $('analysis-tab-input').focus();
+    }, false, details);
+    row('配置本轮知识检索', openKnowledgeQuery, false, details);
+    refreshExpertPreparation = () => {
+      if (!details.isConnected) return;
+      const state = expertRuntime();
+      const label = state.reason || `${state.model.name} 声明支持工具调用 · ${state.toolCount ? `${Math.min(state.toolCount, 12)} 项只读上下文工具可供补查` : '本轮无可用只读上下文工具'}`;
+      if (runtime.textContent !== label) runtime.textContent = label;
+      const query = $('task-knowledge-query').value.trim();
+      knowledge.textContent = !query ? '本轮未设置知识检索。' : $('task-knowledge-consent').checked
+        ? '已勾选允许将本轮获准检索的资料送入模型。' : '已设置检索问题，尚未允许将资料送入模型。';
+      if (market) {
+        const ticker = marketTicker();
+        field.disabled = !ticker || !state.model;
+        field.checked = !field.disabled && marketSelected();
+        caption.textContent = ticker ? `允许本轮按需查询 ${ticker} 的沪深日线` : '填写受支持的沪深代码后可授权日线查询';
+      }
+    };
+    refreshExpertPreparation();
   }
   function expertChoices(host) {
     const selected = currentExpert();
@@ -94,8 +155,9 @@ window.ComposerControls = (() => {
     if(stale)text(host,'p','草稿中的专家当前不可用，请重新选择。','hint');
     const search=document.createElement('input');
     search.type='search';search.placeholder='搜索专家';search.setAttribute('aria-label','搜索专家');
+    host.append(search);
+    if (!stale && selected.id !== 'general') expertPreparation(host, selected);
     const list=text(host,'div','','composer-expert-list');
-    host.insertBefore(search,list);
     function filter() {
       const groups=new Map();
       list.replaceChildren();
@@ -116,12 +178,6 @@ window.ComposerControls = (() => {
       if(!groups.size)text(list,'p','没有匹配的专家。','hint');
     }
     search.oninput=filter;filter();
-    if(!stale && selected.market) {
-      const label=text(host,'label','','check');
-      const field=document.createElement('input');field.type='checkbox';field.checked=Boolean(marketSelected());
-      field.onchange=()=>{marketSelection=field.checked?{...AnalysisMode.capture(),cid:$('conversation-id').value}:null;};
-      label.append(field,document.createTextNode('允许本轮按需查询沪深日线'));
-    }
     row('安装或管理专家',()=>{
       close();window.ConsoleNavigation.navigate('settings',{panel:'experts',focus:true});
     },false,host);
@@ -132,10 +188,7 @@ window.ComposerControls = (() => {
     search.type='search';search.placeholder='搜索连接器';search.setAttribute('aria-label',search.placeholder);
     const list=document.createElement('div');list.className='composer-connector-list';
     const entries=[
-      ['知识库',$('task-knowledge-query').value.trim()?window.KnowledgeUI.taskLibraryName():'本轮未启用',()=>{
-        close();AnalysisInput.open('input');
-        const query=$('task-knowledge-query');query.closest('details').open=true;query.focus();
-      }],
+      ['知识库',$('task-knowledge-query').value.trim()?window.KnowledgeUI.taskLibraryName():'本轮未启用',openKnowledgeQuery],
       ['邮件投递',$('task-notify').checked?'本轮启用':'本轮关闭',()=>{
         close();
         if(window.MailRecipients)window.MailRecipients.open();
@@ -428,6 +481,8 @@ window.ComposerControls = (() => {
   const stopSpeech=speechInput(voice,message,()=>{const scope=AnalysisMode.capture();return ()=>AnalysisMode.current(scope);},error=>notice(error,true));
   $('task-form').addEventListener('submit',stopSpeech,true);
   function update(){
+    if (marketSelection && !marketSelected()) marketSelection = null;
+    refreshExpertPreparation?.();
     plus.innerHTML=icon('plus');plus.title=$('analysis-data-status').textContent;
     permission.querySelector('span').textContent=$('task-notify').checked?'授权邮件':'仅分析';
     const expert=currentExpert();
@@ -463,9 +518,9 @@ window.ComposerControls = (() => {
       const id=$('task-expert').value;
       if(AnalysisMode.active()!=='standard'||!id||id==='general')return;
       request.expert_id=id;
-      if(currentExpert().market&&marketSelected())request.expert_market=true;
+      if(currentExpert().market&&marketSelected()&&expertRuntime().model)request.expert_market=true;
     },
-    consumeExpertMarket(){marketSelection=null;},
+    consumeExpertMarket(){marketSelection=null;refreshExpertPreparation?.();},
     prioritySelection, prioritySupported:()=>prioritySupported,setPrioritySupport:supported=>{prioritySupported=supported;},
     consumePriority(choice){if(choice&&choice===priorityChoice){priorityChoice=null;update();}}};
 })();

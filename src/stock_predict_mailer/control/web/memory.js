@@ -3011,6 +3011,38 @@ window.Workbench = (() => {
     if (mode === 'professional') window.DesktopWorkbench?.acceptWorkflow(value);
     window.AnalysisInput?.open(['submitted', 'working'].includes(value.status.state) ? 'progress' : 'report');
   }
+  async function draftExpertFollowup(value, question, reportVisible) {
+    const scope = AnalysisMode.capture(), epoch = selectionEpoch;
+    const cid = taskBrief(value).conversation_id;
+    const current = () => AnalysisMode.current(scope) && epoch === selectionEpoch && displayed?.id === value.id &&
+      selected === cid && document.body.dataset.view === 'analysis' && reportVisible();
+    const blocked = () => $('task-form').inert || window.DesktopInteractions?.draftBlocked() || pendingSubmissions.has(scope.mode);
+    if (scope.mode !== 'standard' || !current() || blocked()) return '当前会话不可编辑，请打开原会话后重试。';
+    const session = await api(`conversations/${encodeURIComponent(cid)}?limit=1`, 'GET', undefined, AbortSignal.timeout(8000), scope);
+    if (!current()) return;
+    if (blocked()) return '当前会话正在处理，请稍后重试。';
+    if (session.task !== value.id || session.messages.at(-1)?.task !== value.id) return '这个会话已有后续轮次，请打开最新报告后继续核对。';
+    const last = session.messages.at(-1).prediction;
+    const input = window.AnalysisInput.currentPrediction();
+    if (input && (input.subject !== last.subject || input.prediction_id !== last.prediction_id)) {
+      return '当前草稿已换用其他预测。请核对后在输入框手动追问。';
+    }
+    const message = $('conversation-message');
+    const existing = message.value;
+    const next = existing.includes(question) ? existing : [existing, question].filter(part => part.trim()).join('\n\n');
+    if (next.length > message.maxLength) return '本轮问题已接近字数上限，请在输入框留出空间后重试。';
+    if (next !== existing) {
+      message.value = next;
+      message.dispatchEvent(new Event('input', {bubbles:true}));
+      saveDraft();
+    }
+    document.body.classList.add('report-dismissed');
+    inspector(false);
+    message.focus();
+    message.setSelectionRange(next.length, next.length);
+    notice(Date.parse(last.valid_until) <= Date.now()
+      ? '已准备核对草稿。原预测已过期，发送前请更新同标的预测。' : '已准备核对草稿，可编辑后发送。');
+  }
   function view(name) {
     const previous = document.body.dataset.view;
     if (previous === 'analysis' && name !== 'analysis') saveUI();
@@ -3274,7 +3306,7 @@ window.Workbench = (() => {
   });
   deleteTask.id = 'task-delete'; deleteTask.hidden = true;
   $('report-expand').before(deleteTask);
-  return {init, view, task, submitted: safe(submitted), newAnalysis, attachConversation, record, removedTask, sessions, identityChanged, saveIdentityState:persist, inspector, switchMode,
+  return {init, view, task, submitted: safe(submitted), newAnalysis, attachConversation, record, removedTask, sessions, identityChanged, saveIdentityState:persist, inspector, switchMode, draftExpertFollowup,
     revision, receiveLateTask, result: () => displayed, resultMode: () => displayed && taskMode(displayed)};
 })();
 
@@ -7076,19 +7108,25 @@ window.ComposerControls = (() => {
   const cancel=$('task-cancel');cancel.innerHTML=icon('stop');cancel.className='composer-tool';cancel.setAttribute('aria-label','停止任务');cancel.title='停止任务';
   $('analysis-session-label').hidden=true;
   left.append(plus,permission,expertButton);right.append(options,voice,cancel,send);toolbar.prepend(left);toolbar.append(right);
-  let active=null,trigger=null,flushEffort=null,paintPriority=null;
+  let active=null,trigger=null,flushEffort=null,paintPriority=null,refreshExpertPreparation=null;
   let prioritySupported=false, priorityChoice=null;
   const general={id:'general',name:'通用分析',group:'综合研究',description:'沿用标准预测解读、依据与风险提示',tags:['预测解读','风险提示']};
   let experts=[general];
   let marketSelection;
-  const marketSelected=()=>marketSelection && AnalysisMode.current(marketSelection) &&
-    (!marketSelection.cid || marketSelection.cid===$('conversation-id').value);
+  const marketTicker = () => {
+    const subject = window.AnalysisInput?.currentPrediction()?.subject;
+    return typeof subject === 'string' && /^(?:(?:sh|sz)[0-9]{6}|[0-9]{6}\.(?:sh|sz))$/i.test(subject)
+      ? subject.toUpperCase() : '';
+  };
+  const marketSelected = () => Boolean(marketSelection && AnalysisMode.current(marketSelection) &&
+    marketSelection.cid === $('conversation-id').value && marketSelection.expert === currentExpert().id &&
+    marketSelection.ticker === marketTicker());
   const panel=document.createElement('div');panel.className='composer-popover';panel.hidden=true;panel.id='composer-popover';panel.setAttribute('role','dialog');dock.append(panel);
   const desktop=matchMedia('(min-width: 761px)');
   const useCategories=()=>desktop.matches&&!dock.classList.contains('desktop-canvas-composer');
   const levels=['light','medium','high','extreme','ultra'],labels=['轻度','中','高','极高','Ultra'];
   const effective=()=>$('task-effort').value||settings?.default_reasoning_effort||'high';
-  function close(focus=false){flushEffort?.();flushEffort=paintPriority=null;panel.hidden=true;trigger?.setAttribute('aria-expanded','false');if(focus)trigger?.focus();active=null;}
+  function close(focus=false){flushEffort?.();flushEffort=paintPriority=refreshExpertPreparation=null;panel.hidden=true;trigger?.setAttribute('aria-expanded','false');if(focus)trigger?.focus();active=null;}
   function row(label,callback,selected=false,host=panel){const b=document.createElement('button');b.type='button';b.className='composer-menu-row';b.textContent=label;b.onclick=callback;if(selected){b.classList.add('selected');b.setAttribute('aria-current','true');}host.append(b);return b;}
   function title(text){const h=document.createElement('h3');h.textContent=text;panel.append(h);panel.setAttribute('aria-label',text);}
   function note(text){const p=document.createElement('p');p.className='hint';p.textContent=text;panel.append(p);}
@@ -7100,6 +7138,10 @@ window.ComposerControls = (() => {
     close();
     showView('settings');
     showPanel(tab);
+  }
+  function openKnowledgeQuery() {
+    close(); AnalysisInput.open('input');
+    const query = $('task-knowledge-query'); query.closest('details').open = true; query.focus();
   }
   function modelChoices(host,actions=host,select=pickModel) {
     const enabled=profiles.filter(profile=>profile.enabled);
@@ -7117,14 +7159,65 @@ window.ComposerControls = (() => {
   function currentExpert() {
     return experts.find(expert=>expert.id===$('task-expert').value) || experts[0];
   }
+  function expertRuntime() {
+    if (consoleConfigState !== 'ready') return {reason:'工具配置暂不可确认，请稍后重新打开。'};
+    if (settings?.agents?.main?.endpoint_id) return {reason:'当前使用外部主 Agent。请配置本机主 Agent，或切回通用分析。'};
+    const model = profiles.find(item => item.enabled && item.id === AnalysisMode.model());
+    if (!model) return {reason:'当前没有可用模型，请先选择模型。'};
+    if (model.provider === 'mock') return {reason:'Mock 模型仅模拟分析，无法按需调用工具。'};
+    if (model.has_secret === false) return {reason:'当前模型缺少 API 密钥，请到模型服务检查配置。'};
+    if (!model.workflow_capabilities?.includes('tool_calls')) return {reason:'当前模型未声明工具调用能力，将使用已有资料。'};
+    return {model, toolCount: new Set(AnalysisMode.tools()).size};
+  }
   function selectExpert(id) {
     const expert = experts.find(item => item.id === id);
     if (!expert || AnalysisMode.active() !== 'standard' || $('task-form').inert) return false;
+    if (expert.id !== currentExpert().id) marketSelection = null;
     $('task-expert').value = id;
-    if (!expert.market) marketSelection = null;
     draftWrite(draftSnapshot());
     update();
     return true;
+  }
+  function expertPreparation(host, expert) {
+    const details = text(host, 'details', '', 'expert-preparation input-editor');
+    text(details, 'summary', '本轮准备');
+    if (expert.required) text(details, 'p', `需要的资料 · ${expert.required}`, 'hint');
+    if (expert.output) text(details, 'p', `预期产物 · ${expert.output}`, 'hint');
+    const runtime = text(details, 'p', '', 'hint'); runtime.dataset.expertRuntime = ''; runtime.role = 'status';
+    const knowledge = text(details, 'p', '', 'hint'); knowledge.dataset.expertKnowledge = '';
+    const market = expert.market ? text(details, 'label', '', 'check') : null;
+    const field = market && document.createElement('input');
+    const caption = market && document.createElement('span');
+    if (market) {
+      field.type = 'checkbox'; field.dataset.expertMarket = '';
+      market.append(field, caption);
+      field.onchange = () => {
+        const ticker = marketTicker();
+        marketSelection = field.checked && ticker && expertRuntime().model ?
+          {...AnalysisMode.capture(), cid:$('conversation-id').value, expert:expert.id, ticker} : null;
+        refreshExpertPreparation?.();
+      };
+    }
+    row('填写分析资料', () => {
+      close(); AnalysisInput.open('input'); $('analysis-tab-input').focus();
+    }, false, details);
+    row('配置本轮知识检索', openKnowledgeQuery, false, details);
+    refreshExpertPreparation = () => {
+      if (!details.isConnected) return;
+      const state = expertRuntime();
+      const label = state.reason || `${state.model.name} 声明支持工具调用 · ${state.toolCount ? `${Math.min(state.toolCount, 12)} 项只读上下文工具可供补查` : '本轮无可用只读上下文工具'}`;
+      if (runtime.textContent !== label) runtime.textContent = label;
+      const query = $('task-knowledge-query').value.trim();
+      knowledge.textContent = !query ? '本轮未设置知识检索。' : $('task-knowledge-consent').checked
+        ? '已勾选允许将本轮获准检索的资料送入模型。' : '已设置检索问题，尚未允许将资料送入模型。';
+      if (market) {
+        const ticker = marketTicker();
+        field.disabled = !ticker || !state.model;
+        field.checked = !field.disabled && marketSelected();
+        caption.textContent = ticker ? `允许本轮按需查询 ${ticker} 的沪深日线` : '填写受支持的沪深代码后可授权日线查询';
+      }
+    };
+    refreshExpertPreparation();
   }
   function expertChoices(host) {
     const selected = currentExpert();
@@ -7133,8 +7226,9 @@ window.ComposerControls = (() => {
     if(stale)text(host,'p','草稿中的专家当前不可用，请重新选择。','hint');
     const search=document.createElement('input');
     search.type='search';search.placeholder='搜索专家';search.setAttribute('aria-label','搜索专家');
+    host.append(search);
+    if (!stale && selected.id !== 'general') expertPreparation(host, selected);
     const list=text(host,'div','','composer-expert-list');
-    host.insertBefore(search,list);
     function filter() {
       const groups=new Map();
       list.replaceChildren();
@@ -7155,12 +7249,6 @@ window.ComposerControls = (() => {
       if(!groups.size)text(list,'p','没有匹配的专家。','hint');
     }
     search.oninput=filter;filter();
-    if(!stale && selected.market) {
-      const label=text(host,'label','','check');
-      const field=document.createElement('input');field.type='checkbox';field.checked=Boolean(marketSelected());
-      field.onchange=()=>{marketSelection=field.checked?{...AnalysisMode.capture(),cid:$('conversation-id').value}:null;};
-      label.append(field,document.createTextNode('允许本轮按需查询沪深日线'));
-    }
     row('安装或管理专家',()=>{
       close();window.ConsoleNavigation.navigate('settings',{panel:'experts',focus:true});
     },false,host);
@@ -7171,10 +7259,7 @@ window.ComposerControls = (() => {
     search.type='search';search.placeholder='搜索连接器';search.setAttribute('aria-label',search.placeholder);
     const list=document.createElement('div');list.className='composer-connector-list';
     const entries=[
-      ['知识库',$('task-knowledge-query').value.trim()?window.KnowledgeUI.taskLibraryName():'本轮未启用',()=>{
-        close();AnalysisInput.open('input');
-        const query=$('task-knowledge-query');query.closest('details').open=true;query.focus();
-      }],
+      ['知识库',$('task-knowledge-query').value.trim()?window.KnowledgeUI.taskLibraryName():'本轮未启用',openKnowledgeQuery],
       ['邮件投递',$('task-notify').checked?'本轮启用':'本轮关闭',()=>{
         close();
         if(window.MailRecipients)window.MailRecipients.open();
@@ -7467,6 +7552,8 @@ window.ComposerControls = (() => {
   const stopSpeech=speechInput(voice,message,()=>{const scope=AnalysisMode.capture();return ()=>AnalysisMode.current(scope);},error=>notice(error,true));
   $('task-form').addEventListener('submit',stopSpeech,true);
   function update(){
+    if (marketSelection && !marketSelected()) marketSelection = null;
+    refreshExpertPreparation?.();
     plus.innerHTML=icon('plus');plus.title=$('analysis-data-status').textContent;
     permission.querySelector('span').textContent=$('task-notify').checked?'授权邮件':'仅分析';
     const expert=currentExpert();
@@ -7502,9 +7589,9 @@ window.ComposerControls = (() => {
       const id=$('task-expert').value;
       if(AnalysisMode.active()!=='standard'||!id||id==='general')return;
       request.expert_id=id;
-      if(currentExpert().market&&marketSelected())request.expert_market=true;
+      if(currentExpert().market&&marketSelected()&&expertRuntime().model)request.expert_market=true;
     },
-    consumeExpertMarket(){marketSelection=null;},
+    consumeExpertMarket(){marketSelection=null;refreshExpertPreparation?.();},
     prioritySelection, prioritySupported:()=>prioritySupported,setPrioritySupport:supported=>{prioritySupported=supported;},
     consumePriority(choice){if(choice&&choice===priorityChoice){priorityChoice=null;update();}}};
 })();
@@ -15566,6 +15653,7 @@ window.DesktopReport = (() => {
   const focusAttributes = new Map();
   let task = null, tools = null, header = null, pane = 'progress', overview = false;
   let source = null, selected = [], originRecord = null, overridesExpand = false, officeInert = null;
+  let followupRun = null;
   const analysis = () => ['failed', 'canceled'].includes(task?.status.state) ? null : task?.artifacts?.[0]?.parts?.[0]?.data?.analysis;
   const result = () => task?.artifacts?.[0]?.parts?.[0]?.data;
   const factId = ref => String(ref).replace(/^fact:/, '');
@@ -15742,6 +15830,7 @@ window.DesktopReport = (() => {
   function render(value) {
     const changed = task?.id !== value.id;
     if (changed) { setReading(false); overview = false; }
+    if (followupRun?.taskId !== value.id) followupRun = null;
     restoreOriginal(); task = value;
     ensureTools();
     const readingTools = desktop.matches && Boolean(analysis());
@@ -15793,6 +15882,38 @@ window.DesktopReport = (() => {
   }, true);
   desktop.addEventListener('change', install);
   install();
+  function expertFollowup(section, taskValue, checks) {
+    const id = taskValue.id;
+    const question = ['请继续核对上一轮报告中的待办事项。逐项说明现有证据能确认什么，还需要补充哪些资料。',
+      ...checks.flatMap(([title, items]) => [`【${title}】`, ...items.map(item => `- ${item}`)])].join('\n');
+    const feedback = text(section, 'p', '', 'hint'); feedback.role = 'status';
+    const reportVisible = () => currentTask === id && !$('report-inspector').hidden && !$('analysis-pane-report').hidden;
+    const followup = button('继续核对', async () => {
+      if (followupRun?.taskId === id && followupRun.pending) return;
+      const run = {taskId:id, pending:true, message:'正在确认会话的最新报告…', paint};
+      followupRun = run;
+      paint(run);
+      try {
+        run.message = await window.Workbench.draftExpertFollowup(taskValue, question, reportVisible) || '';
+      } catch (error) {
+        run.message = [403, 404].includes(error.status)
+          ? '原会话已删除或当前无权访问。' : '无法确认会话，请重试。' + error.message;
+      } finally {
+        run.pending = false;
+        if (followupRun === run) run.paint(run);
+      }
+    }, 'btn tiny');
+    function paint(run) {
+      feedback.textContent = run.message;
+      followup.setAttribute('aria-disabled', String(run.pending));
+    }
+    feedback.before(followup);
+    if (followupRun?.taskId === id) {
+      // A terminal task refresh may replace the report while the session check is pending.
+      followupRun.paint = paint;
+      paint(followupRun);
+    }
+  }
   function expert(host, data, taskValue) {
     if (!data.expert) return;
     const {id,name,version}=data.expert, review=data.expert_review;
@@ -15865,11 +15986,14 @@ window.DesktopReport = (() => {
         for (const ref of item.evidence_ids) linkFinding(refs, ref);
       }
     }
-    for (const [title,items] of [['尚缺资料',review.missing_inputs],['验证条件',review.verification]]) {
-      if (!items.length) continue;
+    const checks = [['尚缺资料',review.missing_inputs],['验证条件',review.verification]].filter(([,items]) => items.length);
+    for (const [title,items] of checks) {
       text(section,'h4',title);
       const list=text(section,'ul','');
       for (const item of items) text(list,'li',item);
+    }
+    if (checks.length && taskMode(taskValue) === 'standard' && taskValue.status.state === 'completed' && taskBrief(taskValue).conversation_id) {
+      expertFollowup(section, taskValue, checks);
     }
   }
   return {
@@ -15882,7 +16006,7 @@ window.DesktopReport = (() => {
     },
     panel(value) { pane = value; if (value !== 'report') setReading(false); syncExpand(); },
     visibility(open) { if (!open) setReading(false); else syncExpand(); },
-    clear() { setReading(false); restoreOriginal(); task = null; overview = false; document.body.classList.remove('desktop-report-overview'); if (tools) tools.hidden = true; syncExpand(); }
+    clear() { setReading(false); restoreOriginal(); task = followupRun = null; overview = false; document.body.classList.remove('desktop-report-overview'); if (tools) tools.hidden = true; syncExpand(); }
   };
 })();
 
@@ -18515,7 +18639,8 @@ window.ConsoleGuide = (() => {
     const current = AnalysisMode.active() === 'standard';
     const cid = AnalysisMode.read('position', 'standard')?.conversation;
     const draft = current ? draftSnapshot() : AnalysisMode.read(draftKey(cid || ''), 'standard');
-    return Boolean(draft?.form?.['p-subject'] || draft?.message || draft?.constraints || draft?.facts?.length || draft?.numeric);
+    return Boolean(draft?.form?.['p-subject'] || draft?.message || draft?.constraints || draft?.facts?.length || draft?.numeric ||
+      draft?.knowledge?.knowledge_query || draft?.expert && draft.expert !== 'general');
   }
   function render() {
     if (!guideVisible()) return;
@@ -18527,6 +18652,8 @@ window.ConsoleGuide = (() => {
     if (status === 'ready') {
       message = !selected ? '尚未选择普通模式的模型。可配置默认模型或使用离线示例。' :
         !selected.enabled ? selected.name + ' 已停用，请选用启用的模型。' :
+        selected.provider === 'mock' ? 'Mock 离线示例 · ' + selected.name + '。可用合成资料验证流程。' :
+        !selected.has_secret ? selected.name + ' 缺少 API 密钥，请在模型服务补齐。' :
         !modelConfigured(selected) ? selected.name + ' 缺少价格配置，请在模型服务补齐。' :
         '模型配置齐备 · ' + selected.name + '。外部连接结果以「测试连接」为准。';
     }
@@ -18595,7 +18722,43 @@ window.ConsoleGuide = (() => {
     window.ConsoleNavigation.navigate('overview', {panel: id});
     chapters.get(active)?.querySelector('h2').focus({preventScroll: true});
   }
+  function installSearch() {
+    const form = $('guide-search'), query = $('guide-query'), results = $('guide-search-results');
+    const status = $('guide-search-status'), list = $('guide-search-links');
+    const normalize = value => value.normalize('NFKC').toLowerCase();
+    const index = [...chapters].map(([id, article]) => {
+      const title = article.querySelector('h2').textContent;
+      const heading = normalize([title, article.dataset.guideKeywords || ''].join(' '));
+      return {id, title, heading, body: heading + ' ' + normalize(article.textContent)};
+    });
+    function search() {
+      const terms = normalize(query.value).trim().split(/\s+/).filter(Boolean);
+      results.hidden = !terms.length;
+      list.replaceChildren();
+      if (!terms.length) { status.textContent = ''; return; }
+      const titleMatches = item => terms.every(term => item.heading.includes(term));
+      const matches = index.filter(item => terms.every(term => item.body.includes(term)))
+        .sort((first, second) => Number(titleMatches(second)) - Number(titleMatches(first)));
+      status.textContent = matches.length ? `找到 ${matches.length} 个章节` : '没有匹配的章节，可换用更简短的关键词。';
+      for (const {id, title} of matches) {
+        const link = text(list, 'a', title, 'btn tiny');
+        link.href = id === 'start' ? '#overview' : '#overview/' + id;
+        link.dataset.guideTopic = id;
+      }
+    }
+    const clear = () => { query.value = ''; search(); };
+    query.oninput = search;
+    query.onkeydown = event => {
+      if (event.key === 'Escape' && query.value) { event.preventDefault(); event.stopPropagation(); clear(); }
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      list.querySelector('a')?.click();
+    };
+    return clear;
+  }
   if (root) {
+    const clearSearch = installSearch();
     for (const group of root.querySelectorAll('[data-guide-group]')) {
       const options = document.createElement('optgroup');
       options.label = group.dataset.guideGroup;
@@ -18608,6 +18771,7 @@ window.ConsoleGuide = (() => {
       if (link && !event.button && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         choose(link.dataset.guideTopic);
+        if (link.closest('#guide-search-results')) clearSearch();
       }
       const button = event.target.closest('[data-guide-route]');
       if (!button) return;
@@ -18635,7 +18799,8 @@ window.ConsoleGuide = (() => {
     }
   };
   $('guide-model').onclick = () => {
-    const profile = model(), anyReady = configuration.data?.models.some(item => item.enabled && modelConfigured(item));
+    const profile = model(), anyReady = configuration.data?.models.some(item => item.enabled && modelConfigured(item) &&
+      (item.provider === 'mock' || item.has_secret));
     route('settings', !profile && anyReady ? 'settings' : 'models');
   };
   $('guide-recent').onclick = () => {

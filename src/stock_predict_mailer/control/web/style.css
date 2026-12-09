@@ -201,6 +201,8 @@ button { font: inherit; }
 .guide-start { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
 .guide-start h1 { margin-bottom:6px; }
 .guide-start p { color:var(--ink-2); }
+#guide-search > .field { max-width:48rem; }
+#guide-search-links a { text-decoration:none; }
 .guide-layout { display:grid; grid-template-columns:minmax(168px, 220px) minmax(0,1fr); align-items:start; gap:22px; }
 .guide-index { display:grid; gap:16px; position:sticky; top:16px; }
 .guide-index p { color:var(--ink-3); font-size:12px; margin:0 0 5px; }

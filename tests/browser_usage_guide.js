@@ -44,6 +44,34 @@
     assert(location.hash === '#overview' && document.activeElement === $('guide-heading'), 'Avatar menu did not open and focus the guide');
     await wait(() => !$('guide-readiness').textContent.includes('正在读取'), 'Model readiness');
     assert(visible(chapter('start')) && chapter('start').textContent.includes('发送消息'), 'First-run instructions unavailable');
+    const query = $('guide-query');
+    set(query, 'ＱＡ无匹配章节');
+    assert($('guide-search-status').textContent.includes('没有匹配'), 'Lookup empty state missing');
+    set(query, '模型密钥');
+    assert($('guide-search-links').firstElementChild.textContent === '设置与个人资料', 'Lookup did not prioritize the model settings alias');
+    set(query, '本轮准备 继续核对');
+    assert($('guide-search-links').firstElementChild.textContent === '专家模式', 'Lookup did not resolve multi-word query');
+    $('guide-search').requestSubmit();
+    assert(location.hash === '#overview/experts' && document.activeElement === $('guide-experts-title'), 'Lookup did not focus the expert chapter');
+    assert($('guide-search-results').hidden && chapter('experts').textContent.includes('尚缺资料'), 'Expert guide content or lookup reset missing');
+    press(chapter('experts'), '打开专家目录');
+    await wait(() => location.hash === '#settings/experts' && visible($('expert-search')), 'Expert directory shortcut');
+    history.back();
+    await wait(() => location.hash === '#overview/experts' && visible(chapter('experts')), 'Expert chapter back navigation');
+    topic('start');
+    const originalSettings = await api('settings');
+    const selected = AnalysisMode.read('model', 'standard') || 'synthetic-model-no-key';
+    window.fetch = (url, options) => {
+      if (url === '/api/settings') return Promise.resolve(Response.json({...originalSettings,
+        agents:{...originalSettings.agents,main:{...originalSettings.agents.main,model_id:selected}}}));
+      if (url === '/api/models') return Promise.resolve(Response.json([{id:selected,name:'验收模型',enabled:true,
+        provider:'openai_compatible',has_secret:false,input_usd_per_million:1,output_usd_per_million:1}]));
+      return originalFetch(url, options);
+    };
+    await ConsoleGuide.load();
+    assert($('guide-readiness').textContent.includes('缺少 API 密钥'), 'Incomplete model was presented as ready');
+    window.fetch = originalFetch;
+    stages.push('guide-search-expert-destination-and-missing-model-key');
     window.fetch = (url, options) => url === '/api/settings'
       ? Promise.resolve(Response.json({error: {message: '合成配置读取失败'}}, {status: 503})) : originalFetch(url, options);
     await ConsoleGuide.load();

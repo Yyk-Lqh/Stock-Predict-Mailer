@@ -386,6 +386,38 @@ window.Workbench = (() => {
     if (mode === 'professional') window.DesktopWorkbench?.acceptWorkflow(value);
     window.AnalysisInput?.open(['submitted', 'working'].includes(value.status.state) ? 'progress' : 'report');
   }
+  async function draftExpertFollowup(value, question, reportVisible) {
+    const scope = AnalysisMode.capture(), epoch = selectionEpoch;
+    const cid = taskBrief(value).conversation_id;
+    const current = () => AnalysisMode.current(scope) && epoch === selectionEpoch && displayed?.id === value.id &&
+      selected === cid && document.body.dataset.view === 'analysis' && reportVisible();
+    const blocked = () => $('task-form').inert || window.DesktopInteractions?.draftBlocked() || pendingSubmissions.has(scope.mode);
+    if (scope.mode !== 'standard' || !current() || blocked()) return '当前会话不可编辑，请打开原会话后重试。';
+    const session = await api(`conversations/${encodeURIComponent(cid)}?limit=1`, 'GET', undefined, AbortSignal.timeout(8000), scope);
+    if (!current()) return;
+    if (blocked()) return '当前会话正在处理，请稍后重试。';
+    if (session.task !== value.id || session.messages.at(-1)?.task !== value.id) return '这个会话已有后续轮次，请打开最新报告后继续核对。';
+    const last = session.messages.at(-1).prediction;
+    const input = window.AnalysisInput.currentPrediction();
+    if (input && (input.subject !== last.subject || input.prediction_id !== last.prediction_id)) {
+      return '当前草稿已换用其他预测。请核对后在输入框手动追问。';
+    }
+    const message = $('conversation-message');
+    const existing = message.value;
+    const next = existing.includes(question) ? existing : [existing, question].filter(part => part.trim()).join('\n\n');
+    if (next.length > message.maxLength) return '本轮问题已接近字数上限，请在输入框留出空间后重试。';
+    if (next !== existing) {
+      message.value = next;
+      message.dispatchEvent(new Event('input', {bubbles:true}));
+      saveDraft();
+    }
+    document.body.classList.add('report-dismissed');
+    inspector(false);
+    message.focus();
+    message.setSelectionRange(next.length, next.length);
+    notice(Date.parse(last.valid_until) <= Date.now()
+      ? '已准备核对草稿。原预测已过期，发送前请更新同标的预测。' : '已准备核对草稿，可编辑后发送。');
+  }
   function view(name) {
     const previous = document.body.dataset.view;
     if (previous === 'analysis' && name !== 'analysis') saveUI();
@@ -649,6 +681,6 @@ window.Workbench = (() => {
   });
   deleteTask.id = 'task-delete'; deleteTask.hidden = true;
   $('report-expand').before(deleteTask);
-  return {init, view, task, submitted: safe(submitted), newAnalysis, attachConversation, record, removedTask, sessions, identityChanged, saveIdentityState:persist, inspector, switchMode,
+  return {init, view, task, submitted: safe(submitted), newAnalysis, attachConversation, record, removedTask, sessions, identityChanged, saveIdentityState:persist, inspector, switchMode, draftExpertFollowup,
     revision, receiveLateTask, result: () => displayed, resultMode: () => displayed && taskMode(displayed)};
 })();

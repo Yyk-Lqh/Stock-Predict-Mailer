@@ -168,6 +168,13 @@
       <div><h1 id="guide-heading" tabindex="-1">使用指引</h1><p>第一次使用可先跑合成示例。准备好自己的预测后，进入普通模式提问，或在专业模式中搭建可复用的流程。</p></div>
       <a class="btn" href="#overview/help" data-guide-topic="help">查看常见问题</a>
     </header>
+    <form id="guide-search" class="stack mb-14" role="search" aria-label="查找使用指引">
+      <label class="field"><span>查找指引</span><input id="guide-query" type="search" maxlength="100" placeholder="例如：专家、报告依据、模型密钥" aria-controls="guide-search-results"></label>
+      <div id="guide-search-results" hidden>
+        <p id="guide-search-status" class="hint" role="status"></p>
+        <nav id="guide-search-links" class="actions" aria-label="匹配的指引章节"></nav>
+      </div>
+    </form>
     <label class="field guide-mobile-index"><span>选择指引章节</span><select id="guide-topic"></select></label>
     <div class="guide-layout">
       <nav class="guide-index" aria-label="使用指引章节">

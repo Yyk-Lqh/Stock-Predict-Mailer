@@ -107,7 +107,43 @@ window.ConsoleGuide = (() => {
     window.ConsoleNavigation.navigate('overview', {panel: id});
     chapters.get(active)?.querySelector('h2').focus({preventScroll: true});
   }
+  function installSearch() {
+    const form = $('guide-search'), query = $('guide-query'), results = $('guide-search-results');
+    const status = $('guide-search-status'), list = $('guide-search-links');
+    const normalize = value => value.normalize('NFKC').toLowerCase();
+    const index = [...chapters].map(([id, article]) => {
+      const title = article.querySelector('h2').textContent;
+      const heading = normalize([title, article.dataset.guideKeywords || ''].join(' '));
+      return {id, title, heading, body: heading + ' ' + normalize(article.textContent)};
+    });
+    function search() {
+      const terms = normalize(query.value).trim().split(/\s+/).filter(Boolean);
+      results.hidden = !terms.length;
+      list.replaceChildren();
+      if (!terms.length) { status.textContent = ''; return; }
+      const titleMatches = item => terms.every(term => item.heading.includes(term));
+      const matches = index.filter(item => terms.every(term => item.body.includes(term)))
+        .sort((first, second) => Number(titleMatches(second)) - Number(titleMatches(first)));
+      status.textContent = matches.length ? `找到 ${matches.length} 个章节` : '没有匹配的章节，可换用更简短的关键词。';
+      for (const {id, title} of matches) {
+        const link = text(list, 'a', title, 'btn tiny');
+        link.href = id === 'start' ? '#overview' : '#overview/' + id;
+        link.dataset.guideTopic = id;
+      }
+    }
+    const clear = () => { query.value = ''; search(); };
+    query.oninput = search;
+    query.onkeydown = event => {
+      if (event.key === 'Escape' && query.value) { event.preventDefault(); event.stopPropagation(); clear(); }
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      list.querySelector('a')?.click();
+    };
+    return clear;
+  }
   if (root) {
+    const clearSearch = installSearch();
     for (const group of root.querySelectorAll('[data-guide-group]')) {
       const options = document.createElement('optgroup');
       options.label = group.dataset.guideGroup;
@@ -120,6 +156,7 @@ window.ConsoleGuide = (() => {
       if (link && !event.button && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         choose(link.dataset.guideTopic);
+        if (link.closest('#guide-search-results')) clearSearch();
       }
       const button = event.target.closest('[data-guide-route]');
       if (!button) return;

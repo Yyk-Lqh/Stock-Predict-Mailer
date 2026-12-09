@@ -18639,7 +18639,8 @@ window.ConsoleGuide = (() => {
     const current = AnalysisMode.active() === 'standard';
     const cid = AnalysisMode.read('position', 'standard')?.conversation;
     const draft = current ? draftSnapshot() : AnalysisMode.read(draftKey(cid || ''), 'standard');
-    return Boolean(draft?.form?.['p-subject'] || draft?.message || draft?.constraints || draft?.facts?.length || draft?.numeric);
+    return Boolean(draft?.form?.['p-subject'] || draft?.message || draft?.constraints || draft?.facts?.length || draft?.numeric ||
+      draft?.knowledge?.knowledge_query || draft?.expert && draft.expert !== 'general');
   }
   function render() {
     if (!guideVisible()) return;
@@ -18651,6 +18652,8 @@ window.ConsoleGuide = (() => {
     if (status === 'ready') {
       message = !selected ? '尚未选择普通模式的模型。可配置默认模型或使用离线示例。' :
         !selected.enabled ? selected.name + ' 已停用，请选用启用的模型。' :
+        selected.provider === 'mock' ? 'Mock 离线示例 · ' + selected.name + '。可用合成资料验证流程。' :
+        !selected.has_secret ? selected.name + ' 缺少 API 密钥，请在模型服务补齐。' :
         !modelConfigured(selected) ? selected.name + ' 缺少价格配置，请在模型服务补齐。' :
         '模型配置齐备 · ' + selected.name + '。外部连接结果以「测试连接」为准。';
     }
@@ -18796,7 +18799,8 @@ window.ConsoleGuide = (() => {
     }
   };
   $('guide-model').onclick = () => {
-    const profile = model(), anyReady = configuration.data?.models.some(item => item.enabled && modelConfigured(item));
+    const profile = model(), anyReady = configuration.data?.models.some(item => item.enabled && modelConfigured(item) &&
+      (item.provider === 'mock' || item.has_secret));
     route('settings', !profile && anyReady ? 'settings' : 'models');
   };
   $('guide-recent').onclick = () => {

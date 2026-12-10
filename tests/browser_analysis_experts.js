@@ -41,8 +41,10 @@
     const settings = await api('settings');
     await api('settings', 'PUT', {...settings, default_model_id: model.id});
     await refresh();
+    let earningsVersion;
     const installCatalog = async () => {
       const data = await api('memory/experts');
+      earningsVersion = data.catalog.find(expert => expert.id === 'earnings')?.version;
       for (const entry of data.catalog.filter(expert=>expert.id!=='general'))
         await api('memory/experts/'+entry.id, 'PUT');
       await ExpertSettings.refresh();
@@ -74,13 +76,16 @@
     await wait(() => Workbench.result()?.status.state === 'completed', 'Expert analysis did not complete');
     const task = Workbench.result();
     const expert = task.metadata.request.expert;
-    assert(expert.id === 'earnings' && expert.version === '2', 'Task snapshot did not record the expert');
+    assert(earningsVersion && expert.id === 'earnings' && expert.version === earningsVersion,
+      'Task snapshot did not record the catalog expert version');
     const report = task.artifacts[0].parts[0].data.analysis;
-    assert(report.expert.id === 'earnings' && report.expert_review.findings.length, 'Report has no expert review');
+    assert(report.expert.id === 'earnings' && report.expert.version === earningsVersion && report.expert_review.findings.length,
+      'Report has no expert review for the selected version');
     window.DesktopRecords.useRange('standard');
     window.DesktopRecords.openDetail(task);
     await wait(() => $('record-detail').checkVisibility(), 'Missing history view');
-    assert($('record-detail').textContent.includes('财报与盈利质量专家 · v2'), 'History did not display the expert version');
+    assert($('record-detail').textContent.includes(`财报与盈利质量专家 · v${earningsVersion}`),
+      'History did not display the expert version');
     await checkpoint('history');
     ConsoleNavigation.navigate('analysis', {analysisMode:'standard'});
     await Workbench.newAnalysis();

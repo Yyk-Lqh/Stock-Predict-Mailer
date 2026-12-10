@@ -13,7 +13,7 @@ import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from cryptography.fernet import InvalidToken
 
@@ -26,7 +26,7 @@ from ..plugins.errors import PluginError
 from ..private_knowledge.companies import preview_company_labels
 from ..private_knowledge.parsing import FORMATS as KNOWLEDGE_FORMATS
 from ..private_knowledge.sources import MAX_CONTENT, KnowledgeSources, segment_preview
-from . import account_profile
+from . import account_profile, analysis_tools, mcp_presets
 from .a2a import SESSION_COOKIE, A2AService, card
 from .analysis_experts import CATALOG as ANALYSIS_EXPERTS
 from .analysis_experts import installations as expert_installations
@@ -56,6 +56,8 @@ CONSOLE_ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/memory.js": ("memory.js", "text/javascript; charset=utf-8"),
+    "/tools-center.js": ("modules/tools-center.js", "text/javascript; charset=utf-8"),
+    "/tools.css": ("tools.css", "text/css; charset=utf-8"),
     "/knowledge-import.js": ("modules/knowledge-import.js", "text/javascript; charset=utf-8"),
     "/knowledge-company-preview.mjs": ("knowledge-company-preview.mjs", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -638,6 +640,16 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     if kind == "memory" and len(route) == 2 and route[0] == "experts" and method in ("PUT", "DELETE"):
                         self.output({"installed": expert_installations(store, owner, route[1], install=method == "PUT")})
                         return
+                    if kind == "memory" and route == ["tools"] and method == "GET":
+                        self.output(analysis_tools.catalog(store, owner))
+                        return
+                    if kind == "memory" and route == ["tools", "preview"] and method == "POST":
+                        require_mode(STANDARD, self.request_mode())
+                        self.output(analysis_tools.preview(store, owner, self.body()))
+                        return
+                    if kind == "memory" and len(route) == 2 and route[0] == "tools" and method in ("PUT", "DELETE"):
+                        self.output(analysis_tools.install(store, owner, unquote(route[1]), method == "PUT"))
+                        return
                     if kind == "memory" and route == ["profile"] and method in ("GET", "PUT"):
                         self.output(account_profile.profile(engine.memory, owner, self.body() if method == "PUT" else None))
                         return
@@ -818,7 +830,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         service = MailService(store.root, store.settings()["mail"])
                         self.output(service.resolve(mail["id"], body["delivered"]))
                     elif method == "GET" and len(parts) == 3:
-                        self.output(with_task_mode(store.task(parts[2])))
+                        self.output(analysis_tools.attach_activity(store, with_task_mode(store.task(parts[2]))))
                     elif method == "GET" and len(parts) == 4 and parts[3] == "events":
                         try:
                             after = int(parse_qs(urlsplit(self.path).query).get("after", ["0"])[0])
@@ -910,7 +922,10 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     self.output({"status": "deleted"})
                 elif method == "POST" and len(parts) == 4:
                     pid, action = parts[2:]
-                    if kind == "models" and action == "test":
+                    if kind == "mcp" and pid == "presets" and action == "local-finance":
+                        profile, created = mcp_presets.create_local_finance(store, self.body())
+                        self.output({"profile": profile, "created": created}, 201 if created else 200)
+                    elif kind == "models" and action == "test":
                         revision = store.get("models", pid).get("config_revision")
                         body = self.body() if self.headers.get("Content-Length") not in (None, "0") else {}
                         if set(body) - {"config_revision"} or body.get("config_revision", revision) != revision:
@@ -920,7 +935,16 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             raise ServiceError("CONFIG_CONFLICT", "测试期间模型配置已有更新，请刷新后重试")
                         self.output({**result, "config_revision": revision})
                     elif kind == "mcp" and action == "test":
-                        self.output(asyncio.run(engine.mcp.discover(pid)))
+                        profile = store.get("mcp", pid)
+                        try:
+                            result = asyncio.run(engine.mcp.discover(pid))
+                        except ServiceError as exc:
+                            if profile["enabled"]:
+                                analysis_tools.record_discovery(store, profile, error=exc.code)
+                            raise
+                        self.output({**result, "discovery_token": analysis_tools.record_discovery(store, profile, result)})
+                    elif kind == "mcp" and action == "tool-review":
+                        self.output(analysis_tools.review(store, pid, self.body()))
                     elif kind == "mcp" and action == "call":
                         body = self.body()
                         self.output(asyncio.run(engine.mcp.call(pid, body.get("tool"), body.get("arguments", {}))))

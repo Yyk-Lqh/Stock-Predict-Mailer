@@ -100,7 +100,11 @@ def start_agent_provider(server, port, prediction=False, *, expert=False):
                         *(item["id"] for item in data.get("tool_evidence", []) if item["status"] == "returned")]
             return json.dumps({"conclusion_codes": ["INSUFFICIENT"], "evidence_ids": selected,
                                "uncertainty_codes": ["MODEL_UNVERIFIED"], "delegate_roles": [], "expert_review": {
-                                   "findings": [{"kind": "inference", "text": "合成资料需核对现金流口径。", "evidence_ids": selected}],
+                                   "findings": [
+                                       {"kind": "inference", "text": "合成资料需核对现金流口径。", "evidence_ids": selected, "section": "drivers"},
+                                       {"kind": "scenario", "text": "以所示报告期为范围整理研究问题。", "evidence_ids": [], "section": "assessment"},
+                                       {"kind": "risk", "text": "材料齐备后才能校验现金流的持续性。", "evidence_ids": []},
+                                   ],
                                    "missing_inputs": ["经营现金流明细"], "verification": ["检查原文与回执"],
                                }})
 

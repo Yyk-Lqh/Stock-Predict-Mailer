@@ -108,6 +108,9 @@
     const toolId = analysis.expert_tools?.find(receipt => receipt.status === 'returned')?.id;
     assert(refs.includes(knowledgeId) && refs.includes(toolId), 'Native Mock did not return both sources');
     AnalysisInput.open('report');
+    const titles = () => [...$('report').querySelectorAll('.expert-report-topic')].map(node => node.textContent).join('|');
+    const expectedTopics = '研究问题|主张与原文证据|补充研判';
+    assert(titles() === expectedTopics, 'Findings do not follow the saved expert topic order');
     const openReference = ref => {
       const button = refButton(ref);
       assert(button, 'Report omitted reference ' + ref);
@@ -144,13 +147,17 @@
     await wait(() => $('record-detail').checkVisibility(), 'Task detail did not open');
     namedButton($('record-detail'), '查看报告与证据').click();
     await wait(() => $('report').checkVisibility() && refButton(toolId), 'History did not reopen the interactive report');
+    assert(titles() === expectedTopics, 'History did not restore the saved topics');
     goBack(openReference(toolId), toolId);
     checks.push('interactive-history-evidence');
 
     const older = structuredClone(analysis);
     older.expert_review.findings[0].evidence_ids.push('older:missing');
+    delete older.expert_review.sections;
+    for (const finding of older.expert_review.findings) delete finding.section;
     const host = document.createElement('div');
     DesktopReport.expert(host, older, task);
+    assert(!host.querySelector('.expert-report-topic'), 'A legacy report should retain its flat findings');
     assert(host.textContent.includes('older:missing（无可定位记录）'), 'Older unresolved citation lacks fallback text');
     assert(!namedButton(host, 'older:missing'), 'Older unresolved citation exposes an unusable action');
     checks.push('failed-handoff-and-older-report-fallback');

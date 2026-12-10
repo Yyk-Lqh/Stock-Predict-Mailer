@@ -224,6 +224,30 @@ window.DesktopRecords = (() => {
       if(current()){drawDetail(entry,message);if(append)detailHost.querySelector('.record-events')?.focus({preventScroll:true});schedule();}
     } finally {if(entry.loading===read){entry.loading=null;entry.read=null;}}
   }
+  const toolActivityLabels={pending:'等待调用',running:'已发起，等候回执',returned:'取得证据',empty:'无结果',
+    failed:'调用失败',before_dispatch_failed:'调用前失败',not_called:'未调用',unknown:'历史记录缺少调用回执',
+    canceled:'任务取消时未取得回执',interrupted:'任务结束时未取得回执'};
+  function drawToolActivity(task){
+    const chosen=task.metadata?.request?.tools;
+    if(!Array.isArray(chosen))return;
+    const activity=task.metadata.tool_activity;
+    const section=text(detailHost,'section','','mt-16');
+    section.setAttribute('aria-label','本轮工具');
+    text(section,'h3',`本轮工具（${chosen.length}）`);
+    if(!chosen.length){text(section,'p','本轮未选择工具。','hint');return;}
+    const list=text(section,'ul','','record-events');list.dataset.toolActivity='';
+    for(const tool of chosen){
+      const receipt=activity?.find(item=>item.binding===tool.id);
+      const row=text(list,'li','');row.dataset.binding=tool.id;
+      text(row,'strong',tool.name);
+      text(row,'span',tool.source,'hint');
+      text(row,'span',toolActivityLabels[receipt?.status]||'等待读取回执','tag');
+      const details=[receipt?.attempts!=null?`已发起 ${receipt.attempts} 次`:'',receipt?.code,
+        receipt?.result_source&&receipt.result_source!==tool.source?receipt.result_source:'',
+        receipt?.as_of,receipt?.synthetic===true?'合成数据':receipt?.synthetic===null?'合成状态未声明':'',tool.id];
+      text(row,'p',details.filter(Boolean).join(' · '),'hint');
+    }
+  }
   function drawDetail(entry,message=''){
     const task=entry.task, info=taskBrief(task), mode=entry.ctx.mode, state=task.status.state, workflow=task.metadata?.workflow, flow=workflow?.flow;
     const result=task.artifacts?.[0]?.parts?.[0]?.data;
@@ -241,7 +265,7 @@ window.DesktopRecords = (() => {
     if(task.metadata?.error){text(detailHost,'h3','失败原因');text(detailHost,'p',[task.metadata.error.code,task.metadata.error.message].filter(Boolean).join(' · '),'warn');}
     const operations=document.createElement('div');operations.className='actions mt-16';detailHost.append(operations);
     if(result?.analysis)operations.append(action('查看报告与证据',()=> {
-      if (mode === 'standard' && result.analysis.expert_review) return openRecord(task);
+      if (mode === 'standard' && (result.analysis.expert_review || result.analysis.tool_receipts)) return openRecord(task);
       return window.WorkflowChat?.showTaskReport(task.id,entry.ctx,()=>owns(entry)&&viewing());
     }));
     if(result?.knowledge) {
@@ -262,6 +286,7 @@ window.DesktopRecords = (() => {
     if(mode!=='legacy'&&['completed','failed','canceled'].includes(state))operations.append(action('删除记录',()=>mutate(entry,true)));
     const feedback=text(detailHost,'p',message,'hint');feedback.role='status';
     if(message.includes('失败'))operations.append(action('重新读取详情',()=>loadDetail(entry)));
+    drawToolActivity(task);
     const mail=entry.mail||info.mail;
     text(detailHost,'h3','邮件回执','mt-16');
     text(detailHost,'p',mail?[MAIL_STATE[mail.status]||mail.status,mail.id,mail.error?.message].filter(Boolean).join(' · '):info.notify?'当前没有投递回执。':'本轮未请求邮件。','hint');
@@ -275,7 +300,8 @@ window.DesktopRecords = (() => {
       const item=document.createElement('li');timeline.append(item);
       text(item,'time',shortTime(event.timestamp),'hint');
       text(item,'strong',event.label||event.step||event.kind);
-      if(event.status)text(item,'span',progressStates[event.status]||MAIL_STATE[event.status]||(event.status==='needs_input'?'等待用户处理':event.status),'tag');
+      if(event.status)text(item,'span',progressStates[event.status]||MAIL_STATE[event.status]||
+        toolActivityLabels[event.status]||(event.status==='needs_input'?'等待用户处理':event.status),'tag');
       const details=[event.code, ...(Array.isArray(event.summary)?event.summary:[]), event.duration_ms!=null?event.duration_ms+' ms':''].filter(Boolean);
       if(details.length)text(item,'p',details.join(' · '),'hint');
     }

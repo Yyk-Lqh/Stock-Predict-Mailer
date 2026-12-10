@@ -272,7 +272,7 @@ window.DesktopReport = (() => {
     const section=text(host,'section','','block expert-report');
     const destinations = new Map();
     let returnLink;
-    function linkFinding(row, ref) {
+    function linkFinding(row, ref, backLabel = '返回专家研判') {
       const name = factId(ref);
       const destination = destinations.get(ref);
       const isPrediction = ref === `prediction:${data.prediction?.prediction_id}`;
@@ -287,7 +287,7 @@ window.DesktopReport = (() => {
         if (!item?.isConnected) return;
         if (destination) destination.details.open = true;
         returnLink?.remove();
-        returnLink = button('返回专家研判', () => { returnLink.remove(); reveal(link); }, 'btn tiny');
+        returnLink = button(backLabel, () => { returnLink.remove(); reveal(link); }, 'btn tiny');
         item.append(returnLink);
         reveal(item);
       }, 'btn tiny desktop-summary-ref');
@@ -297,6 +297,24 @@ window.DesktopReport = (() => {
       row.append(link);
     }
     text(section,'h3',`分析专家：${name} · v${version}`);
+    const cited = new Set((review?.findings || []).flatMap(item => item.evidence_ids));
+    if (Array.isArray(data.tool_receipts)) {
+      const receiptList = text(section, 'details', '');
+      text(receiptList, 'summary', `本轮选择的工具（${data.tool_receipts.length}）`);
+      if (!data.tool_receipts.length) text(receiptList, 'p', '本轮未选择工具。', 'hint');
+      for (const item of data.tool_receipts) {
+        const status = {returned:'取得证据', empty:'无结果', failed:'失败', not_called:'未调用'}[item.status];
+        const reason = {EXPERT_TOOL_NOT_NEEDED:'专家使用已有资料', EXPERT_TOOL_LIMIT:'已达本轮补查上限或调用预算',
+          EXPERT_TOOL_UNAVAILABLE:'模型未启用工具调用', PERMISSION_DENIED:'工具权限已变更', MARKET_DISABLED:'工作区行情已停用'}[item.code];
+        const citation = item.status === 'returned' && item.id && review && (cited.has(item.id) ? '已被专家研判引用' : '专家研判未引用');
+        const input = item.input_evidence_id && data.expert_tools?.find(receipt => receipt.id === item.input_evidence_id);
+        const receipt = text(receiptList, 'div', '', 'source-excerpt');
+        text(receipt, 'p', [item.name, status, item.source, item.as_of, reason || item.code, citation, input && `使用本轮日线 · ${input.id}`,
+          item.synthetic === undefined ? '' : item.synthetic === null ? '来源未声明合成状态' :
+            item.synthetic ? '合成数据' : '来源声明数据'].filter(Boolean).join(' · '));
+        text(receipt, 'small', item.binding, 'hint');
+      }
+    }
     if(data.expert_tools?.length) {
       const details=text(section,'details','');
       text(details,'summary','本轮只读工具回执');
@@ -306,6 +324,7 @@ window.DesktopReport = (() => {
         text(receipt,'p',[`[${item.id}] ${item.tool}`,state,item.source,item.as_of,item.code,item.synthetic?'合成数据':'来源声明数据'].filter(Boolean).join(' · '));
         if (item.status === 'returned') {
           if (item.data) text(receipt,'pre',JSON.stringify(item.data,null,2));
+          if (item.input_evidence_id) linkFinding(receipt, item.input_evidence_id, '返回指标回执');
           destinations.set(item.id, {item: receipt, details, label: `工具回执 · ${item.tool}`});
         }
       }
@@ -314,7 +333,6 @@ window.DesktopReport = (() => {
       if (id!=='general') text(section,'p','本轮未生成通过校验的专家研判，请查看执行过程和限制。','hint');
       return;
     }
-    const cited = new Set(review.findings.flatMap(item => item.evidence_ids));
     const excerpts = data.knowledge_evidence?.results?.filter(item => cited.has(item.citation_id));
     if (excerpts?.length) {
       const details = text(section, 'details', '');

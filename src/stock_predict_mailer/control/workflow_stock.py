@@ -2,7 +2,7 @@
 import asyncio
 import math
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from time import monotonic
 
 from ..agent_service.analysis import identity
@@ -56,26 +56,35 @@ def definition():
             "start": "question", "fields": [], "inputs": {}}
 
 
-def daily_bars(root, symbol, timeout):
+def close_points(closes):
+    return [{"at": instant(day + "T15:00:00+08:00").isoformat(), "value": value} for day, value in closes]
+
+
+def daily_bars(root, symbol, timeout, *, as_of=None):
     _, _, enabled, raw = _settings(root)
     if not enabled:
         return {"status": "unavailable", "reason": "工作区已停用行情"}
     deadline = monotonic() + timeout
     now = datetime.now(SHANGHAI)
+    if as_of is not None:
+        now = min(now, as_of.astimezone(SHANGHAI))
+    capability = "bars" if as_of is not None else "candles"
+    last_closed = now.date() if now.hour >= 15 else now.date() - timedelta(days=1)
     for plugin_id in _sources(raw) or registry.DEFAULT_MARKET_SOURCES:
         remaining = deadline - monotonic()
         if remaining <= 0:
             break
         try:
             adapter = registry.resolve(plugin_id, "market_source")
-            if "candles" not in adapter.manifest.capabilities:
+            if capability not in adapter.manifest.capabilities:
                 continue
-            rows = adapter.candles(symbol, remaining)
+            # A later corporate action can change today's forward-adjusted history.
+            rows = (adapter.bars(symbol, last_closed - timedelta(days=59), last_closed, remaining)
+                    if capability == "bars" else adapter.candles(symbol, remaining))
             closes = {}
             for row in rows:
                 day, close = date.fromisoformat(row["at"]), row["close"]
-                complete = day < now.date() or day == now.date() and now.hour >= 15
-                if complete and type(close) in (float, int) and math.isfinite(close) and 0 < close <= 1e9:
+                if day <= last_closed and type(close) in (float, int) and math.isfinite(close) and 0 < close <= 1e9:
                     closes[day.isoformat()] = close
         except (PluginError, MarketError, OSError, ValueError, TypeError, KeyError):
             continue
@@ -86,7 +95,7 @@ def daily_bars(root, symbol, timeout):
     return {"status": "unavailable", "reason": "所配置的行情源未返回足够的日线"}
 
 
-async def execute(root, arguments, budget, key):
+async def execute(root, arguments, budget, key, *, on_dispatch=None, as_of=None):
     with budget.progress.tool(key, TOOL_NAME, tool=TOOL, transport="market"):
         try:
             validate_data(DEFINITION["parameters"], arguments)
@@ -97,8 +106,11 @@ async def execute(root, arguments, budget, key):
         ticker = arguments["symbol"].lower()
         symbol = re.sub(r"^([0-9]{6})\.(sh|sz)$", r"\2\1", ticker)
         timeout = min(TIMEOUT_SECONDS, max(0, budget.deadline - monotonic()))
+        if on_dispatch is not None:
+            on_dispatch()
         try:
-            result = await asyncio.to_thread(daily_bars, root, symbol, timeout)
+            clock = {"as_of": as_of} if as_of is not None else {}
+            result = await asyncio.to_thread(daily_bars, root, symbol, timeout, **clock)
         except ValueError:
             result = {"status": "unavailable", "reason": "工作区行情源配置无效"}
         budget.check()
@@ -109,7 +121,7 @@ async def execute(root, arguments, budget, key):
         if result["status"] == "ok" and arguments.get("chart"):
             title = f"{result['symbol']} · 日线收盘价"
             caption = f"历史收盘数据 · {result['source']} · 截至 {result['as_of']}"
-            points = [{"at": instant(at + "T15:00:00+08:00").isoformat(), "value": close} for at, close in result["closes"]]
+            points = close_points(result["closes"])
             chart = {"title": title, "caption": caption, "unit": "CNY",
                      "series": {"observed": {"source": result["source"], "points": points}}}
             budget.progress.emit("chart", step=key, label=title, caption=caption, svg=chart_svg(chart))

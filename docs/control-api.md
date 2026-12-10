@@ -100,9 +100,26 @@ input_usd_per_million/output_usd_per_million 仅真实服务必需（每百万 t
 
 name 必填；transport=streamable_http（默认）或 stdio；前者 url 必填且是 HTTPS/本机 HTTP，可写 auth_token；后者 command 必填，args 字符串数组，env 字符串映射（写入专用、加密），不执行 shell，stdio 子进程在会话退出/超时后由 SDK 回收。命令行参数不是凭据字段，不应放密钥。timeout_seconds 默认 15，范围 1..120。
 
-enabled 默认 true；allowed_tools 和 allowed_resources 默认空数组。effects 是工具名到 read/email/deny 的映射，未声明等价 deny。工具白名单和效果类型必须同时匹配；角色工具权限必须是服务授权的子集。主 Agent tools 使用 `<server_id>:<tool_name>`，当前仅主 Agent 调用 read 工具，固定传 `{"subject":预测对象}` 并要求返回现有 v1 上下文契约；不同参数/结果结构的服务需要薄适配器。子 Agent 当前只获得预测/校验事实，无工具、无密钥，也不能再委派。这是比配置最大深度更严格的叶子角色限制。
+`POST /api/mcp/presets/local-finance` 接受 `{"source":"demo"}` 或 `{"source":"file","path":"本机 JSON 文件绝对路径"}`，创建一个未授予工具权限的本地金融 stdio 配置。保存前会校验文件结构。响应包含 `profile` 和 `created`。同一来源已存在时返回原配置，各项授权和启用状态随该配置保留。工具发现仍使用 `POST /api/mcp/{id}/test`。
 
-普通分析与专业流程继承主 Agent 工具时，只使用启用服务中仍具只读授权的绑定。请求显式传入 `tools: []` 表示此次不调用继承工具。显式请求已停用、未授权或用途变更的工具会返回 `PERMISSION_DENIED`。预测上下文工具在发现后、实际调用前再次检查当前主 Agent 授权。工作流工具目录继续由 `GET /api/workflows/tools/mcp` 提供。
+enabled 默认 true；allowed_tools 和 allowed_resources 默认空数组。effects 是工具名到 read/email/deny 的映射，未声明等价 deny。工具白名单和效果类型必须同时匹配；角色工具权限必须是服务授权的子集。主 Agent tools 使用 `<server_id>:<tool_name>`。普通分析的上下文工具接收 `{"subject":预测对象}` 并返回 v1 上下文契约。其他结构需要薄适配器。子 Agent 当前只获得预测与校验事实，无工具、无密钥，也不能再委派。
+
+兼容请求与专业流程省略 `tools` 时，继承启用服务中仍具只读授权的主 Agent 工具。显式传入 `tools: []` 表示此次不调用继承工具。兼容请求显式引用已停用、未授权或用途变更的工具会返回 `PERMISSION_DENIED`。工作流工具目录由 `GET /api/workflows/tools/mcp` 提供。
+
+普通控制台提交 `tool_selection: "installed"` 和显式 `tools` 数组。此路径需要有效的 `X-Memory-Key`，每轮最多 12 项，服务端去重。MCP 使用 `<server_id>:<tool_name>`。内置沪深日线使用 `stock:daily_bars`，并要求适用的已安装专家、本轮沪深标的及 `expert_market: true`。任务接收时校验安装、服务启用、只读白名单、当前契约复核、主 Agent 读取权限及本轮标的。调用前重新校验，并与实际服务发现的工具契约对照。旧请求保留原来的沪深日线授权入口。
+
+- `GET /api/memory/tools` 返回普通分析工具目录及当前身份的 `installed`、`available`、`state` 和 `reason`。内置行情还需确认专家、模型和标的。
+- `POST /api/memory/tools/preview` 接收 `subject` 和可选的 `generated_at`，返回 `checks`，每项含 `binding`、`reason` 及失败时的 `code`。仅检查当前身份已安装且获准读取的 MCP 工具，兼容项的 `reason` 为 `null`。预检读取本地发现契约并复用任务提交的参数校验，不连接 MCP 服务或修改授权。该接口适用于普通模式。
+- `PUT /api/memory/tools/{binding}` 安装指定绑定，`DELETE` 卸载。操作幂等，都返回更新后的目录。安装状态按工作区与身份持久化。
+- 行情计算工具 `stock:price_performance`、`stock:price_averages` 和 `stock:price_volatility` 读取最多 20 个已校验的观测点。`stock:price_volatility` 返回相邻观测区间样本数、下跌占比，以及至少三个价格时的对数收益样本标准差。普通分析获得本地计算事实，适用专家可按需提取结果作为工具证据。
+- 预测复盘工具 `stock:forecast_history`、`stock:forecast_evaluations` 和 `stock:forecast_errors` 读取当前身份、同标的、同合成标记、普通模式下已完成的关联归档，最多使用 10 个去重预测。数据和评价均以本轮预测生成时间为截止点。`stock:forecast_errors` 限同一模型版本和周期，有本轮评价定义时使用其指标和单位，否则采用最近可比评价的指标和单位。结果包括样本数、平均绝对误差和实际值减预测值的平均偏差。
+- 通用分析选择已安装的 `stock:market_context` 时，须同轮提交 `market_subject`，并与本轮预测的沪深代码匹配。工具先检查本轮是否已有至少两个可用的观测价格。已有时记录 `not_called`，其余价格工具继续使用原序列。需要补齐时，使用工作区 `market.json` 支持未复权日线的行情源，从最近 60 个自然日取最多 20 个截至预测生成时点的未复权收盘价，再执行选中的本地价格计算工具。安装状态及行情启用状态在发起查询前重新校验。
+- `POST /api/mcp/{id}/test` 记录发现结果并返回 `discovery_token`。`POST /api/mcp/{id}/tool-review` 接受 `{"discovery_token":"…","tools":["get_context"]}`。复核仅适用于本次发现且已在服务中配置为只读的工具。端点、凭据或工具契约改变时须重新发现并复核。服务授权及主 Agent 设置仍由原接口管理。
+- 使用 `tool_selection: "installed"` 时，若已复核的 MCP 入参 Schema 将 `as_of` 声明为必填的 `string`（`format: "date-time"`），主 Agent 执行适配器会传入本轮 `prediction.generated_at`。专家模型的工具声明仍只提供受限的 `subject`。服务端拒绝任何 `available_at` 晚于截止时间的事实，回执代码为 `TOOL_FUTURE_DATA`。通用上下文的 24 小时事实时效规则仍适用。仅接收 `subject` 的工具、旧请求和专业节点沿用各自的参数契约。可运行示例见 [本地金融资料 MCP](console-workbench.md#安装本地金融资料-mcp)。
+- 新式普通任务的 `metadata.request.tools` 保存提交时的绑定、工具名和来源。报告的 `analysis.tool_receipts` 区分 `returned`、`empty`、`failed` 和 `not_called`。证据回执记录来源、数据截止时间及合成标记。专家的 `expert_tools` 保留可引用的证据 ID。卸载后仍可按任务原有权限读取历史。
+- 专家每轮最多产生两条工具补查回执。模型可在同一次响应提出两项查询，服务端逐项检查授权和额度，再执行已选工具。专家沪深日线以 `prediction.generated_at` 为截止，使用未复权收盘价。新式选择中，未调用的工具可带 `EXPERT_TOOL_NOT_NEEDED`、`EXPERT_TOOL_UNAVAILABLE`、`EXPERT_TOOL_LIMIT` 或实际权限错误码。只有取得证据的 `expert-tool:*` 可作为研判引用。
+- 专家同时请求 `stock:daily_bars` 与已选价格指标时，先执行日线查询。指标优先使用当前已校验的观测价格，所需样本不足时可消费本轮较早成功返回的日线。使用该来源的指标回执带 `input_evidence_id`，指向同一报告中的日线回执。
+- `GET /api/tasks/{id}` 的 `metadata.tool_activity` 按提交顺序返回每个工具的绑定、来源、状态及本地客户端发起次数 `attempts`。调用前权限或契约校验失败显示 `before_dispatch_failed`，发起次数为 0。已发起的调用在任务取消或异常结束时仍无回执，分别显示 `canceled` 或 `interrupted`。任务尚未结束且未发起的工具显示 `pending`。旧任务沿用保存的回执，无法确定次数时返回 `attempts: null`。此视图沿用任务读取权限。
 
 官方 SDK 负责 MCP initialize、版本协商、stdio/Streamable HTTP 会话、SSE 和回收。发现分页最多 10 页；输入/输出按 JSON Schema 校验，不接受会触发外部网络读取的 Schema 引用。支持 structuredContent 或单个 JSON text 对象；非 JSON 文本不能用作事实。资源内容按受限 JSON 包装返回 UI，作为不可信数据展示，不进入 system 指令。工具 schema/描述不授予权限，服务声明 readOnlyHint 也不替代用户授权。服务配置本身可启停/编辑/删除，停用后调用拒绝。
 

@@ -15,27 +15,27 @@ from test_control import Fixture
 from test_workflow_llm import Provider
 
 ROLE_METHODS = (
-    ("finance", "4", "金融传导渠道"),
-    ("stocks", "5", "经营与估值依据"),
-    ("fundamentals", "4", "单位经济性与护城河"),
-    ("earnings", "4", "异常科目"),
-    ("valuation", "5", "敏感性与情景"),
-    ("technical", "5", "量价与图形核验"),
-    ("industry", "4", "供需与盈利分布"),
-    ("macro-policy", "5", "跨时段传导"),
-    ("events", "5", "变动条款与原文"),
-    ("risk-scenarios", "4", "压力触发与领先指标"),
-    ("portfolio", "5", "重叠暴露与相关性"),
-    ("quant-review", "5", "样本外与成本核验"),
-    ("index-etf", "4", "费用与跟踪表现"),
-    ("fixed-income", "4", "信用利差与现金覆盖"),
-    ("research-notes", "3", "主张与原文证据"),
-    ("market-close", "3", "板块、成交与广度"),
-    ("stock-screen", "3", "逐项判定与理由"),
-    ("factor-research", "3", "分层与样本外证据"),
-    ("operating-budget", "3", "偏差贡献与残差"),
-    ("due-diligence", "3", "红旗证据矩阵"),
-    ("deal-research", "3", "对价、摊薄与融资"),
+    ("finance", "5", "可比资产检验市场普涨解释"),
+    ("stocks", "6", "股份换算比例和权益差异"),
+    ("fundamentals", "5", "毛利上升本身不足以证明护城河"),
+    ("earnings", "5", "余额变动不能直接当作当期现金流贡献"),
+    ("valuation", "6", "企业自由现金流配 WACC"),
+    ("technical", "6", "total_points 和实际可见点数"),
+    ("industry", "5", "名义产能与有效产能"),
+    ("macro-policy", "6", "历史判断采用当时可见版本"),
+    ("events", "6", "只替换更正明确涉及的内容"),
+    ("risk-scenarios", "5", "未落实的授信和受限现金单列"),
+    ("portfolio", "6", "净敞口、总敞口和持仓覆盖"),
+    ("quant-review", "6", "最早可成交和结果观测时间线"),
+    ("index-etf", "5", "净值收益减基准收益"),
+    ("fixed-income", "5", "修正久期近似仅用于小幅利率变动"),
+    ("research-notes", "4", "相互转引算同一来源"),
+    ("market-close", "4", "收盘后才出现的材料放进下轮观察"),
+    ("stock-screen", "4", "AND 有假即排除，OR 有真即满足"),
+    ("factor-research", "4", "行业中性前后和规模分组"),
+    ("operating-budget", "4", "列交互或未解释残差"),
+    ("due-diligence", "4", "风险重大性和证据充分性分别评估"),
+    ("deal-research", "4", "摊薄只用可核验的交割后股本"),
 )
 
 
@@ -68,8 +68,8 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(sample, prompt)
                 samples.add(sample)
                 previous = resolve(entry["id"], version=str(int(entry["version"]) - 1))
-                self.assertFalse(previous.section_snapshot())
-                self.assertNotIn("研判专题：", previous.prompt())
+                self.assertEqual(previous.section_snapshot(), expert.section_snapshot())
+                self.assertLess(len(prompt.encode("utf-8")), len(previous.prompt().encode("utf-8")))
                 self.assertEqual(len(expert.section_snapshot()), 3)
                 for section in expert.section_snapshot():
                     self.assertIn(f"{section['id']}={section['title']}", prompt)
@@ -137,7 +137,7 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
             return json.dumps(result, ensure_ascii=False)
 
         provider.reply = complete
-        for expert_id, version, term in (*ROLE_METHODS, ("earnings", "3", "应收及合同资产")):
+        for expert_id, version, term in (*ROLE_METHODS, ("earnings", "4", "应收及合同资产"), ("earnings", "3", "应收及合同资产")):
             start = len(provider.requests)
             method = resolve(expert_id, version=version)
             sections = method.section_snapshot()
@@ -145,7 +145,7 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
             task = self.engine.prepare({"prediction": self.prediction, "conversation_id": cid,
                                         "message": question, "complexity": "complex" if merge else "simple", "expert_id": expert_id,
                                         "knowledge_query": "cash conversion", "knowledge_to_model": True}, self.owner)
-            if not sections:
+            if version != task["_expert"]["version"]:
                 task["_expert"] = method.snapshot()
             record = await asyncio.wait_for(self.engine.execute(f"case-{expert_id}-{version}", task, frozen_settings=settings), 12)
             self.assertEqual(record["status"]["state"], "completed", record)
@@ -174,6 +174,7 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
                 data = json.loads(user_data["content"])["data"]
                 self.assertIn(term, prompt)
                 self.assertIn(f"（{expert_id}，版本 {version}）", prompt)
+                self.assertTrue(prompt.endswith(method.prompt()))
                 self.assertEqual("研判专题：" in prompt, bool(sections))
                 self.assertNotIn(question, prompt)
                 self.assertNotIn("Audit marker", prompt)

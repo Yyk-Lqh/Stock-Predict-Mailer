@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 
 from ..agent_service.analysis import EXPERT_SECTION_IDS
 from ..agent_service.contracts import ServiceError
+from .expert_playbooks import PLAYBOOKS, Playbook
 from .expert_refinements import EVIDENCE_RULES, REFINEMENTS
 
 
@@ -22,6 +23,7 @@ class Expert:
     example: str = ""
     evidence_rules: str = ""
     report_sections: tuple[str, ...] = ()
+    playbook: Playbook | None = None
 
     def snapshot(self):
         return {"id": self.id, "name": self.name, "version": self.version}
@@ -33,6 +35,8 @@ class Expert:
                 for section_id, title in zip(EXPERT_SECTION_IDS, self.report_sections, strict=True)]
 
     def prompt(self):
+        if self.playbook:
+            return self._current_prompt()
         inputs = f"必需输入：{self.required}。可选输入：{self.optional}。\n" if self.required else ""
         topics = ""
         if self.report_sections:
@@ -60,6 +64,30 @@ class Expert:
             "事实和推断必须有引用。情景明确假设；风险注明触发条件。"
             "missing_inputs 和 verification 分别最多五条，每条最多 160 字。全程遵守原有证据、授权和结构化规则。"
             f"{topics}"
+        )
+
+    def _current_prompt(self):
+        method = "\n".join(f"{index}. {step}" for index, step in enumerate(self.playbook.steps, 1))
+        topics = "、".join(f"{section['id']}={section['title']}" for section in self.section_snapshot())
+        return (
+            f"专家：{self.name}（{self.id}，版本 {self.version}）。\n"
+            f"角色职责：{self.description}。优先回答 data.question；问题为空时按 data.goal 与现有资料分析。\n"
+            f"必需输入：{self.required}。可选输入：{self.optional}。\n"
+            f"优先证据：{self.playbook.evidence}\n"
+            f"分析步骤：\n{method}\n"
+            f"缺失与冲突：{self.playbook.limits}先比时间、实体和口径，分列冲突来源与取舍依据。"
+            "只给证据能支持的结论，缺失输入按影响排序。\n"
+            f"工具使用：{TOOL_METHODS[self.id]}。仅在关键缺项会改变判断且本次声明了适用的只读函数时补查。"
+            "参数只用已确认的本轮 subject。已有足够证据、无结果或标的有歧义时停止；近期沪深日线只提供收盘价。"
+            "只引用已返回且允许引用的回执，注明来源、日期及合成标记。\n"
+            "取证边界：注明证据日期和口径，来源陈述按原文归属；上游预测只证明预测内容，无法独立支持事实或因果。"
+            "历史分析用当时可见资料；汇总时核对 peer_results 与原证据，保留未解决分歧。\n"
+            f"输出要求：{self.output}。保留原有四个字段，增加 expert_review，内含 findings、missing_inputs、verification。"
+            "findings 为 1 至 6 项，每项填写 kind、text（最多 320 字）、evidence_ids（最多 5 条，均来自 data.allowed_evidence_ids）。"
+            "第一项给出有依据的主判断或限度。kind 用 fact（来源陈述）、inference（推断）、scenario（写明假设）或 risk（写明触发条件）；"
+            "fact 和 inference 至少引用一条支持该项的证据。计算写明关键输入、单位和计算关系。"
+            "missing_inputs 写具体缺项，verification 写可观测的验证或反证条件，各至多 5 条、每条至多 160 字。\n"
+            f"研判专题：发现适用时填写 section，允许 {topics}。材料不足的专题可省略，跨专题发现可省略 section。"
         )
 
 
@@ -259,7 +287,17 @@ def _structure_report(expert):
     return replace(expert, version=str(int(expert.version) + 1), report_sections=REFINEMENTS[expert.id].report_sections)
 
 
-METHODS = tuple(map(_structure_report, _REFINED_METHODS))
+_STRUCTURED_METHODS = tuple(map(_structure_report, _REFINED_METHODS))
+
+
+def _apply_playbook(expert):
+    if expert.id == "general":
+        return expert
+    playbook = PLAYBOOKS[expert.id]
+    return replace(expert, version=str(int(expert.version) + 1), method="".join(playbook.steps), playbook=playbook)
+
+
+METHODS = tuple(map(_apply_playbook, _STRUCTURED_METHODS))
 TOOL_METHODS = {
     "finance": "只在缺事件确认、利率指标或资产暴露时用已授权的标的资料工具；跨资产数据缺失时给出条件判断",
     "stocks": "缺已收盘价格时查确认标的的近期日线；缺催化或经营证据时查看已授权的标的资料",
@@ -327,7 +365,8 @@ def _catalog_entry(expert):
 
 CATALOG = tuple(map(_catalog_entry, METHODS))
 _BY_ID = {expert.id: expert for expert in METHODS}
-_BY_VERSION = {(expert.id, expert.version): expert for expert in (*_EXISTING, *_PREVIOUS_METHODS, *_REFINED_METHODS, *METHODS)}
+_BY_VERSION = {(expert.id, expert.version): expert
+               for expert in (*_EXISTING, *_PREVIOUS_METHODS, *_REFINED_METHODS, *_STRUCTURED_METHODS, *METHODS)}
 
 
 def resolve(expert_id, *, version=None):

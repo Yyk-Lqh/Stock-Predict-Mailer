@@ -360,7 +360,8 @@ class Orchestrator:
                     raise ServiceError("EXPERT_NOT_INSTALLED", "此专家未安装或已卸载，请安装后重试或重新选择专家")
                 if settings["agents"]["main"]["endpoint_id"]:
                     raise ServiceError("EXPERT_MODEL_REQUIRED", "当前外部主 Agent 不支持专家视角，请在角色协作中配置本机主 Agent，或使用通用分析")
-                settings = {**settings, "expert_instruction": resolve_expert(expert_id).prompt()}
+                expert = resolve_expert(expert_id, version=request["_expert"]["version"])
+                settings = {**settings, "expert_instruction": expert.prompt()}
             if submission:
                 request["_submission"] = submission
             brief = task_brief(request)
@@ -890,7 +891,8 @@ class Orchestrator:
                      "report_format": request.get("report_format")}
         if specialist:
             if "expert_instruction" not in settings:
-                settings = {**settings, "expert_instruction": resolve_expert(expert["id"]).prompt()}
+                method = resolve_expert(expert["id"], version=expert["version"])
+                settings = {**settings, "expert_instruction": method.prompt()}
             main_data["question"] = request.get("message", "")
             if series and expert["id"] in ("technical", "quant-review"):
                 main_data["chart_excerpt"] = {"unit": series["unit"], "series": {

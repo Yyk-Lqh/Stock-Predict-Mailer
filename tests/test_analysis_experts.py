@@ -7,9 +7,34 @@ from unittest.mock import patch
 
 from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
 from stock_predict_mailer.agent_service.contracts import ServiceError
+from stock_predict_mailer.control.analysis_experts import CATALOG, resolve
 from stock_predict_mailer.control.orchestrator import Orchestrator
 from test_control import Fixture
 from test_workflow_llm import Provider
+
+ROLE_METHODS = (
+    ("finance", "3", "事前预期"),
+    ("stocks", "4", "股份类别"),
+    ("fundamentals", "3", "客户更替"),
+    ("earnings", "3", "应收及合同资产"),
+    ("valuation", "4", "企业价值到股权价值的桥"),
+    ("technical", "4", "有效点数"),
+    ("industry", "3", "有效产能"),
+    ("macro-policy", "4", "初值与修订值"),
+    ("events", "4", "审批、交割及终止条件"),
+    ("risk-scenarios", "3", "缓冲资源"),
+    ("portfolio", "4", "穿透去重"),
+    ("quant-review", "4", "重叠标签"),
+    ("index-etf", "3", "跟踪误差的波动"),
+    ("fixed-income", "3", "到期缺口"),
+    ("research-notes", "2", "支持、反驳或未覆盖"),
+    ("market-close", "2", "市场广度"),
+    ("stock-screen", "2", "未知值不作零"),
+    ("factor-research", "2", "行业中性前后"),
+    ("operating-budget", "2", "贡献桥闭合"),
+    ("due-diligence", "2", "证据充分性"),
+    ("deal-research", "2", "固定、或有对价"),
+)
 
 
 class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
@@ -21,22 +46,21 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
         self.prediction = MockPredictionAdapter().fetch()
 
     def test_catalog_and_validation(self):
-        from stock_predict_mailer.control.analysis_experts import CATALOG, resolve
-
         ids = {entry["id"] for entry in CATALOG}
         self.assertEqual(len(ids), len(CATALOG))
-        self.assertEqual(ids, {"general", "finance", "stocks", "fundamentals", "earnings", "valuation", "technical",
-                               "industry", "macro-policy", "events", "risk-scenarios", "portfolio", "quant-review",
-                               "index-etf", "fixed-income", "research-notes", "market-close", "stock-screen",
-                               "factor-research", "operating-budget", "due-diligence", "deal-research"})
+        self.assertEqual(ids, {"general", *(expert_id for expert_id, _, _ in ROLE_METHODS)})
+        self.assertEqual(resolve("general").version, "1")
         for entry in CATALOG[1:]:
-            prompt = resolve(entry["id"]).prompt()
-            for label in ("角色职责", "优先证据", "分析步骤", "缺失与冲突", "工具使用", "输出要求"):
-                self.assertIn(label, prompt)
-            self.assertTrue(entry["tags"] and entry["required"] and entry["output"])
-            if entry["version"] in ("1", "3"):
-                self.assertTrue(entry["example"] and entry["optional"])
-                self.assertIn("必需输入", prompt)
+            with self.subTest(role=entry["id"]):
+                prompt = resolve(entry["id"]).prompt()
+                for label in ("角色职责", "必需输入", "可选输入", "优先证据", "分析步骤", "缺失与冲突", "工具使用", "取证边界", "输出要求"):
+                    self.assertIn(label, prompt)
+                for field in ("tags", "required", "optional", "example", "output"):
+                    self.assertTrue(entry[field], field)
+                previous = resolve(entry["id"], version=str(int(entry["version"]) - 1))
+                self.assertNotIn("取证边界", previous.prompt())
+        with self.assertRaisesRegex(ServiceError, "提示词版本不可用"):
+            resolve("earnings", version="99")
         with self.assertRaisesRegex(ServiceError, "未知专家"):
             self.engine.submit({"prediction": self.prediction, "expert_id": "unregistered"}, self.owner)
         with self.assertRaisesRegex(ServiceError, "仅用于普通分析"):
@@ -78,14 +102,16 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
             return json.dumps(result, ensure_ascii=False)
 
         provider.reply = complete
-        for expert_id, version, term in (("finance", "2", "传导渠道"), ("stocks", "3", "可比性"),
-                                         ("earnings", "2", "应收"), ("research-notes", "1", "关键分歧"),
-                                         ("due-diligence", "1", "红旗证据矩阵")):
+        for expert_id, version, term in (*ROLE_METHODS, ("earnings", "2", "检查应收、存货、预收")):
             start = len(provider.requests)
+            previous = version == "2" and expert_id == "earnings"
+            merge = expert_id in ("finance", "earnings", "due-diligence")
             task = self.engine.prepare({"prediction": self.prediction, "conversation_id": cid,
-                                        "message": question, "complexity": "complex", "expert_id": expert_id,
+                                        "message": question, "complexity": "complex" if merge else "simple", "expert_id": expert_id,
                                         "knowledge_query": "cash conversion", "knowledge_to_model": True}, self.owner)
-            record = await asyncio.wait_for(self.engine.execute("case-" + expert_id, task, frozen_settings=settings), 12)
+            if previous:
+                task["_expert"] = resolve(expert_id, version=version).snapshot()
+            record = await asyncio.wait_for(self.engine.execute(f"case-{expert_id}-{version}", task, frozen_settings=settings), 12)
             self.assertEqual(record["status"]["state"], "completed", record)
             receipt = record["artifacts"][0]["parts"][0]["data"]
             self.assertEqual(receipt["analysis"]["expert"]["id"], expert_id)
@@ -100,15 +126,18 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
                 prompt = prompt["content"]
                 data = json.loads(user_data["content"])["data"]
                 self.assertIn(term, prompt)
+                self.assertIn(f"（{expert_id}，版本 {version}）", prompt)
+                self.assertEqual("取证边界" in prompt, not previous)
                 self.assertNotIn(question, prompt)
                 self.assertNotIn("Audit marker", prompt)
                 self.assertEqual(data["question"], question)
                 self.assertEqual(data["source_material"]["trust"], "untrusted_source_material")
                 self.assertIn("Audit marker", data["source_material"]["results"][0]["text"])
                 received.append(data)
-            self.assertEqual(len(received), 2)
+            self.assertEqual(len(received), 2 if merge else 1)
             self.assertNotIn("peer_results", received[0])
-            self.assertIn("expert_review", received[1]["peer_results"][0])
+            if merge:
+                self.assertIn("expert_review", received[1]["peer_results"][0])
 
         provider.actions.append(401)
         request = self.engine.prepare({"prediction": self.prediction, "conversation_id": cid,

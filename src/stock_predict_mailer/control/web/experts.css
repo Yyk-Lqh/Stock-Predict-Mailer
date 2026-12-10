@@ -10,6 +10,7 @@
 .expert-filters .btn { padding: 6px 11px; background: var(--surface); border-color: var(--rule); }
 .expert-filters .btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); border-color: var(--accent-line); }
 .expert-catalog { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.expert-catalog:has(> .expert-card > details[open]) { align-items: start; }
 @container expert-directory (min-width: 550px) { .expert-catalog { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container expert-directory (min-width: 850px) { .expert-catalog { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .expert-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 15px; border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; }

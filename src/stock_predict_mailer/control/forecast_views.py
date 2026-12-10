@@ -62,8 +62,8 @@ class Reader:
             fail("FORECAST_CORRUPT", "关联任务的预测标识无效")
         return key
 
-    def view(self, key):
-        result = self.archive.show(key, now=self.now)
+    def view(self, key, *, as_of=None):
+        result = self.archive.show(key, as_of=as_of, now=self.now)
         self.consume(self.archive.read_bytes)
         return result
 

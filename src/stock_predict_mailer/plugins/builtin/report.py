@@ -19,6 +19,22 @@ LEGEND = {"observed": ("历史观测", "#17634d"), "forecast": ("模型预测", 
 EXPERT_FINDINGS = {"fact": "来源陈述", "inference": "研判", "scenario": "情景假设", "risk": "风险"}
 
 
+def _expert_review_lines(review):
+    sections = review.get("sections", ())
+    section_ids = {section["id"] for section in sections}
+    groups = [(section["title"], [item for item in review["findings"] if item.get("section") == section["id"]])
+              for section in sections]
+    groups.append(("补充研判" if sections else "", [item for item in review["findings"] if item.get("section") not in section_ids]))
+    result = []
+    for title, findings in groups:
+        if title and findings:
+            result.append(title)
+        for item in findings:
+            refs = f"（依据：{'、'.join(item['evidence_ids'])}）" if item["evidence_ids"] else ""
+            result.append(f"{EXPERT_FINDINGS[item['kind']]}：{item['text']}{refs}")
+    return result
+
+
 def lines(analysis, timezone):
     """Ordered sentences shared by every format; no markup, no escaping."""
     p = analysis["prediction"]
@@ -35,9 +51,7 @@ def lines(analysis, timezone):
     if expert := analysis.get("expert"):
         result.append(f"分析专家：{expert['name']} · v{expert['version']}")
         if review := analysis.get("expert_review"):
-            for item in review["findings"]:
-                refs = f"（依据：{'、'.join(item['evidence_ids'])}）" if item["evidence_ids"] else ""
-                result.append(f"{EXPERT_FINDINGS[item['kind']]}：{item['text']}{refs}")
+            result.extend(_expert_review_lines(review))
             for label, key in (("尚缺资料", "missing_inputs"), ("验证条件", "verification")):
                 if review[key]:
                     result.extend((label, *review[key]))

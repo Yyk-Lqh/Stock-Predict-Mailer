@@ -154,7 +154,7 @@ def validate_analysis(value, settings=None):
     settings = settings or {}
     keys(value, ("schema_version", "analysis_id", "generated_at", "status", "mode", "prediction", "facts", "inferences",
                  "recommendations", "limitations", "risks"), ("charts", "report_format", "user_constraints", "knowledge_evidence",
-                 "input_evidence", "forecast_evidence", "report_renderer", "expert", "expert_review", "expert_tools"))
+                 "input_evidence", "forecast_evidence", "report_renderer", "expert", "expert_review", "expert_tools", "tool_receipts"))
     if "report_renderer" in value:
         _validate_renderer(value["report_renderer"], "report")
     if "knowledge_evidence" in value:
@@ -199,19 +199,48 @@ def validate_analysis(value, settings=None):
     context({"schema_version": "1", "context_id": "analysis", "subject": value["prediction"]["subject"], "facts": value["facts"]},
             value["prediction"]["subject"], max_age=settings.get("max_context_age_seconds", 86400))
     tool_ids = set()
+    market_ids = set()
+    tool_inputs = {}
     if "expert_tools" in value:
         receipts = value["expert_tools"]
         if "expert" not in value or not isinstance(receipts, list) or not 1 <= len(receipts) <= 2:
             fail("专家工具回执无效")
         for index, receipt in enumerate(receipts, 1):
-            keys(receipt, ("id", "tool", "status", "source", "as_of", "synthetic"), ("code", "data"))
+            keys(receipt, ("id", "tool", "status", "source", "as_of", "synthetic"), ("code", "data", "binding", "input_evidence_id"))
             if (receipt["id"] != f"expert-tool:{index}" or receipt["status"] not in ("returned", "empty", "failed")
                     or type(receipt["synthetic"]) is not bool or any(
                         not isinstance(receipt[key], str) for key in ("tool", "source", "as_of")
                     )):
                 fail("专家工具回执字段无效")
+            if "input_evidence_id" in receipt:
+                ref = receipt["input_evidence_id"]
+                if receipt["status"] != "returned" or not isinstance(ref, str) or ref not in market_ids:
+                    fail("专家指标须引用本轮较早取得的沪深日线证据")
+                tool_inputs[receipt["id"]] = ref
             if receipt["status"] == "returned":
                 tool_ids.add(receipt["id"])
+                if receipt.get("binding") == "stock:daily_bars":
+                    market_ids.add(receipt["id"])
+    if "tool_receipts" in value:
+        receipts = value["tool_receipts"]
+        if not isinstance(receipts, list) or len(receipts) > 12:
+            fail("本轮工具回执无效")
+        facts = {fact["id"] for fact in value["facts"]}
+        bindings = set()
+        for item in receipts:
+            keys(item, ("binding", "name", "source", "status"), ("id", "tool", "as_of", "synthetic", "code", "evidence_ids", "input_evidence_id"))
+            if (any(not isinstance(item[key], str) for key in ("binding", "name", "source", "id", "tool", "as_of", "code") if key in item)
+                    or item["binding"] in bindings or item["status"] not in ("returned", "empty", "failed", "not_called")
+                    or (item.get("synthetic") is not None and type(item["synthetic"]) is not bool)):
+                fail("本轮工具回执字段无效")
+            if "input_evidence_id" in item and (item["status"] != "returned" or item.get("id") not in tool_inputs
+                                                or item["input_evidence_id"] != tool_inputs[item["id"]]):
+                fail("本轮工具回执的输入证据不一致")
+            bindings.add(item["binding"])
+            evidence_ids = item.get("evidence_ids", [])
+            if (not isinstance(evidence_ids, list) or (evidence_ids and item["status"] != "returned")
+                    or any(not isinstance(eid, str) or eid not in facts for eid in evidence_ids)):
+                fail("本轮工具回执引用了未保存的事实")
     if "expert_review" in value:
         if "expert" not in value:
             fail("专家研判缺少角色标识")

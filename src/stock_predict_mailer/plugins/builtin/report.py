@@ -62,6 +62,20 @@ def lines(analysis, timezone):
             parts = [state, receipt["source"], receipt["as_of"], receipt.get("code"),
                      "合成数据" if receipt["synthetic"] else "来源声明数据"]
             result.append(f"[{receipt['id']}] {receipt['tool']}：{' · '.join(filter(None, parts))}")
+    if "tool_receipts" in analysis:
+        receipts = analysis["tool_receipts"]
+        review = analysis.get("expert_review")
+        cited = {ref for item in (review or {}).get("findings", []) for ref in item["evidence_ids"]}
+        result.append(f"本轮选择的工具（{len(receipts)}）")
+        labels = {"returned": "取得证据", "empty": "无结果", "failed": "失败", "not_called": "未调用"}
+        for item in receipts:
+            extra = {True: "合成数据", False: "来源声明数据", None: "来源未声明合成状态"}[item["synthetic"]] if "synthetic" in item else None
+            citation = None
+            if review and item["status"] == "returned" and item.get("id"):
+                citation = "已被专家研判引用" if item["id"] in cited else "专家研判未引用"
+            origin = f"使用本轮日线 · {item['input_evidence_id']}" if item.get("input_evidence_id") else None
+            parts = [labels[item["status"]], item["source"], item.get("as_of"), item.get("code"), extra, citation, origin]
+            result.append(f"{item['name']} [{item['binding']}]：{' · '.join(filter(None, parts))}")
     if analysis.get("forecast_evidence"):
         evidence = analysis["forecast_evidence"]
         d, r = evidence["definition"], evidence["definition"]["reference"]

@@ -313,7 +313,8 @@ class ModelAdapter:
             raise ServiceError("PARAMETER_UNSUPPORTED", "当前模型未启用工具调用")
         system = FINANCIAL_ANALYSIS_SYSTEM + "\n" + settings["expert_instruction"] + (
             "\nOnly the read-only functions declared by this request are available. "
-            "If a missing fact materially affects the answer, call one declared function. "
+            "If missing facts materially affect the answer, call one or two different declared functions. "
+            "If price calculations need missing closing prices, request daily_bars first or request both in the same response, when both are declared. "
             "Otherwise return the requested analysis JSON immediately. "
             "A lookup uses the function-call protocol in place of the final JSON for that turn. "
             "Never request tools or email in the final JSON. "

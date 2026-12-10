@@ -50,6 +50,8 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(ids), len(CATALOG))
         self.assertEqual(ids, {"general", *(expert_id for expert_id, _, _ in ROLE_METHODS)})
         self.assertEqual(resolve("general").version, "1")
+        self.assertNotIn("sample_question", CATALOG[0])
+        samples = set()
         for entry in CATALOG[1:]:
             with self.subTest(role=entry["id"]):
                 prompt = resolve(entry["id"]).prompt()
@@ -57,6 +59,11 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn(label, prompt)
                 for field in ("tags", "required", "optional", "example", "output"):
                     self.assertTrue(entry[field], field)
+                sample = entry["sample_question"]
+                self.assertTrue(0 < len(sample) <= 200)
+                self.assertNotIn(sample, samples)
+                self.assertNotIn(sample, prompt)
+                samples.add(sample)
                 previous = resolve(entry["id"], version=str(int(entry["version"]) - 1))
                 self.assertNotIn("取证边界", previous.prompt())
         with self.assertRaisesRegex(ServiceError, "提示词版本不可用"):

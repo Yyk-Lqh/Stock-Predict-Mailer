@@ -293,9 +293,11 @@ _DIRECTORY = {
 
 def _catalog_entry(expert):
     group, aliases, tags = _DIRECTORY[expert.id]
+    refinement = REFINEMENTS.get(expert.id)
     return {**expert.snapshot(), "group": group, "description": expert.description,
             "aliases": aliases.split(), "tags": tags, "method": expert.method, "output": expert.output,
             "required": expert.required or expert.evidence, "optional": expert.optional, "example": expert.example,
+            **({"sample_question": refinement.sample_question} if refinement else {}),
             "tool_method": TOOL_METHODS.get(expert.id, "沿用现有预取规则"), "market": expert.id in MARKET_EXPERTS}
 
 

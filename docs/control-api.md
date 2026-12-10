@@ -14,6 +14,8 @@
 
 普通分析可在 `POST /api/tasks` 提交 `expert_id`。`GET /api/session` 的 `analysis_experts` 返回内置目录，提示词由服务端登记。当前身份用 `GET /api/memory/experts` 读取 `catalog` 和 `installed`，并用 `PUT /api/memory/experts/{id}` 安装、`DELETE` 卸载。安装和卸载幂等，使用现有身份和 CSRF 校验。省略字段或提交 `general` 沿用通用分析，未知 ID 或专业任务携带该字段返回 `INVALID_INPUT`，未安装的专科返回 `EXPERT_NOT_INSTALLED`。配置了外部 A2A 主 Agent 时，专科请求返回 `EXPERT_MODEL_REQUIRED`，该服务可继续处理通用分析。
 
+专家发现可选填 `expert_review.findings[].section`。当本轮至少有一条发现归入专题时，服务端将该提示词版本的有序 `expert_review.sections`（`id`、`title`）随报告保存。阅读和导出按保存的顺序显示有发现的专题，未归类的发现显示为补充研判。缺少专题字段的报告继续使用原有发现列表，证据引用仍按本轮授权范围校验。
+
 目录条目还返回分类、别名、能力标签、必需及可选输入、交付结果、示例和工具前提，用于设置和普通模式显示。新分析始终由服务端按当前注册表解析提示词。
 
 设置为 `tool_calls` 的工作区模型可按需使用本轮已授权的标的 MCP 上下文工具。可使用行情的专科须显式传 `expert_market: true`，且当轮标的是工具支持的沪深代码。工具执行时复核主 Agent 与 MCP 的只读授权，只传当轮标的；私有资料依旧使用本轮独立的知识查询与外发开关。专科最多执行两轮补查，在现有模型、工具次数、时间和费用限额内工作。只有真正返回的证据可被专家研判引用。无能力、无结果或调用失败时，报告使用已有证据并记录限制。

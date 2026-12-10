@@ -2845,7 +2845,7 @@ window.Workbench = (() => {
       }
     }
   }
-  async function newAnalysis({expertId, current = () => true, signal} = {}) {
+  async function newAnalysis({expertId, useExample = false, current = () => true, signal} = {}) {
     if (AnalysisMode.active() === 'legacy') {
       if (window.DesktopWorkbench) await window.DesktopWorkbench.setMode('hall');
       else await switchMode('standard');
@@ -2859,7 +2859,10 @@ window.Workbench = (() => {
     if (!AnalysisMode.current(scope) || expected !== revision(scope.mode) || !current()) return;
     await select(item.id, {save: false});
     if (!AnalysisMode.current(scope) || selected !== item.id || document.body.dataset.view !== 'analysis') return;
-    if (expertId && !window.ComposerControls.selectExpert(expertId)) notice('该专家当前不可用，请在输入区重新选择。', true);
+    if (expertId) {
+      if (!window.ComposerControls.selectExpert(expertId)) notice('该专家当前不可用，请在输入区重新选择。', true);
+      else if (useExample) window.ComposerControls.fillExpertQuestion(expertId);
+    }
     heading('新建分析');
     $('conversation-message').focus();
     return item.id;
@@ -7178,11 +7181,33 @@ window.ComposerControls = (() => {
     update();
     return true;
   }
+  function canFillExpertQuestion(expert) {
+    return expert.id === currentExpert().id && Boolean(expert.sample_question) &&
+      AnalysisMode.active() === 'standard' && document.body.dataset.view === 'analysis' &&
+      !$('task-form').inert && !window.DesktopInteractions?.draftBlocked() && !message.value.trim();
+  }
+  function fillExpertQuestion(expertId) {
+    const expert = currentExpert();
+    if (expert.id !== expertId || !canFillExpertQuestion(expert)) return false;
+    message.value = expert.sample_question;
+    message.dispatchEvent(new Event('input', {bubbles:true}));
+    draftWrite(draftSnapshot());
+    close();
+    message.focus();
+    message.setSelectionRange(message.value.length, message.value.length);
+    return true;
+  }
   function expertPreparation(host, expert) {
     const details = text(host, 'details', '', 'expert-preparation input-editor');
     text(details, 'summary', '本轮准备');
     if (expert.required) text(details, 'p', `需要的资料 · ${expert.required}`, 'hint');
     if (expert.output) text(details, 'p', `预期产物 · ${expert.output}`, 'hint');
+    let fill;
+    if (expert.sample_question) {
+      text(details, 'p', `示例问题 · ${expert.sample_question}`, 'hint');
+      fill = row('填入示例问题', () => fillExpertQuestion(expert.id), false, details);
+      fill.dataset.expertExampleFill = '';
+    }
     const runtime = text(details, 'p', '', 'hint'); runtime.dataset.expertRuntime = ''; runtime.role = 'status';
     const knowledge = text(details, 'p', '', 'hint'); knowledge.dataset.expertKnowledge = '';
     const market = expert.market ? text(details, 'label', '', 'check') : null;
@@ -7204,6 +7229,10 @@ window.ComposerControls = (() => {
     row('配置本轮知识检索', openKnowledgeQuery, false, details);
     refreshExpertPreparation = () => {
       if (!details.isConnected) return;
+      if (fill) {
+        fill.disabled = !canFillExpertQuestion(expert);
+        fill.title = message.value.trim() ? '当前已有问题，可在专家目录用示例新建分析' : '填入后可编辑';
+      }
       const state = expertRuntime();
       const label = state.reason || `${state.model.name} 声明支持工具调用 · ${state.toolCount ? `${Math.min(state.toolCount, 12)} 项只读上下文工具可供补查` : '本轮无可用只读上下文工具'}`;
       if (runtime.textContent !== label) runtime.textContent = label;
@@ -7550,6 +7579,7 @@ window.ComposerControls = (() => {
     return stop;
   }
   const stopSpeech=speechInput(voice,message,()=>{const scope=AnalysisMode.capture();return ()=>AnalysisMode.current(scope);},error=>notice(error,true));
+  message.addEventListener('input', () => refreshExpertPreparation?.());
   $('task-form').addEventListener('submit',stopSpeech,true);
   function update(){
     if (marketSelection && !marketSelected()) marketSelection = null;
@@ -7583,7 +7613,7 @@ window.ComposerControls = (() => {
   desktop.addEventListener('change',syncMenu);
   new ResizeObserver(positionOptions).observe(dock);
   syncMenu();update();return {update,close,openModels,icon,button,effortPicker,effortLabel:level=>labels[levels.indexOf(level)]||'默认',modelChoices,speechInput,
-    setExperts(catalog){experts=catalog?.[0]?.id==='general'?catalog:[general];update();}, selectExpert,
+    setExperts(catalog){experts=catalog?.[0]?.id==='general'?catalog:[general];update();}, selectExpert,fillExpertQuestion,
     applyExpert(request){
       delete request.expert_id;delete request.expert_market;
       const id=$('task-expert').value;
@@ -15978,12 +16008,20 @@ window.DesktopReport = (() => {
       }
     }
     const labels={fact:'来源陈述',inference:'研判',scenario:'情景假设',risk:'风险'};
-    const findings=text(section,'ul','');
-    for (const item of review.findings) {
-      const finding = text(findings,'li',`${labels[item.kind]}：${item.text}`);
-      if (item.evidence_ids.length) {
-        const refs = text(finding, 'div', '依据 ', 'expert-finding-refs');
-        for (const ref of item.evidence_ids) linkFinding(refs, ref);
+    const topics = review.sections || [];
+    const topicIds = new Set(topics.map(topic => topic.id));
+    const groups = topics.map(topic => [topic.title, review.findings.filter(item => item.section === topic.id)]);
+    groups.push([topics.length ? '补充研判' : '', review.findings.filter(item => !topicIds.has(item.section))]);
+    for (const [title, items] of groups) {
+      if (!items.length) continue;
+      if (title) text(section, 'h4', title, 'expert-report-topic');
+      const findings = text(section, 'ul', '');
+      for (const item of items) {
+        const finding = text(findings,'li',`${labels[item.kind]}：${item.text}`);
+        if (item.evidence_ids.length) {
+          const refs = text(finding, 'div', '依据 ', 'expert-finding-refs');
+          for (const ref of item.evidence_ids) linkFinding(refs, ref);
+        }
       }
     }
     const checks = [['尚缺资料',review.missing_inputs],['验证条件',review.verification]].filter(([,items]) => items.length);
@@ -19321,7 +19359,7 @@ window.ExpertSettings = (() => {
     icon.append(path); title.append(icon);
   }
 
-  async function startAnalysis(expert) {
+  async function startAnalysis(expert, useExample = false) {
     if (starting || saving.has(expert.id) || !installed.has(expert.id)) return;
     const scope = AnalysisMode.capture();
     const ticket = {id: expert.id};
@@ -19331,14 +19369,17 @@ window.ExpertSettings = (() => {
     const current = () => inSettings() && AnalysisMode.active() === 'standard' && installed.has(expert.id);
     try {
       if (AnalysisMode.active() !== 'standard') await window.DesktopWorkbench.setMode('hall', {read: false});
-      if (current()) await window.Workbench.newAnalysis({expertId: expert.id, current, signal: AbortSignal.timeout(8000)});
+      if (current()) await window.Workbench.newAnalysis({expertId: expert.id, useExample, current, signal: AbortSignal.timeout(8000)});
     } catch (error) {
       if (sameOwner()) notice('无法新建分析。' + error.message, true);
     } finally {
       if (starting === ticket) {
         const restoreFocus = inSettings() && document.activeElement === document.body;
         starting = null; render();
-        if (restoreFocus) host.querySelector(`[data-expert-card="${expert.id}"] [data-expert-start]`)?.focus();
+        if (restoreFocus) {
+          const action = useExample ? 'example' : 'blank';
+          host.querySelector(`[data-expert-card="${expert.id}"] [data-expert-start="${action}"]`)?.focus();
+        }
       }
     }
   }
@@ -19368,9 +19409,10 @@ window.ExpertSettings = (() => {
       const control = text(actions, 'button', '', 'btn');
       control.type = 'button';
       const start = text(actions, 'button', starting?.id === expert.id ? '正在新建…' : '新建分析', 'btn primary');
-      start.type = 'button'; start.dataset.expertStart = '';
+      start.type = 'button'; start.dataset.expertStart = 'blank';
       start.setAttribute('aria-label', `用${expert.name}新建分析`);
       start.onclick = () => startAnalysis(expert);
+      const startActions = [start];
       const detail = text(card, 'details', '', 'expert-card-details');
       detail.open = expanded.has(expert.id);
       const summary = text(detail, 'summary', '查看详情');
@@ -19378,19 +19420,28 @@ window.ExpertSettings = (() => {
       const fields = text(detail, 'dl', '');
       for (const [label, value] of [
         ['适用问题', expert.description], ['需要的输入', expert.required], ['可选资料', expert.optional],
-        ['分析方法', expert.method], ['交付结果', expert.output], ['示例', expert.example],
+        ['分析方法', expert.method], ['交付结果', expert.output], ['示例问题', expert.sample_question || expert.example],
         ['提示词版本', 'v' + expert.version], ['工具前提', '模型支持工具调用且本轮有只读授权。' +
           (expert.market ? '沪深日线还需在普通模式中单独允许。' : '') + expert.tool_method + '。'],
       ]) {
         if (!value) continue;
         text(fields, 'dt', label); text(fields, 'dd', value);
       }
+      if (expert.sample_question) {
+        const example = text(detail, 'button', '用示例新建分析', 'btn tiny');
+        example.type = 'button'; example.dataset.expertStart = 'example';
+        example.setAttribute('aria-label', `用${expert.name}的示例新建分析`);
+        example.onclick = () => startAnalysis(expert, true);
+        startActions.push(example);
+      }
       const update = () => {
         const verb = installed.has(expert.id) ? '卸载' : '安装';
         card.dataset.installed = String(installed.has(expert.id));
         card.dataset.failed = String(errors.has(expert.id));
-        start.hidden = !installed.has(expert.id);
-        start.disabled = Boolean(starting) || saving.has(expert.id);
+        for (const action of startActions) {
+          action.hidden = !installed.has(expert.id);
+          action.disabled = Boolean(starting) || saving.has(expert.id);
+        }
         control.disabled = saving.has(expert.id) || starting?.id === expert.id;
         control.classList.toggle('primary', !installed.has(expert.id));
         info.textContent = saving.has(expert.id) ? `${verb}中…` :
@@ -19399,7 +19450,10 @@ window.ExpertSettings = (() => {
         control.setAttribute('aria-label', control.textContent + expert.name);
       };
       update();
-      if (focusedId === expert.id) (focused.tagName === 'SUMMARY' ? summary : focused.hasAttribute('data-expert-start') ? start : control).focus({preventScroll: true});
+      if (focusedId === expert.id) {
+        const action = startActions.find(button => button.dataset.expertStart === focused.dataset.expertStart);
+        (focused.tagName === 'SUMMARY' ? summary : action || control).focus({preventScroll: true});
+      }
       control.onclick = async () => {
         if (control.disabled || saving.has(expert.id)) return;
         const scope = AnalysisMode.capture();

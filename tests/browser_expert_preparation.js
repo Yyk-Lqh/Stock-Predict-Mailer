@@ -34,9 +34,26 @@
     const capable = AnalysisMode.model();
     await Workbench.newAnalysis();
     select('technical');
-    const preparation = prepare();
+    let preparation = prepare();
     assert(preparation.textContent.includes('复权口径') && preparation.textContent.includes('预期产物'), 'Missing expert inputs or output');
     assert(state().includes('1 项只读上下文工具') && market().disabled, 'Incorrect tool status without a ticker');
+    const {sample_question: sample} = (await api('memory/experts')).catalog.find(expert => expert.id === 'technical');
+    const question = $('conversation-message');
+    const fill = preparation.querySelector('[data-expert-example-fill]');
+    assert(sample && preparation.textContent.includes(sample) && !fill.disabled, 'Selected specialist has no editable example');
+    question.value = '保留我已经写的问题';
+    question.dispatchEvent(new Event('input', {bubbles:true}));
+    assert(fill.disabled, 'Example offers to overwrite the existing draft');
+    fill.click();
+    assert(question.value === '保留我已经写的问题', 'Example overwrote the draft');
+    question.value = '';
+    question.dispatchEvent(new Event('input', {bubbles:true}));
+    fill.click();
+    assert(question.value === sample && document.activeElement === question && menu.hidden, 'Example did not fill and focus the question');
+    assert(AnalysisMode.read(draftKey())?.message === sample && !Workbench.result() && !payload().expert_market,
+      'Example draft was lost, ran automatically, or granted market access');
+    checks.push('editable-example-and-existing-draft-protection');
+    preparation = prepare();
     [...preparation.querySelectorAll('button')].find(button => button.textContent === '配置本轮知识检索').click();
     assert(document.activeElement === $('task-knowledge-query') && $('task-knowledge-query').closest('details').open, 'Knowledge shortcut did not open the input');
     $('task-knowledge-query').value = '现金流';

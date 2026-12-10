@@ -97,9 +97,18 @@ class RuntimeTests(unittest.TestCase):
 
     def test_heartbeat_updates_while_main_thread_is_idle(self):
         with Component(self.root, "console", interval=.05) as lease:
-            first = self.read_record()["updated_at"]
-            self.assertFalse(lease.wait(.16))
-            self.assertNotEqual(self.read_record()["updated_at"], first)
+            with lease.mutex:
+                first = self.read_record()["updated_at"]
+            deadline = time.monotonic() + 5
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self.fail("The runtime heartbeat did not update state.json within 5 seconds")
+                self.assertFalse(lease.wait(min(.05, remaining)), "The component stopped while waiting for a heartbeat")
+                # Windows can deny reads while the heartbeat replaces state.json.
+                with lease.mutex:
+                    if self.read_record()["updated_at"] != first:
+                        break
 
     def test_stale_heartbeat_does_not_mean_process_is_dead(self):
         with Component(self.root, "console", interval=10) as lease:

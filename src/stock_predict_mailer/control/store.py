@@ -103,9 +103,9 @@ class Store:
         if pid is not None and not re.fullmatch(r"[a-f0-9]{32}", pid):
             raise ServiceError("INVALID_INPUT", "配置 ID 无效")
         with self.lock:
-            if pid:
-                self.get(kind, pid)
+            previous = self.get(kind, pid) if pid else {}
             secrets = self.secret(kind, pid) if pid else {}
+            previous_secrets = secrets.copy()
             body = dict(raw)
             clear = body.pop("clear_secrets", [])
             if not isinstance(clear, list) or any(k not in SECRETS[kind] for k in clear):
@@ -121,7 +121,7 @@ class Store:
                     secrets[field] = value
                 if field in clear:
                     secrets.pop(field, None)
-            for field in ("id", "has_secret", "secret_mask", "env_keys", "config_revision"):
+            for field in ("id", "has_secret", "secret_mask", "env_keys", "config_revision", "analysis_revision"):
                 body.pop(field, None)
             try:
                 body = TYPES[kind].model_validate(body).model_dump()
@@ -133,9 +133,20 @@ class Store:
                         secret_mask="••••••••" if secrets.get("api_key") or secrets.get("auth_token") else "", env_keys=sorted(secrets.get("env", {})))
             if kind == "models":
                 body["config_revision"] = uuid.uuid4().hex
+            if kind == "mcp":
+                endpoint_fields = ("transport", "url", "command", "args")
+                endpoint_changed = previous_secrets != secrets or any(previous.get(key) != body[key] for key in endpoint_fields)
+                body["analysis_revision"] = uuid.uuid4().hex if endpoint_changed else previous.get("analysis_revision", "")
             with self.db() as con:
                 con.execute("INSERT OR REPLACE INTO profiles VALUES (?,?,?,?)",
                             (kind, pid, json.dumps(body), self.cipher.encrypt(json.dumps(secrets).encode())))
+                if kind == "mcp":
+                    key = f"analysis-tool-review:{pid}"
+                    row = con.execute("SELECT body FROM state WHERE id=?", (key,)).fetchone()
+                    if row:
+                        reviews = {name: signature for name, signature in json.loads(row[0]).items()
+                                   if not endpoint_changed and name in body["allowed_tools"] and body["effects"].get(name) == "read"}
+                        con.execute("UPDATE state SET body=? WHERE id=?", (json.dumps(reviews), key))
             return body
 
     def delete(self, kind, pid):
@@ -150,6 +161,8 @@ class Store:
             raise ServiceError("CONFIG_IN_USE", "请先解除工具或邮件引用")
         with self.db() as con:
             con.execute("DELETE FROM profiles WHERE kind=? AND id=?", (kind, pid))
+            if kind == "mcp":
+                con.execute("DELETE FROM state WHERE id IN (?,?)", (f"analysis-tool-discovery:{pid}", f"analysis-tool-review:{pid}"))
 
     def settings(self):
         with self.db() as con:
@@ -213,3 +226,12 @@ class Store:
         with self.db() as con:
             rows = con.execute("SELECT seq,body FROM task_events WHERE task_id=? AND seq>? ORDER BY seq LIMIT 100", (tid, after)).fetchall()
         return [{"seq": seq, **json.loads(body)} for seq, body in rows]
+
+    def tool_activity_events(self, tid):
+        with self.db() as con:
+            rows = con.execute("""
+                SELECT body FROM task_events WHERE task_id=?
+                AND json_extract(body, '$.kind') IN ('tool_dispatch', 'tool_receipt', 'expert_tool')
+                ORDER BY seq
+            """, (tid,)).fetchall()
+        return [json.loads(body) for (body,) in rows]

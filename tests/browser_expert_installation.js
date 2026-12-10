@@ -52,6 +52,18 @@
     $('expert-settings-retry').focus();
     $('expert-settings-retry').click();
     await wait(() => card('earnings') && $('expert-settings-retry').hidden,'Directory did not recover');
+    const details = card('earnings').querySelector('details');
+    details.querySelector('summary').click();
+    const earningsVersion = (await api('memory/experts')).catalog.find(expert => expert.id === 'earnings')?.version;
+    assert(earningsVersion && details.open && details.innerText.includes(`v${earningsVersion}`) &&
+      ['需要的输入', '可选资料', '示例', '应收及合同资产'].every(label => details.innerText.includes(label)),
+      'The earnings card did not show its updated method, version and example');
+    const expanded = card('earnings').getBoundingClientRect();
+    const neighbor = card('valuation').getBoundingClientRect();
+    if (Math.abs(expanded.top - neighbor.top) < 2) {
+      assert(neighbor.height < expanded.height, 'Expanded details stretched neighboring cards');
+    }
+    details.querySelector('summary').click();
     let writes=0;
     window.fetch=(url,options)=>{
       if(url==='/api/memory/experts/earnings' && options.method==='PUT') {
@@ -94,7 +106,7 @@
     assert(selected()==='通用分析','General choice did not restore');
     DesktopRecords.useRange('standard');
     DesktopRecords.openDetail(task);
-    await wait(()=>$('record-detail').checkVisibility()&&$('record-detail').textContent.includes('财报与盈利质量专家 · v2'),
+    await wait(()=>$('record-detail').checkVisibility()&&$('record-detail').textContent.includes(`财报与盈利质量专家 · v${earningsVersion}`),
       'Old history lost its expert after uninstall');
     checks.push('selection-and-uninstalled-draft-feedback');
     const second=await api('memory/access','POST',{});

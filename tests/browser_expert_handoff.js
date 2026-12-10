@@ -12,6 +12,7 @@
   const settingsPage = () => ConsoleNavigation.navigate('settings', {panel:'experts'});
   const card = () => document.querySelector('[data-expert-card="research-notes"]');
   const start = () => card()?.querySelector('[data-expert-start]');
+  const startExample = () => card()?.querySelector('[data-expert-start=example]');
   const namedButton = (root, label) => [...root.querySelectorAll('button')].find(node => node.textContent === label);
   const refButton = ref => [...$('report').querySelectorAll('[data-expert-evidence]')].find(node => node.dataset.expertEvidence === ref);
   const checks = [];
@@ -28,7 +29,7 @@
     message.dispatchEvent(new Event('input', {bubbles:true}));
     settingsPage();
     await wait(() => card(), 'Expert catalog did not load');
-    assert(start().hidden, 'A non-installed expert can be started');
+    assert(start().hidden && startExample().hidden, 'A non-installed expert can be started');
     card().querySelector('button').click();
     await wait(() => start() && !start().hidden, 'Installed expert cannot be started');
 
@@ -58,13 +59,47 @@
     checks.push('install-handoff-from-professional-preserves-original-draft');
     window.fetch = fetchRequest;
 
+    const {sample_question: sample} = (await api('memory/experts')).catalog.find(expert => expert.id === 'research-notes');
+    settingsPage();
+    await wait(() => startExample() && !startExample().hidden, 'Installed expert has no example action');
+    card().querySelector('summary').click();
+    assert(card().querySelector('details').innerText.includes(sample), 'The directory is missing the editable question');
+    const submissions = [];
+    window.fetch = (url, options) => {
+      if (url === '/api/tasks' && options.method === 'POST') submissions.push(JSON.parse(options.body));
+      return fetchRequest(url, options);
+    };
+    startExample().click();
+    await wait(() => document.body.dataset.view === 'analysis' && message.value === sample, 'Example did not start an editable draft');
+    const exampleId = $('conversation-id').value;
+    const reopened = AnalysisMode.read(draftKey(exampleId));
+    assert(exampleId !== created && reopened?.message === sample && reopened.expert === 'research-notes',
+      'Example was not saved with its own expert and session');
+    const conversation = $('conversation-id');
+    const switchConversation = async id => {
+      conversation.value = id;
+      conversation.dispatchEvent(new Event('change', {bubbles:true}));
+      await wait(() => conversation.value === id && !$('task-form').inert, 'Could not switch example sessions');
+    };
+    await switchConversation(original);
+    assert(message.value === '旧会话的待分析问题', 'Example leaked into the original conversation');
+    await switchConversation(exampleId);
+    assert(message.value === sample && $('task-expert').value === 'research-notes', 'Saved example did not reopen with its expert');
+    assert(!submissions.length && !$('task-knowledge-consent').checked && !$('task-notify').checked,
+      'Example started a task or changed authorization');
+    checks.push('example-handoff-saves-a-separate-editable-draft');
+
     $('load-mock').click();
-    message.value = '经营现金流下降，整理待核实问题。';
+    const edited = sample + ' 优先整理经营现金流下降的待核实问题。';
+    message.value = edited;
     message.dispatchEvent(new Event('input', {bubbles:true}));
     $('task-knowledge-query').value = 'cash-flow declined';
     $('task-knowledge-consent').checked = true;
     $('analysis-send').click();
     await wait(() => Workbench.result()?.status.state === 'completed', 'Expert task did not complete');
+    assert(submissions.length === 1 && submissions[0].message === edited && submissions[0].expert_id === 'research-notes',
+      'Task did not receive the user-edited example');
+    window.fetch = fetchRequest;
     const task = Workbench.result();
     const analysis = task.artifacts[0].parts[0].data.analysis;
     assert(analysis.expert.id === 'research-notes', 'Task used the wrong expert');

@@ -112,8 +112,13 @@ class ExpertNativeToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.provider.requests), 2)
         initial, followup = self.provider.requests
         self.assertEqual(initial["model"], followup["model"])
-        self.assertIn("原文位置", initial["messages"][0]["content"])
-        self.assertNotIn(self.question, initial["messages"][0]["content"])
+        system_text = initial["messages"][0]["content"]
+        self.assertIn("原文位置", system_text)
+        self.assertIn("相互转引算同一来源", system_text)
+        self.assertIn("A lookup uses the function-call protocol in place of the final JSON for that turn.", system_text)
+        self.assertNotIn("No tools or email may be requested through model output.", system_text)
+        self.assertIn("No tools or email may be requested through model output.", followup["messages"][0]["content"])
+        self.assertNotIn(self.question, system_text)
         self.assertEqual(json.loads(initial["messages"][1]["content"])["data"]["question"], self.question)
         self.assertEqual(json.loads(followup["messages"][1]["content"])["data"]["tool_evidence"], [receipt])
         self.action = None

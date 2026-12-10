@@ -107,11 +107,33 @@ window.ComposerControls = (() => {
     update();
     return true;
   }
+  function canFillExpertQuestion(expert) {
+    return expert.id === currentExpert().id && Boolean(expert.sample_question) &&
+      AnalysisMode.active() === 'standard' && document.body.dataset.view === 'analysis' &&
+      !$('task-form').inert && !window.DesktopInteractions?.draftBlocked() && !message.value.trim();
+  }
+  function fillExpertQuestion(expertId) {
+    const expert = currentExpert();
+    if (expert.id !== expertId || !canFillExpertQuestion(expert)) return false;
+    message.value = expert.sample_question;
+    message.dispatchEvent(new Event('input', {bubbles:true}));
+    draftWrite(draftSnapshot());
+    close();
+    message.focus();
+    message.setSelectionRange(message.value.length, message.value.length);
+    return true;
+  }
   function expertPreparation(host, expert) {
     const details = text(host, 'details', '', 'expert-preparation input-editor');
     text(details, 'summary', '本轮准备');
     if (expert.required) text(details, 'p', `需要的资料 · ${expert.required}`, 'hint');
     if (expert.output) text(details, 'p', `预期产物 · ${expert.output}`, 'hint');
+    let fill;
+    if (expert.sample_question) {
+      text(details, 'p', `示例问题 · ${expert.sample_question}`, 'hint');
+      fill = row('填入示例问题', () => fillExpertQuestion(expert.id), false, details);
+      fill.dataset.expertExampleFill = '';
+    }
     const runtime = text(details, 'p', '', 'hint'); runtime.dataset.expertRuntime = ''; runtime.role = 'status';
     const knowledge = text(details, 'p', '', 'hint'); knowledge.dataset.expertKnowledge = '';
     const market = expert.market ? text(details, 'label', '', 'check') : null;
@@ -133,6 +155,10 @@ window.ComposerControls = (() => {
     row('配置本轮知识检索', openKnowledgeQuery, false, details);
     refreshExpertPreparation = () => {
       if (!details.isConnected) return;
+      if (fill) {
+        fill.disabled = !canFillExpertQuestion(expert);
+        fill.title = message.value.trim() ? '当前已有问题，可在专家目录用示例新建分析' : '填入后可编辑';
+      }
       const state = expertRuntime();
       const label = state.reason || `${state.model.name} 声明支持工具调用 · ${state.toolCount ? `${Math.min(state.toolCount, 12)} 项只读上下文工具可供补查` : '本轮无可用只读上下文工具'}`;
       if (runtime.textContent !== label) runtime.textContent = label;
@@ -479,6 +505,7 @@ window.ComposerControls = (() => {
     return stop;
   }
   const stopSpeech=speechInput(voice,message,()=>{const scope=AnalysisMode.capture();return ()=>AnalysisMode.current(scope);},error=>notice(error,true));
+  message.addEventListener('input', () => refreshExpertPreparation?.());
   $('task-form').addEventListener('submit',stopSpeech,true);
   function update(){
     if (marketSelection && !marketSelected()) marketSelection = null;
@@ -512,7 +539,7 @@ window.ComposerControls = (() => {
   desktop.addEventListener('change',syncMenu);
   new ResizeObserver(positionOptions).observe(dock);
   syncMenu();update();return {update,close,openModels,icon,button,effortPicker,effortLabel:level=>labels[levels.indexOf(level)]||'默认',modelChoices,speechInput,
-    setExperts(catalog){experts=catalog?.[0]?.id==='general'?catalog:[general];update();}, selectExpert,
+    setExperts(catalog){experts=catalog?.[0]?.id==='general'?catalog:[general];update();}, selectExpert,fillExpertQuestion,
     applyExpert(request){
       delete request.expert_id;delete request.expert_market;
       const id=$('task-expert').value;

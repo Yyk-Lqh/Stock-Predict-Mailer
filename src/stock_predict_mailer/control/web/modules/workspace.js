@@ -220,7 +220,7 @@ window.Workbench = (() => {
       }
     }
   }
-  async function newAnalysis({expertId, current = () => true, signal} = {}) {
+  async function newAnalysis({expertId, useExample = false, current = () => true, signal} = {}) {
     if (AnalysisMode.active() === 'legacy') {
       if (window.DesktopWorkbench) await window.DesktopWorkbench.setMode('hall');
       else await switchMode('standard');
@@ -234,7 +234,10 @@ window.Workbench = (() => {
     if (!AnalysisMode.current(scope) || expected !== revision(scope.mode) || !current()) return;
     await select(item.id, {save: false});
     if (!AnalysisMode.current(scope) || selected !== item.id || document.body.dataset.view !== 'analysis') return;
-    if (expertId && !window.ComposerControls.selectExpert(expertId)) notice('该专家当前不可用，请在输入区重新选择。', true);
+    if (expertId) {
+      if (!window.ComposerControls.selectExpert(expertId)) notice('该专家当前不可用，请在输入区重新选择。', true);
+      else if (useExample) window.ComposerControls.fillExpertQuestion(expertId);
+    }
     heading('新建分析');
     $('conversation-message').focus();
     return item.id;

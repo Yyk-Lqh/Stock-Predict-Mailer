@@ -14,9 +14,12 @@ import time
 from datetime import timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import Annotated
 
 from cryptography.fernet import Fernet
+from pydantic import Field
 
+from stock_predict_mailer.agent_service.adapters import MockContextAdapter
 from stock_predict_mailer.agent_service.analysis import AnalysisAgent
 from stock_predict_mailer.agent_service.contracts import ServiceError, utcnow
 from stock_predict_mailer.agent_service.forecast_archive import ForecastArchive
@@ -75,7 +78,7 @@ def seed_long_workflow_trace(store):
     store.append_event = append_with_trace
 
 
-def start_agent_provider(server, port, prediction=False, *, expert=False):
+def start_agent_provider(server, port, prediction=False, *, expert=False, tool_timeline=None):
     provider = ThreadingHTTPServer(("127.0.0.1", port), Provider)
     provider.requests = []
     tool_call = {"content": None, "tool_calls": [{"id": "browser_call", "type": "function",
@@ -89,24 +92,39 @@ def start_agent_provider(server, port, prediction=False, *, expert=False):
         provider.actions = []
 
         def reply(payload):
+            if tool_timeline is not None:
+                tool_timeline.append({"kind": "model", "index": len(provider.requests) - 1})
             data = json.loads(payload["messages"][-1]["content"])["data"]
-            if payload.get("tools") and not data.get("tool_evidence"):
-                return {"content": None, "tool_calls": [{"id": "fixture-expert-context", "type": "function", "function": {
-                    "name": "context_1", "arguments": json.dumps({"subject": data["prediction"]["subject"]}),
-                }}]}
+            question = data.get("question", "")
+            evidence = data.get("tool_evidence", [])
+            declared = payload.get("tools", [])
+            if question.startswith("先查日线再算") and declared:
+                tools = declared[-1:] if not evidence else declared[:1]
+            elif (declared and (tool_timeline is None or not data["facts"]) and
+                  (not evidence or question.startswith("逐项补查") and all(item["status"] == "empty" for item in evidence))):
+                tools = declared[:2 if question.startswith("同时补查") else 1]
+            else:
+                tools = []
+            if tools:
+                return {"content": None, "tool_calls": [{"id": f"fixture-expert-context-{index}", "type": "function", "function": {
+                    "name": tool["function"]["name"], "arguments": json.dumps({"subject": data["prediction"]["subject"]}),
+                }} for index, tool in enumerate(tools)]}
             selected = [data["allowed_evidence_ids"][0],
                         *(fact["id"] for fact in data.get("facts", [])[:1]),
                         *(item["citation_id"] for item in data.get("source_material", {}).get("results", [])[:1]),
                         *(item["id"] for item in data.get("tool_evidence", []) if item["status"] == "returned")]
-            return json.dumps({"conclusion_codes": ["INSUFFICIENT"], "evidence_ids": selected,
-                               "uncertainty_codes": ["MODEL_UNVERIFIED"], "delegate_roles": [], "expert_review": {
+            answer = {"conclusion_codes": ["INSUFFICIENT"], "evidence_ids": selected,
+                      "uncertainty_codes": ["MODEL_UNVERIFIED"], "delegate_roles": []}
+            if "question" in data:
+                answer["expert_review"] = {
                                    "findings": [
                                        {"kind": "inference", "text": "合成资料需核对现金流口径。", "evidence_ids": selected, "section": "drivers"},
                                        {"kind": "scenario", "text": "以所示报告期为范围整理研究问题。", "evidence_ids": [], "section": "assessment"},
                                        {"kind": "risk", "text": "材料齐备后才能校验现金流的持续性。", "evidence_ids": []},
                                    ],
                                    "missing_inputs": ["经营现金流明细"], "verification": ["检查原文与回执"],
-                               }})
+                }
+            return json.dumps(answer)
 
         provider.reply = reply
     worker = threading.Thread(target=provider.serve_forever, daemon=True)
@@ -125,6 +143,95 @@ def start_agent_provider(server, port, prediction=False, *, expert=False):
     settings["agents"]["main"]["tools"] = [mcp["id"] + ":get_context"]
     server.store.save_settings(settings)
     return provider
+
+
+def start_tool_directory_provider(port, timeline, *, runtime_tools=False):
+    import uvicorn
+    from mcp.server.fastmcp import FastMCP
+
+    app = FastMCP("Local analysis tool fixture", host="127.0.0.1", port=port, json_response=True, stateless_http=True)
+    calls = []
+
+    def read(tool, subject):
+        calls.append({"tool": tool, "arguments": {"subject": subject}})
+        timeline.append({"kind": "mcp", "index": len(calls) - 1})
+        data = MockContextAdapter().fetch()
+        data.pop("chart_data")
+        data["subject"] = subject
+        data["synthetic"] = True
+        data["facts"][0]["id"] = f"fixture-{tool}"
+        return data
+
+    @app.tool()
+    def closes(subject: str) -> dict:
+        """Synthetic pricing context used to verify tool selection."""
+        return read("closes", subject)
+
+    @app.tool()
+    def fundamentals(subject: str) -> dict:
+        """Synthetic company context used to verify a second selected tool."""
+        return read("fundamentals", subject)
+
+    @app.tool()
+    def wrong_parameter(region: str) -> dict:
+        """Incompatible context tool used to verify contract screening."""
+        return {"region": region}
+
+    @app.tool()
+    def china_equity(subject: Annotated[str, Field(pattern=r"^[0-9]{6}\.(SH|SZ)$")]) -> dict:
+        """Synthetic tool with a restricted equity identifier."""
+        return read("china_equity", subject)
+
+    if runtime_tools:
+        @app.tool()
+        def empty_context(subject: str) -> dict:
+            """Return a valid synthetic context without observations."""
+            return {**read("empty_context", subject), "facts": []}
+
+        @app.tool()
+        async def delayed_context(subject: str) -> dict:
+            """Pause after recording arrival so the console can revoke or cancel."""
+            value = read("delayed_context", subject)
+            await asyncio.sleep(6)
+            return value
+
+        @app.resource("fixture://runtime/calls")
+        def observations() -> str:
+            return json.dumps(calls)
+
+    provider = uvicorn.Server(uvicorn.Config(app.streamable_http_app(), host="127.0.0.1", port=port, log_level="error"))
+    worker = threading.Thread(target=provider.run, daemon=True)
+    worker.start()
+    return provider, worker, calls
+
+
+def start_finance_context_provider(port):
+    from unittest.mock import patch
+
+    import uvicorn
+
+    from mcp_server import finance_context
+
+    data = finance_context.demo_data()
+    recent = utcnow() - timedelta(minutes=4)
+    data.quotes.append(data.quotes[0].model_copy(update={"close": 9999, "observed_at": recent, "available_at": recent}))
+    data.filings.append(data.filings[0].model_copy(update={"revenue": 9999, "observed_at": recent, "available_at": recent}))
+    data.filings.append(data.filings[0].model_copy(update={"symbol": "000001.SZ"}))
+    calls = []
+    lookup = finance_context._latest
+
+    def record(rows, subject, as_of):
+        tool = "quote_snapshot" if rows is data.quotes else "filing_snapshot"
+        calls.append({"tool": tool, "arguments": {"subject": subject, "as_of": as_of.isoformat()}})
+        return lookup(rows, subject, as_of)
+
+    app = finance_context.build(data, port)
+    provider = uvicorn.Server(uvicorn.Config(app.streamable_http_app(), host="127.0.0.1", port=port, log_level="error"))
+    lookup_patch = patch.object(finance_context, "_latest", record)
+    lookup_patch.start()
+    worker = threading.Thread(target=provider.run, daemon=True)
+    worker.start()
+    return provider, worker, lookup_patch, calls
 
 
 def start_classifier_provider(server, port):
@@ -198,6 +305,33 @@ def start_stock_stream_provider(server):
     return provider, profile
 
 
+def market_context_fixture(server):
+    from unittest.mock import patch
+
+    from stock_predict_mailer.control import workflow_stock
+    from stock_predict_mailer.control.market_feed import SHANGHAI
+    from stock_predict_mailer.core import write_json
+
+    oracle = workflow_stock.daily_bars
+    write_json(server.store.root / "market.json", {"sources": ["market_tencent"]})
+
+    def bars(symbol, start, end, timeout):
+        assert symbol in ("sh600519", "sz000001") and (end - start).days + 1 == 60 and timeout > 0
+        if symbol == "sz000001":
+            return []
+        today = utcnow().astimezone(SHANGHAI).date()
+        prices = [{"at": (today - timedelta(days=index)).isoformat(), "close": 131 - index}
+                  for index in range(11, 0, -1)]
+        return [*prices, {"at": (today + timedelta(days=1)).isoformat(), "close": 9999}]
+
+    def synthetic(*args, **kwargs):
+        result = oracle(*args, **kwargs)
+        return {**result, "source": "本地合成收盘行情", "synthetic": True} if result["status"] == "ok" else result
+
+    return (patch("stock_predict_mailer.plugins.builtin.market.TencentSource.bars", side_effect=bars),
+            patch.object(workflow_stock, "daily_bars", side_effect=synthetic))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8768)
@@ -214,6 +348,11 @@ def main():
     parser.add_argument("--agent-provider-port", type=int, help="Serve local Agent model and read-only MCP fixtures.")
     parser.add_argument("--agent-prediction", action="store_true", help="Return an Agent result with verified forecast evidence.")
     parser.add_argument("--expert-fixture", action="store_true", help="Return expert findings with synthetic source and tool evidence.")
+    parser.add_argument("--tool-http-port", type=int, help="Run a local analysis MCP tool fixture on this port.")
+    parser.add_argument("--tool-evidence", type=Path, help="Save synthetic model and MCP observations when the fixture exits.")
+    parser.add_argument("--tool-runtime-fixture", action="store_true", help="Expose local empty and delayed tools for runtime checks.")
+    parser.add_argument("--market-context-fixture", action="store_true", help="Return dated synthetic bars for ordinary analysis.")
+    parser.add_argument("--finance-context-port", type=int, help="Serve the local finance MCP example on this port.")
     parser.add_argument("--classifier-provider-port", type=int, help="Serve a deterministic semantic classifier on loopback.")
     parser.add_argument("--mock-delay", type=float, default=0, help="Synthetic model latency in seconds, for cancellation checks (0–5).")
     parser.add_argument("--stop-on-stdin-eof", action="store_true", help="Stop and clean up when the browser runner closes stdin.")
@@ -222,6 +361,11 @@ def main():
         parser.error("--mock-delay must be between 0 and 5")
     if args.expert_fixture and (args.agent_provider_port or args.agent_prediction):
         parser.error("--expert-fixture uses its own local Agent provider")
+    if ((args.tool_http_port or args.finance_context_port or args.tool_evidence) and not args.expert_fixture
+            or args.tool_evidence and not (args.tool_http_port or args.finance_context_port or args.market_context_fixture)):
+        parser.error("tool evidence needs a tool fixture and --expert-fixture")
+    if args.tool_runtime_fixture and not args.tool_http_port:
+        parser.error("--tool-runtime-fixture needs --tool-http-port")
     stopped = threading.Event()
     schema_provider = None
     stock_provider = None
@@ -229,6 +373,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="console-browser-") as folder:
         server = make_server(Path(folder), args.port, Fernet.generate_key(), MarketFeed(fetchers=()),
                              require_embeddings=args.knowledge_embeddings)
+        market_patches = market_context_fixture(server) if args.market_context_fixture else ()
+        market_mocks = [market_patch.start() for market_patch in market_patches]
         if synthetic_stock:
             from unittest.mock import patch
 
@@ -316,8 +462,13 @@ def main():
                 "market_state": {"type": "string", "enum": ["open", "closed"]}}, "required": ["market_state"]}),
                 "检查需求并给出可验证的步骤。"]
             threading.Thread(target=schema_provider.serve_forever, daemon=True).start()
-        agent_provider = (start_agent_provider(server, args.agent_provider_port or 0, args.agent_prediction, expert=args.expert_fixture)
+        tool_timeline = [] if args.tool_http_port else None
+        agent_provider = (start_agent_provider(server, args.agent_provider_port or 0, args.agent_prediction, expert=args.expert_fixture,
+                                               tool_timeline=tool_timeline)
                           if args.agent_provider_port or args.expert_fixture else None)
+        tools = (start_tool_directory_provider(args.tool_http_port, tool_timeline, runtime_tools=args.tool_runtime_fixture)
+                 if args.tool_http_port else None)
+        finance_tools = start_finance_context_provider(args.finance_context_port) if args.finance_context_port else None
         classifier_provider = start_classifier_provider(server, args.classifier_provider_port) if args.classifier_provider_port else None
         if args.stop_on_stdin_eof:
             def stop_when_parent_exits():
@@ -345,6 +496,8 @@ def main():
                 time.sleep(.05)
             if synthetic_stock:
                 stock_patch.stop()
+            for market_patch in reversed(market_patches):
+                market_patch.stop()
             if stock_provider:
                 stock_provider.shutdown()
                 stock_provider.server_close()
@@ -354,6 +507,26 @@ def main():
             if agent_provider:
                 agent_provider.shutdown()
                 agent_provider.server_close()
+            if market_mocks and args.tool_evidence:
+                calls = [{"symbol": call.args[1], "as_of": call.kwargs["as_of"].isoformat()} for call in market_mocks[1].call_args_list]
+                args.tool_evidence.write_text(json.dumps({"market_calls": calls, "model_requests": agent_provider.requests},
+                                                         ensure_ascii=False, indent=2), encoding="utf-8")
+            if tools:
+                provider, worker, calls = tools
+                provider.should_exit = True
+                worker.join(timeout=5)
+                if args.tool_evidence:
+                    args.tool_evidence.write_text(json.dumps({"mcp_calls": calls, "model_requests": agent_provider.requests,
+                                                             "timeline": tool_timeline},
+                                                             ensure_ascii=False, indent=2), encoding="utf-8")
+            if finance_tools:
+                provider, worker, lookup_patch, calls = finance_tools
+                provider.should_exit = True
+                worker.join(timeout=5)
+                lookup_patch.stop()
+                if args.tool_evidence:
+                    args.tool_evidence.write_text(json.dumps({"mcp_calls": calls, "model_requests": agent_provider.requests},
+                                                             ensure_ascii=False, indent=2), encoding="utf-8")
             if classifier_provider:
                 classifier_provider.shutdown()
                 classifier_provider.server_close()

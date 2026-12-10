@@ -67,7 +67,7 @@ class TaskRequest(Closed):
     knowledge_to_model: bool = False
 
 
-def validate_result(raw, role, p, facts, knowledge_ids=(), *, expert=False):
+def validate_result(raw, role, p, facts, knowledge_ids=(), *, expert=False, section_ids=()):
     fields = {"conclusion_codes", "evidence_ids", "uncertainty_codes", "delegate_roles"}
     allowed = set(INFERENCES) | set(RECOMMENDATIONS) | set(RISK_TEXT)
     if not isinstance(raw, dict) or set(raw) != (fields | {"expert_review"} if expert else fields):
@@ -91,12 +91,17 @@ def validate_result(raw, role, p, facts, knowledge_ids=(), *, expert=False):
     review = {}
     if expert:
         try:
-            validate_expert_review(raw["expert_review"], references)
+            validate_expert_review(raw["expert_review"], references, section_ids=section_ids)
         except ServiceError as exc:
             raise ServiceError("INVALID_AGENT_RESULT", exc.message) from None
         review = {"expert_review": raw["expert_review"]}
     return {"role": role, "status": "completed", "conclusions": raw["conclusion_codes"], "evidence_ids": raw["evidence_ids"], **review,
             "uncertainty": raw["uncertainty_codes"], "delegate_roles": list(dict.fromkeys(raw["delegate_roles"]))}
+
+
+def _expert_model_settings(settings, snapshot):
+    method = resolve_expert(snapshot["id"], version=snapshot["version"])
+    return {**settings, "expert_instruction": method.prompt(), "expert_sections": method.section_snapshot()}
 
 
 def a2a_task(tid, state, *, context_id=None, result=None, error=None, brief=None, workflow=None, mode=None):
@@ -360,8 +365,7 @@ class Orchestrator:
                     raise ServiceError("EXPERT_NOT_INSTALLED", "此专家未安装或已卸载，请安装后重试或重新选择专家")
                 if settings["agents"]["main"]["endpoint_id"]:
                     raise ServiceError("EXPERT_MODEL_REQUIRED", "当前外部主 Agent 不支持专家视角，请在角色协作中配置本机主 Agent，或使用通用分析")
-                expert = resolve_expert(expert_id, version=request["_expert"]["version"])
-                settings = {**settings, "expert_instruction": expert.prompt()}
+                settings = _expert_model_settings(settings, request["_expert"])
             if submission:
                 request["_submission"] = submission
             brief = task_brief(request)
@@ -635,8 +639,10 @@ class Orchestrator:
         knowledge_ids = [r["citation_id"] for r in data.get("source_material", {}).get("results", [])] if role == "main" else []
         if role == "main":
             knowledge_ids.extend(item["id"] for item in data.get("tool_evidence", []) if item["status"] == "returned")
+        specialist = role == "main" and bool(settings.get("expert_instruction"))
+        sections = settings.get("expert_sections", ()) if specialist else ()
         return validate_result(raw, role, data["prediction"], data.get("facts", []), knowledge_ids,
-                               expert=role == "main" and bool(settings.get("expert_instruction")))
+                               expert=specialist, section_ids=tuple(section["id"] for section in sections))
 
     async def peer(self, role, data, inline=None):
         if role not in ("prediction", "risk", "advice"):
@@ -891,8 +897,7 @@ class Orchestrator:
                      "report_format": request.get("report_format")}
         if specialist:
             if "expert_instruction" not in settings:
-                method = resolve_expert(expert["id"], version=expert["version"])
-                settings = {**settings, "expert_instruction": method.prompt()}
+                settings = _expert_model_settings(settings, expert)
             main_data["question"] = request.get("message", "")
             if series and expert["id"] in ("technical", "quant-review"):
                 main_data["chart_excerpt"] = {"unit": series["unit"], "series": {
@@ -1008,6 +1013,8 @@ class Orchestrator:
                 analysis["expert_tools"] = main_data["tool_evidence"]
             review = next((result["expert_review"] for result in reversed(results) if "expert_review" in result), None)
             if review:
+                if any("section" in item for item in review["findings"]):
+                    review = {**review, "sections": settings["expert_sections"]}
                 analysis["expert_review"] = review
         if cid:
             preference = next((item["report_format"] for item in budget.recalled if item.get("report_format")), None)

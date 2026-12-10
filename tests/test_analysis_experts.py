@@ -6,34 +6,36 @@ from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
+from stock_predict_mailer.agent_service.analysis import validate_expert_review
 from stock_predict_mailer.agent_service.contracts import ServiceError
+from stock_predict_mailer.agent_service.reporting import render
 from stock_predict_mailer.control.analysis_experts import CATALOG, resolve
 from stock_predict_mailer.control.orchestrator import Orchestrator
 from test_control import Fixture
 from test_workflow_llm import Provider
 
 ROLE_METHODS = (
-    ("finance", "3", "事前预期"),
-    ("stocks", "4", "股份类别"),
-    ("fundamentals", "3", "客户更替"),
-    ("earnings", "3", "应收及合同资产"),
-    ("valuation", "4", "企业价值到股权价值的桥"),
-    ("technical", "4", "有效点数"),
-    ("industry", "3", "有效产能"),
-    ("macro-policy", "4", "初值与修订值"),
-    ("events", "4", "审批、交割及终止条件"),
-    ("risk-scenarios", "3", "缓冲资源"),
-    ("portfolio", "4", "穿透去重"),
-    ("quant-review", "4", "重叠标签"),
-    ("index-etf", "3", "跟踪误差的波动"),
-    ("fixed-income", "3", "到期缺口"),
-    ("research-notes", "2", "支持、反驳或未覆盖"),
-    ("market-close", "2", "市场广度"),
-    ("stock-screen", "2", "未知值不作零"),
-    ("factor-research", "2", "行业中性前后"),
-    ("operating-budget", "2", "贡献桥闭合"),
-    ("due-diligence", "2", "证据充分性"),
-    ("deal-research", "2", "固定、或有对价"),
+    ("finance", "4", "金融传导渠道"),
+    ("stocks", "5", "经营与估值依据"),
+    ("fundamentals", "4", "单位经济性与护城河"),
+    ("earnings", "4", "异常科目"),
+    ("valuation", "5", "敏感性与情景"),
+    ("technical", "5", "量价与图形核验"),
+    ("industry", "4", "供需与盈利分布"),
+    ("macro-policy", "5", "跨时段传导"),
+    ("events", "5", "变动条款与原文"),
+    ("risk-scenarios", "4", "压力触发与领先指标"),
+    ("portfolio", "5", "重叠暴露与相关性"),
+    ("quant-review", "5", "样本外与成本核验"),
+    ("index-etf", "4", "费用与跟踪表现"),
+    ("fixed-income", "4", "信用利差与现金覆盖"),
+    ("research-notes", "3", "主张与原文证据"),
+    ("market-close", "3", "板块、成交与广度"),
+    ("stock-screen", "3", "逐项判定与理由"),
+    ("factor-research", "3", "分层与样本外证据"),
+    ("operating-budget", "3", "偏差贡献与残差"),
+    ("due-diligence", "3", "红旗证据矩阵"),
+    ("deal-research", "3", "对价、摊薄与融资"),
 )
 
 
@@ -54,7 +56,8 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
         samples = set()
         for entry in CATALOG[1:]:
             with self.subTest(role=entry["id"]):
-                prompt = resolve(entry["id"]).prompt()
+                expert = resolve(entry["id"])
+                prompt = expert.prompt()
                 for label in ("角色职责", "必需输入", "可选输入", "优先证据", "分析步骤", "缺失与冲突", "工具使用", "取证边界", "输出要求"):
                     self.assertIn(label, prompt)
                 for field in ("tags", "required", "optional", "example", "output"):
@@ -65,13 +68,32 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(sample, prompt)
                 samples.add(sample)
                 previous = resolve(entry["id"], version=str(int(entry["version"]) - 1))
-                self.assertNotIn("取证边界", previous.prompt())
+                self.assertFalse(previous.section_snapshot())
+                self.assertNotIn("研判专题：", previous.prompt())
+                self.assertEqual(len(expert.section_snapshot()), 3)
+                for section in expert.section_snapshot():
+                    self.assertIn(f"{section['id']}={section['title']}", prompt)
         with self.assertRaisesRegex(ServiceError, "提示词版本不可用"):
             resolve("earnings", version="99")
         with self.assertRaisesRegex(ServiceError, "未知专家"):
             self.engine.submit({"prediction": self.prediction, "expert_id": "unregistered"}, self.owner)
         with self.assertRaisesRegex(ServiceError, "仅用于普通分析"):
             self.engine.submit({"workflow": {}, "expert_id": "stocks"}, self.owner)
+
+    def test_section_and_evidence_are_validated_separately(self):
+        finding = {"kind": "fact", "text": "合成报表的经营现金流下降。", "evidence_ids": ["fact-cash"], "section": "drivers"}
+        review = {"findings": [finding], "missing_inputs": [], "verification": []}
+        validate_expert_review(review, {"fact-cash"}, section_ids=("drivers",))
+        with self.assertRaisesRegex(ServiceError, "专题"):
+            validate_expert_review(review, {"fact-cash"})
+        with self.assertRaisesRegex(ServiceError, "引用"):
+            validate_expert_review(review, set(), section_ids=("drivers",))
+        sections = resolve("earnings").section_snapshot()
+        validate_expert_review({**review, "sections": sections}, {"fact-cash"}, saved=True)
+        with self.assertRaisesRegex(ServiceError, "字段"):
+            validate_expert_review({**review, "sections": sections}, {"fact-cash"}, section_ids=("drivers",))
+        with self.assertRaisesRegex(ServiceError, "专题"):
+            validate_expert_review({**review, "sections": sections[::-1]}, {"fact-cash"}, saved=True)
 
     async def test_same_adapter_receives_distinct_methods_and_merge(self):
         cid = self.engine.memory.new(self.owner)["id"]
@@ -104,20 +126,27 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
                     "findings": [{"kind": "inference", "text": "现有预测无法解释现金转化。", "evidence_ids": evidence[:2]}],
                     "missing_inputs": ["经营现金流明细"], "verification": ["核对同口径报表"],
                 }
+                if "研判专题：" in payload["messages"][0]["content"]:
+                    findings = result["expert_review"]["findings"]
+                    findings[0]["section"] = "drivers"
+                    findings.append({"kind": "scenario", "text": "情景：假设可比期间一致。", "evidence_ids": [],
+                                     "section": "assessment"})
+                    findings.append({"kind": "risk", "text": "合成样本的适用范围待核对。", "evidence_ids": []})
                 if "peer_results" not in data:
                     result["delegate_roles"] = ["risk"]
             return json.dumps(result, ensure_ascii=False)
 
         provider.reply = complete
-        for expert_id, version, term in (*ROLE_METHODS, ("earnings", "2", "检查应收、存货、预收")):
+        for expert_id, version, term in (*ROLE_METHODS, ("earnings", "3", "应收及合同资产")):
             start = len(provider.requests)
-            previous = version == "2" and expert_id == "earnings"
+            method = resolve(expert_id, version=version)
+            sections = method.section_snapshot()
             merge = expert_id in ("finance", "earnings", "due-diligence")
             task = self.engine.prepare({"prediction": self.prediction, "conversation_id": cid,
                                         "message": question, "complexity": "complex" if merge else "simple", "expert_id": expert_id,
                                         "knowledge_query": "cash conversion", "knowledge_to_model": True}, self.owner)
-            if previous:
-                task["_expert"] = resolve(expert_id, version=version).snapshot()
+            if not sections:
+                task["_expert"] = method.snapshot()
             record = await asyncio.wait_for(self.engine.execute(f"case-{expert_id}-{version}", task, frozen_settings=settings), 12)
             self.assertEqual(record["status"]["state"], "completed", record)
             receipt = record["artifacts"][0]["parts"][0]["data"]
@@ -125,6 +154,17 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(receipt["analysis"]["expert_review"]["missing_inputs"], ["经营现金流明细"])
             self.assertEqual(receipt["analysis"]["expert"]["version"], version)
             self.assertEqual(len(receipt["analysis"]["knowledge_evidence"]["used_ids"]), 1)
+            review = receipt["analysis"]["expert_review"]
+            self.assertEqual(review.get("sections", []), sections)
+            if sections:
+                first, second, empty = [section["title"] for section in sections]
+                for rendered in render(receipt["analysis"]):
+                    self.assertLess(rendered.index(first), rendered.index(second))
+                    self.assertLess(rendered.index(second), rendered.index("补充研判"))
+                    self.assertNotIn(empty + "\n\n", rendered)
+                    self.assertNotIn(f"<p>{empty}</p>", rendered)
+            else:
+                self.assertNotIn("补充研判", render(receipt["analysis"])[0])
             received = []
             for payload in provider.requests[start:]:
                 self.assertEqual(payload["model"], "mock-experts")
@@ -134,7 +174,7 @@ class AnalysisExpertTests(unittest.IsolatedAsyncioTestCase):
                 data = json.loads(user_data["content"])["data"]
                 self.assertIn(term, prompt)
                 self.assertIn(f"（{expert_id}，版本 {version}）", prompt)
-                self.assertEqual("取证边界" in prompt, not previous)
+                self.assertEqual("研判专题：" in prompt, bool(sections))
                 self.assertNotIn(question, prompt)
                 self.assertNotIn("Audit marker", prompt)
                 self.assertEqual(data["question"], question)

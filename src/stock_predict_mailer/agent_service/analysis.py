@@ -22,6 +22,7 @@ RECOMMENDATIONS = {
     "DIVERSIFY": "结合个人风险承受能力评估集中持仓风险。",
     "WAIT": "在补充证据前避免仅凭单次预测采取行动。",
 }
+EXPERT_SECTION_IDS = ("assessment", "drivers", "implications")
 
 
 def identity(value):
@@ -111,13 +112,28 @@ class AnalysisAgent:
         return result
 
 
-def validate_expert_review(review, allowed):
-    keys(review, ("findings", "missing_inputs", "verification"))
+def _review_section_ids(sections):
+    if not isinstance(sections, list) or len(sections) != len(EXPERT_SECTION_IDS):
+        fail("专家研判专题列表无效")
+    for item, section_id in zip(sections, EXPERT_SECTION_IDS, strict=True):
+        keys(item, ("id", "title"))
+        title = item["title"]
+        if item["id"] != section_id or not isinstance(title, str) or not title.strip() or len(title) > 32:
+            fail("专家研判专题标题或标识无效")
+    return EXPERT_SECTION_IDS
+
+
+def validate_expert_review(review, allowed, *, section_ids=(), saved=False):
+    keys(review, ("findings", "missing_inputs", "verification"), ("sections",) if saved else ())
+    if saved and "sections" in review:
+        section_ids = _review_section_ids(review["sections"])
     findings = review["findings"]
     if not isinstance(findings, list) or not 1 <= len(findings) <= 6:
         fail("专家研判须包含 1 至 6 项")
     for item in findings:
-        keys(item, ("kind", "text", "evidence_ids"))
+        keys(item, ("kind", "text", "evidence_ids"), ("section",))
+        if "section" in item and item["section"] not in section_ids:
+            fail("专家研判专题标识无效")
         kind, refs = item["kind"], item["evidence_ids"]
         if kind not in ("fact", "inference", "scenario", "risk"):
             fail("专家研判类型无效")
@@ -201,7 +217,7 @@ def validate_analysis(value, settings=None):
             fail("专家研判缺少角色标识")
         evidence_ids = [item["citation_id"] for item in value.get("knowledge_evidence", {}).get("results", [])]
         allowed = {"prediction:" + value["prediction"]["prediction_id"], *(f["id"] for f in value["facts"]), *evidence_ids, *tool_ids}
-        validate_expert_review(value["expert_review"], allowed)
+        validate_expert_review(value["expert_review"], allowed, saved=True)
     if value["generated_at"] != value["prediction"]["generated_at"] or value["mode"] not in ("deterministic_no_llm", "http_bounded_agent", "orchestrated_bounded"):
         fail("分析时间或模式无效")
     for field in ("inferences", "recommendations", "limitations", "risks"):

@@ -16008,12 +16008,20 @@ window.DesktopReport = (() => {
       }
     }
     const labels={fact:'来源陈述',inference:'研判',scenario:'情景假设',risk:'风险'};
-    const findings=text(section,'ul','');
-    for (const item of review.findings) {
-      const finding = text(findings,'li',`${labels[item.kind]}：${item.text}`);
-      if (item.evidence_ids.length) {
-        const refs = text(finding, 'div', '依据 ', 'expert-finding-refs');
-        for (const ref of item.evidence_ids) linkFinding(refs, ref);
+    const topics = review.sections || [];
+    const topicIds = new Set(topics.map(topic => topic.id));
+    const groups = topics.map(topic => [topic.title, review.findings.filter(item => item.section === topic.id)]);
+    groups.push([topics.length ? '补充研判' : '', review.findings.filter(item => !topicIds.has(item.section))]);
+    for (const [title, items] of groups) {
+      if (!items.length) continue;
+      if (title) text(section, 'h4', title, 'expert-report-topic');
+      const findings = text(section, 'ul', '');
+      for (const item of items) {
+        const finding = text(findings,'li',`${labels[item.kind]}：${item.text}`);
+        if (item.evidence_ids.length) {
+          const refs = text(finding, 'div', '依据 ', 'expert-finding-refs');
+          for (const ref of item.evidence_ids) linkFinding(refs, ref);
+        }
       }
     }
     const checks = [['尚缺资料',review.missing_inputs],['验证条件',review.verification]].filter(([,items]) => items.length);

@@ -1,0 +1,23 @@
+.tools-shell { container-type: inline-size; container-name: tool-directory; }
+.tools-resource-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 14px; }
+@container tool-directory (min-width: 550px) {
+  .tools-resource-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container tool-directory (min-width: 850px) {
+  .tools-resource-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.tools-resource-footer > [role="status"] { flex-basis: 100%; overflow-wrap: anywhere; }
+.tools-resource-footer > [role="status"]:empty { display: none; }
+.tools-contract { grid-column: 1 / -1; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.tools-contract summary { cursor: pointer; min-height: 28px; }
+.tools-contract p { margin: 4px 0; }
+.tools-card-state { grid-column: 1 / -1; }
+.tools-contract pre { white-space: pre-wrap; max-height: 220px; overflow: auto; }
+.tools-shell :is(button, summary, input, select):focus-visible, .tools-dialog :is(button, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.composer-tool-choices { max-height: min(240px, 38vh); overflow: auto; }
+.composer-tool-choices .check { align-items: flex-start; padding: 6px; overflow-wrap: anywhere; }
+.composer-tool-choices small { display: block; color: var(--ink-3); }

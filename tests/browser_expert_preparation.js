@@ -30,13 +30,15 @@
     await useMemoryKey(user.key);
     ConsoleNavigation.navigate('analysis', {analysisMode:'standard'});
     for (const id of ['technical','market-close','research-notes']) await api(`memory/experts/${id}`, 'PUT');
+    await api('memory/tools/' + encodeURIComponent('stock:daily_bars'), 'PUT');
+    await ToolsCenter.loadInstalled(true);
     await ExpertSettings.refresh();
     const capable = AnalysisMode.model();
     await Workbench.newAnalysis();
     select('technical');
     let preparation = prepare();
     assert(preparation.textContent.includes('复权口径') && preparation.textContent.includes('预期产物'), 'Missing expert inputs or output');
-    assert(state().includes('1 项只读上下文工具') && market().disabled, 'Incorrect tool status without a ticker');
+    assert(state().includes('本轮无可用只读上下文工具') && market().disabled, 'Incorrect tool status without a ticker');
     const {sample_question: sample} = (await api('memory/experts')).catalog.find(expert => expert.id === 'technical');
     const question = $('conversation-message');
     const fill = preparation.querySelector('[data-expert-example-fill]');
@@ -81,6 +83,12 @@
     assert(!payload().expert_market, 'Authorization did not expire at submission');
     select('research-notes');
     assert(!market(), 'Non-market expert offers daily bars authorization');
+    [...prepare().querySelectorAll('button')].find(button => button.textContent === '选择本轮工具').click();
+    const removeMarket = () => menu.querySelector('[data-remove-analysis-tool="stock:daily_bars"]');
+    await wait(removeMarket);
+    assert(menu.textContent.includes('需要适用专家'), 'The draft did not explain why its previous choice is unavailable');
+    removeMarket().click();
+    assert(!ComposerControls.toolSnapshot().includes('stock:daily_bars'), 'The incompatible item was not removed from the draft');
     checks.push('ticker-and-expert-bound-market-consent');
 
     const mock = await api('models', 'POST', {name:'准备状态离线模型',provider:'mock'});

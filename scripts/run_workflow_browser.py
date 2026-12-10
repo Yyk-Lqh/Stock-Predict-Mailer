@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run professional workflow browser acceptance against disposable gstack fixtures."""
+"""Run console browser acceptance against disposable gstack fixtures."""
 from __future__ import annotations
 
 import argparse
@@ -19,6 +19,7 @@ TEMP = ROOT / ".tmp"
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 SUCCESS = ("passed", "completed", "restored")
 RUN_ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError)
+TOOL_DIRECTORY = "tool-directory"
 
 
 @dataclass(frozen=True)
@@ -75,13 +76,35 @@ GROUPS = {
         Scenario("webhook", "webhook", 18809, "workflowWebhookQA"),
         Scenario("github-push", "github", 18810, "workflowGitHubQA"),
         Scenario("github-release", "github", 18810, "workflowGitHubQA", query="?event=release"),
-        Scenario("mode-isolation", "mode_isolation", 18768, "modeIsolation", signal="state"),
+        Scenario("mode-isolation", "browser_mode_isolation.js", 18768, "modeIsolation", signal="state"),
     ),
     "templates": (
         Scenario("stock-research", "research", 20188, "researchWorkflowQA", options=STOCK),
         Scenario("stock-qa", "stock", 20188, "stockWorkflowQA", options=STOCK),
         Scenario("stock-stream", "stock", 20192, "stockWorkflowQA", options=("--stock-stream-fixture",), query="?stock-stream#analysis"),
         Scenario("prediction-agent", "prediction_agent", 9328, "workflowAgentQA", options=("--agent-provider-port", "9428", "--agent-prediction")),
+    ),
+    "tools": (
+        Scenario(TOOL_DIRECTORY, "browser_tool_directory.js", 19530, "toolDirectoryQA", query="#analysis",
+                 options=("--expert-fixture", "--tool-http-port", "19531")),
+        Scenario("tool-runtime", "browser_tool_runtime.js", 19550, "toolRuntimeQA", query="#analysis",
+                 options=("--expert-fixture", "--tool-http-port", "19551", "--tool-runtime-fixture")),
+        Scenario("tool-loading", "browser_tool_loading.js", 8952, "toolLoadingQA", query="#analysis",
+                 options=("--agent-provider-port", "8953", "--agent-prediction")),
+        Scenario("standard-tools", "browser_standard_tools.js", 8947, "standardToolsQA", query="#analysis"),
+        Scenario("expert-preparation", "browser_expert_preparation.js", 18783, "expertPreparationQA", query="#analysis",
+                 options=("--expert-fixture",)),
+        Scenario("openapi-summary", "browser_openapi_summary.js", 19540, "openApiQA", query="#tools"),
+        Scenario("finance-tools", "browser_finance_tools.js", 19560, "financeToolsQA", query="#analysis",
+                 options=("--expert-fixture",)),
+        Scenario("market-context", "browser_market_context.js", 19570, "marketContextQA", query="#analysis",
+                 options=("--market-context-fixture", "--expert-fixture")),
+        Scenario("finance-context-mcp", "browser_finance_context_mcp.js", 19580, "financeContextQA", query="#analysis",
+                 options=("--finance-context-port", "19581", "--expert-fixture")),
+        Scenario("finance-source-template", "browser_finance_source_template.js", 19590, "financeSourceQA", query="#tools",
+                 options=("--expert-fixture",)),
+        Scenario("tool-input-preview", "browser_tool_input_preview.js", 19595, "toolInputPreviewQA", query="#analysis",
+                 options=("--tool-http-port", "19596", "--expert-fixture")),
     ),
 }
 
@@ -147,15 +170,129 @@ def stop_fixture(process: subprocess.Popen) -> None:
         raise RuntimeError("Fixture failed to stop gracefully; see fixture.log") from None
 
 
+def capture_tool_stage(browser, stage, folder):
+    if stage == "directory":
+        installed = '[data-tools-tab="installed"]'
+        browser("js", f"document.querySelector('{installed}').focus()")
+        browser("press", "ArrowRight")
+        browser("wait", '[data-tools-tab="analysis"][aria-selected="true"]')
+        browser("press", "ArrowLeft")
+        browser("wait", installed + '[aria-selected="true"]')
+        for width, label, expected in ((1600, "desktop", 3), (820, "tablet", 2), (390, "narrow", 1)):
+            browser("viewport", f"{width}x950")
+            columns = browser("js", "getComputedStyle(document.querySelector('#tools-resource-grid')).gridTemplateColumns.split(' ').length")
+            if columns != str(expected):
+                raise RuntimeError(f"Tool directory at {width}px: expected {expected} columns, got {columns}")
+            browser("screenshot", str(folder / f"{label}.png"))
+        browser("viewport", "1600x1000")
+        browser("click", "#theme-toggle")
+        browser("wait", 'html[data-theme="dark"]')
+        browser("screenshot", str(folder / "dark.png"))
+        browser("click", "#theme-toggle")
+        browser("wait", 'html[data-theme="light"]')
+    elif stage == "selection":
+        browser("press", "Escape")
+        if browser("js", "document.activeElement.id") != "composer-tools":
+            raise RuntimeError("Closing ordinary tool selection with Escape did not return focus")
+        browser("click", "#composer-tools")
+        browser("wait", "#composer-popover .composer-tool-choices label:first-child input")
+    browser("screenshot", str(folder / f"{stage}.png"))
+
+
+def verify_tool_observations(result, trace):
+    """Compare the browser's five rounds with independent model and MCP observations."""
+    expected = [
+        (("closes",), ("returned",)),
+        (("closes", "fundamentals"), ("returned", "returned")),
+        ((), ()),
+        (("closes",), ("returned",)),
+        (("closes",), ("not_called",)),
+    ]
+    requests, receipts = result["requests"], result["receipts"]
+    models, calls = trace["model_requests"], trace["mcp_calls"]
+    if len(requests) != len(expected) or len(receipts) != len(expected) or len(models) != 6 or len(calls) != 4:
+        raise RuntimeError("Expected five submitted rounds, six model requests and four MCP calls")
+    timeline = [(item["kind"], item["index"]) for item in trace["timeline"]]
+    rounds = [
+        [("mcp", 0), ("model", 0)],
+        [("mcp", 1), ("mcp", 2), ("model", 1)],
+        [("model", 2)],
+        [("model", 3), ("mcp", 3), ("model", 4)],
+        [("model", 5)],
+    ]
+    if timeline != [event for round_events in rounds for event in round_events]:
+        raise RuntimeError("Model and MCP events do not match the five browser rounds in order")
+    if len({model["model"] for model in models}) != 1:
+        raise RuntimeError("Ordinary and expert rounds did not use the same model fixture")
+    subjects = [request["prediction"]["subject"] for request in requests]
+    observations = []
+    for index, ((names, statuses), request, receipt, events) in enumerate(zip(expected, requests, receipts, rounds, strict=True)):
+        bindings = request["tools"]
+        selected = tuple(binding.rsplit(":", 1)[-1] for binding in bindings)
+        results = receipt["receipts"]
+        if (request.get("tool_selection") != "installed" or selected != names
+                or [item["id"] for item in receipt["selected"]] != bindings
+                or [item["binding"] for item in results] != bindings
+                or tuple(item["status"] for item in results) != statuses):
+            raise RuntimeError(f"Tool selection and report do not agree for browser round {index + 1}")
+        invoked = [calls[number] for kind, number in events if kind == "mcp"]
+        expected_calls = [{"tool": name, "arguments": {"subject": subjects[index]}}
+                          for name, status in zip(names, statuses, strict=True) if status == "returned"]
+        if invoked != expected_calls:
+            raise RuntimeError(f"MCP arguments or selected tools differ in browser round {index + 1}")
+        declarations = []
+        for kind, number in events:
+            if kind != "model":
+                continue
+            model = models[number]
+            data = json.loads(model["messages"][-1]["content"])["data"]
+            if data["prediction"]["subject"] != subjects[index]:
+                raise RuntimeError(f"Model received a different subject in browser round {index + 1}")
+            tools = model.get("tools", [])
+            if number in (3, 5):
+                specs = [item["function"] for item in tools]
+                if len(specs) != 1 or specs[0]["name"] != "context_1" or not specs[0]["description"].endswith(names[0]):
+                    raise RuntimeError("Expert model did not receive exactly the selected context tool")
+                schema = specs[0]["parameters"]
+                if (schema["properties"] != {"subject": {"type": "string", "enum": [subjects[index]]}}
+                        or schema["required"] != ["subject"] or schema["additionalProperties"] is not False):
+                    raise RuntimeError("Expert tool declaration did not constrain arguments to the selected subject")
+            elif tools:
+                raise RuntimeError(f"Unexpected tool declarations for model request {number + 1}")
+            if number == 4 and not any(
+                item["id"] == "expert-tool:1" and item["status"] == "returned" for item in data.get("tool_evidence", [])
+            ):
+                raise RuntimeError("The expert follow-up did not receive the returned tool evidence")
+            declarations.append(tools)
+        citations = {ref for finding in receipt.get("references") or [] for ref in finding}
+        if ("expert-tool:1" in citations) != (index == 3):
+            raise RuntimeError(f"Expert tool citation does not match observed evidence in browser round {index + 1}")
+        observations.append({"task": receipt["id"], "selection": bindings, "receipts": results,
+                             "model_declarations": declarations, "mcp_calls": invoked, "citations": sorted(citations)})
+    return {"model": models[0]["model"], "rounds": observations}
+
+
 def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env: dict) -> dict:
     def browser(*args):
         return browser_command(browse, env, *args)
 
-    script = "browser_mode_isolation.js" if scenario.script == "mode_isolation" else f"browser_workflow_{scenario.script}.js"
+    script = scenario.script if scenario.script.endswith(".js") else f"browser_workflow_{scenario.script}.js"
     browser("viewport", "1600x1000")
     # Clear the preceding test's origin state on a static asset, before the console initializes.
     browser("goto", origin + "/style.css")
     browser("js", "localStorage.clear(); sessionStorage.clear();")
+    if scenario.name == "finance-source-template":
+        from mcp_server.finance_context import demo_data
+
+        dataset = demo_data()
+        dataset.namespace = "source-template"
+        dataset.quotes[0].close = 105.75
+        source = folder / "股票 资料.json"
+        broken = folder / "无效格式.json"
+        source.write_text(dataset.model_dump_json(), encoding="utf-8")
+        broken.write_text('{"synthetic": true}', encoding="utf-8")
+        paths = json.dumps({"good": str(source), "bad": str(broken)})
+        browser("js", f"sessionStorage.setItem('finance-source-fixture', {json.dumps(paths)});")
     browser("goto", origin + "/" + scenario.query)
     browser("wait", "--networkidle")
     if scenario.prepare:
@@ -199,7 +336,17 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             elif stage != "starting" and (stage != "running" or scenario.name == "chat"):
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", stage):
                     raise RuntimeError(f"Invalid screenshot stage: {stage!r}")
-                browser("screenshot", str(folder / f"{stage}.png"))
+                if scenario.name == TOOL_DIRECTORY:
+                    capture_tool_stage(browser, stage, folder)
+                elif stage == "finance-source-narrow":
+                    browser("viewport", "390x844")
+                    fitted = browser("js", "document.querySelector('.tools-dialog-finance-source').getBoundingClientRect().width < innerWidth")
+                    if fitted.strip() != "true":
+                        raise RuntimeError("The financial source dialog exceeds the narrow viewport")
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "1600x1000")
+                else:
+                    browser("screenshot", str(folder / f"{stage}.png"))
                 browser("js", f"window.{signal}={json.dumps(stage)}")
         time.sleep(.18)
     raise RuntimeError(f"Scenario timed out at {last or 'initialization'}")
@@ -210,9 +357,12 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
     log = folder / "fixture.log"
     screenshot = folder / "final.png"
     origin = f"http://127.0.0.1:{scenario.port}"
+    trace_path = folder / ("model-and-market.json" if scenario.name == "market-context" else "model-and-mcp.json")
+    traced = scenario.name in (TOOL_DIRECTORY, "finance-context-mcp", "market-context", "tool-input-preview")
+    options = scenario.options + (("--tool-evidence", str(trace_path)) if traced else ())
     with log.open("wb") as output:
         fixture = subprocess.Popen([sys.executable, "-u", "tests/" + scenario.fixture, "--port", str(scenario.port),
-                                    "--stop-on-stdin-eof", *scenario.options], cwd=ROOT, env=env, stdin=subprocess.PIPE,
+                                    "--stop-on-stdin-eof", *options], cwd=ROOT, env=env, stdin=subprocess.PIPE,
                                    stdout=output, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
         opened = False
         failure = None
@@ -245,6 +395,38 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
                     raise
     if fixture.returncode:
         raise RuntimeError(f"Console fixture exited with status {fixture.returncode}; see fixture.log")
+    if scenario.name == TOOL_DIRECTORY:
+        save_json(folder / "browser-rounds.json", result)
+        try:
+            observations = verify_tool_observations(result, read_object(trace_path.read_text(encoding="utf-8")))
+        except (KeyError, TypeError, IndexError) as exc:
+            raise RuntimeError(f"Tool evidence has missing or invalid fields: {exc}") from exc
+        save_json(folder / "observations.json", observations)
+        result["observations"] = "observations.json"
+    if scenario.name == "finance-context-mcp":
+        trace = read_object(trace_path.read_text(encoding="utf-8"))
+        if trace["mcp_calls"] != result["expected_calls"]:
+            raise RuntimeError(f"Local financial MCP calls differ from the selected rounds: {trace['mcp_calls']}")
+        model_tools = [tool["function"] for call in trace["model_requests"] for tool in call.get("tools", [])]
+        if not model_tools or any(set(tool["parameters"]["properties"]) != {"subject"} for tool in model_tools):
+            raise RuntimeError("The model's tool declarations must stay subject-only")
+        result["trace"] = trace_path.name
+    if scenario.name == "tool-input-preview":
+        trace = read_object(trace_path.read_text(encoding="utf-8"))
+        if trace["mcp_calls"] != result["expected_calls"]:
+            raise RuntimeError("MCP tool ran during preview or received arguments from the wrong round")
+        result["trace"] = trace_path.name
+    if scenario.name == "market-context":
+        trace = read_object(trace_path.read_text(encoding="utf-8"))
+        expected = []
+        for task in result["tasks"]:
+            request = task["request"]
+            code, exchange = request["subject"].lower().split(".")
+            expected.extend({"symbol": exchange + code, "as_of": request["generated_at"]} for item in task["activity"]
+                            if item["binding"] in ("stock:daily_bars", "stock:market_context") and item["attempts"] == 1)
+        if trace["market_calls"] != expected:
+            raise RuntimeError("Actual market calls differ from the task subjects, cutoffs or dispatch receipts")
+        result["trace"] = trace_path.name
     screenshot.rename(folder / "passed.png")
     return result
 

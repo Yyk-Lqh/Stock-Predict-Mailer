@@ -1,0 +1,27 @@
+{
+  "namespace": "my-research",
+  "synthetic": true,
+  "quotes": [
+    {
+      "symbol": "DEMO.SZ",
+      "observed_at": "2026-12-09T15:00:00+08:00",
+      "available_at": "2026-12-09T15:05:00+08:00",
+      "source": "合成收盘行情",
+      "currency": "CNY",
+      "close": 103.25,
+      "volume": 250000
+    }
+  ],
+  "filings": [
+    {
+      "symbol": "DEMO.SZ",
+      "observed_at": "2026-12-09T16:00:00+08:00",
+      "available_at": "2026-12-09T16:10:00+08:00",
+      "source": "合成公司披露",
+      "currency": "CNY",
+      "period": "2026Q3",
+      "revenue": 1200000,
+      "net_income": 150000
+    }
+  ]
+}

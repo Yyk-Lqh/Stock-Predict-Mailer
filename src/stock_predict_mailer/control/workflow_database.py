@@ -237,7 +237,7 @@ def _local_query(store, request, config):
             "queried_at": utcnow().isoformat(), "has_more": size > config["limit"], "row_count": min(size, config["limit"])}
 
 
-def query(store, request, config):
+def query(store, request, config, *, archive_before=None):
     """Read project task history within the run's owner and mode."""
     if config.get("source") == "sqlite":
         return _local_query(store, request, config)
@@ -257,9 +257,13 @@ def query(store, request, config):
               AND json_type(t.body,'$.artifacts[0].parts[0].data.analysis')='object'
               AND (? IS NULL OR json_extract(t.body,'$.metadata.request.subject')=? COLLATE NOCASE)
               AND (?=0 OR json_extract(t.body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id') IS NOT NULL)
+              AND (? IS NULL OR (m.owner=? AND julianday(json_extract(t.body,'$.status.timestamp'))<=julianday(?)
+                                 AND json_extract(t.body,'$.metadata.request.synthetic')=?))
             ORDER BY t.rowid DESC LIMIT ?
             """,
-            (request.get("_owner"), mode, mode, subject, subject, config["query"] == "archived", config["limit"] + 1),
+            (request.get("_owner"), mode, mode, subject, subject, config["query"] == "archived",
+             archive_before, request.get("_owner"), archive_before, (request.get("prediction") or {}).get("synthetic"),
+             config["limit"] + 1),
         ).fetchall()
     return {
         "source": "本地 SQLite · 任务记录", "query": config["query"], "scope": config["scope"], "subject": subject,

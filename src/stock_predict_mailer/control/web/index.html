@@ -6,6 +6,7 @@
 <title>Stock-Research-Workbench · 预测分析控制台</title>
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/experts.css">
+<link rel="stylesheet" href="/tools.css">
 </head>
 <body>
 <div class="animated-theme-background" aria-hidden="true">
@@ -241,7 +242,7 @@
           <dl class="guide-facts"><div><dt>入口</dt><dd>普通模式 → 左栏「新建分析」或「分析会话」。</dd></div><div><dt>准备</dt><dd>可用模型和有效预测。准备好标的、预测周期、模型版本和有效期；如有事实，核对出处、观测时间与可用时间。</dd></div></dl>
           <ol>
             <li>打开「分析资料」，填写或导入预测，再添加需要核对的事实。要做后续评估时，勾选「本轮先归档预测，再进行分析」，填写目标时点、评价口径和基准。</li>
-            <li>在输入区写明问题与约束。提交前检查本轮模型、分析参数、知识库和连接器。确实要投递时，再开启本轮邮件并选定已授权的收件人。</li>
+            <li>在输入区写明问题与约束。提交前检查本轮模型、分析参数、工具和知识资料。需要投递时，再开启本轮邮件并选定已授权的收件人。</li>
             <li>需要特定研究方法时，从输入区选择一位已安装专家，并打开「本轮准备」查看资料要求。安装和选择步骤见 <a href="#overview/experts" data-guide-topic="experts">专家模式</a>。</li>
             <li>从「工作进度」查看任务的受理及执行状态。离开页面后任务继续运行；返回原会话或任务记录即可查看最新状态。</li>
             <li>在「分析会话」打开原会话后再追问。检查沿用的预测和约束，过期预测应更换为同标的的新预测。邮件需要逐轮确认。</li>
@@ -259,7 +260,7 @@
           <ol>
             <li><strong>安装与选择</strong> 在「设置 → 专家模式」按类别、名称或标签找专家，查看详情并安装。可从已安装卡片点「新建分析」，或在现有普通会话点输入区的专家名称切换。每轮选择一位，随草稿恢复。通用分析始终可选。</li>
             <li><strong>准备资料</strong> 打开专家菜单中的「本轮准备」，核对所需资料和预期产物。可直接打开分析资料或配置本轮知识检索。需要模型读取命中片段时，再勾选本轮授权。</li>
-            <li><strong>按需补查</strong> 检查模型是否声明支持工具调用，以及连接器里的只读上下文工具。日线专家还需填写受支持的沪深代码并单独授权。换专家、换标的或提交后，需要重新确认日线授权。以报告回执核对实际调用。</li>
+            <li><strong>按需补查</strong> 选择支持工具调用的模型，并在输入区「工具」中选择只读上下文。日线专家还需填写受支持的沪深代码并单独授权。换专家、换标的或提交后，需要重新确认日线授权。以报告回执核对实际调用。</li>
             <li><strong>查看证据</strong> 在报告里核对专家名称和版本。点击研判下的预测、事实、知识片段或工具回执，可定位到依据并返回研判。知识来源定位仍按原资料库范围检查权限。</li>
             <li><strong>继续核对</strong> 在当前会话的最新专家报告中点击「继续核对」，可把「尚缺资料」和「验证条件」追加到原会话草稿。检查预测有效期，按本轮需要确认授权，再手动发送。</li>
           </ol>
@@ -333,7 +334,7 @@
           <ol>
             <li>在「MCP」添加并启用服务，使用「测试与发现」核对连接。展开「编辑授权」，逐项把需要进入分析的工具设为「只读」并保存。</li>
             <li>通过「主 Agent 授权」进入角色协作，将工具加入「读取工具」并保存。发现服务后仍需完成这两处权限配置。</li>
-            <li>普通模式从「连接器」选定可用工具，可取消全部或恢复主 Agent 默认工具。专家的「本轮准备」会显示可用的只读工具数量。专业模式在 MCP 上下文、Agent 或工具节点绑定。运行后核对节点或任务事件及工具回执。</li>
+            <li>在目录中逐项安装工具。普通模式从输入区「工具」选择本轮工具，可以清空。专业模式在 MCP 上下文、Agent 或工具节点绑定。运行后查看报告中的工具回执。</li>
           </ol>
           <p><strong>其他类别</strong> 「工作流」提供内置工具和画布入口，「插件」可查看内置及 GitHub 导入的声明式清单，「自定义」可保存浏览器本地的 OpenAPI 摘要。</p>
           <p><strong>遇到问题</strong> 服务可发现但工具不可选时，检查服务启用状态、工具用途、主 Agent 授权及当前选择。修改后刷新工具目录，再重新绑定。</p>
@@ -391,7 +392,7 @@
             <dt>贡献图与个人资料的数量不同</dt><dd>两处的统计窗口和归属范围不同。去 <a href="#overview/records" data-guide-topic="records">任务记录与报告</a> 核对当前模式、UTC 日期以及搜索和状态条件。</dd>
             <dt>任务完成却没有报告，或流程停在待确认</dt><dd>打开原任务看「执行过程」与实际产物。有些专业流程输出文本或结构化结果。等待人工介入时，从 <a href="#overview/workflows" data-guide-topic="workflows">专业模式与工作流</a> 找到原运行并提交所需输入。</dd>
             <dt>部分收件人失败，或投递结果未知</dt><dd>先看逐地址的邮件回执，再在 <a href="#overview/mail" data-guide-topic="mail">邮件与授权</a> 检查允许清单和通道。核对已受理的回执后再决定是否重发。</dd>
-            <dt>工具已发现，但流程或普通分析里选不到</dt><dd>在 <a href="#overview/tools" data-guide-topic="tools">工具中心</a> 检查服务启用、工具用途和主 Agent 授权。刷新选择器后再绑定。</dd>
+            <dt>工具已发现，但普通分析里选不到</dt><dd>在 <a href="#overview/tools" data-guide-topic="tools">工具中心</a> 检查安装状态、服务只读授权、契约复核和主 Agent 权限。</dd>
             <dt>专家没出现在列表，或日线开关不可用</dt><dd>确认当前身份已安装专家。打开 <a href="#overview/experts" data-guide-topic="experts">专家模式</a> 核对模型的工具能力和标的代码。切换专家或标的后需重新授权日线查询。</dd>
             <dt>报告里的原文打不开，或旧报告无法继续核对</dt><dd>核对当前资料库访问范围与来源状态。需要继续追问时，打开同一会话的最新专家报告。若当前草稿用了其他预测，可查阅旧报告后手动追问。</dd>
             <dt>刷新后找不到个人资料或长期记忆</dt><dd>确认当前浏览器和工作区身份。名称与头像跨模式共享，长期记忆条目按模式显示。到 <a href="#overview/memory" data-guide-topic="memory">记忆管理</a> 核对策略与当前范围。</dd>
@@ -846,7 +847,7 @@
         <div class="settings-nav-group">
           <p>投递与集成</p>
           <button type="button" data-panel="delivery" data-config-group="delivery" data-summary="选择投递通道并管理收件人授权。" data-keywords="邮箱 SMTP MCP 邮箱 发送 投递 通知 允许列表">邮件与授权</button>
-          <button type="button" data-console-link="tools" data-tools-section="plugin" data-keywords="工具 MCP 插件 集成">工具与插件<span aria-hidden="true">↗</span></button>
+          <button type="button" data-console-link="tools" data-tools-section="all" data-keywords="工具 MCP 插件 集成">工具与插件<span aria-hidden="true">↗</span></button>
         </div>
       </nav>
       <p id="settings-search-empty" class="hint" role="status" hidden>没有匹配的设置。</p>
@@ -1254,31 +1255,38 @@
     <div id="tools-center" class="tools-shell" aria-labelledby="tools-center-title">
       <header class="tools-page-head">
         <div>
-          <p class="tools-kicker">工作区工具</p>
           <h1 id="tools-center-title">工具中心</h1>
-          <p class="tools-page-copy">将 MCP、插件、工作流和自定义工具集中管理，并在需要时添加到分析流程。</p>
+          <p class="tools-page-copy">安装工具后，在普通分析的输入区选择本轮使用的工具。</p>
         </div>
         <div class="tools-page-meta" aria-live="polite"><span id="tools-resource-count">正在读取</span><button type="button" class="tools-icon-button" data-tools-refresh aria-label="刷新工具中心">↻</button></div>
       </header>
 
       <div class="tools-toolbar">
         <div class="tools-tabs" role="tablist" aria-label="工具类别">
-          <button type="button" role="tab" aria-selected="true" data-tools-tab="all">工具</button>
-          <button type="button" role="tab" aria-selected="false" data-tools-tab="custom">自定义</button>
-          <button type="button" role="tab" aria-selected="false" data-tools-tab="workflow">工作流</button>
-          <button type="button" role="tab" aria-selected="false" data-tools-tab="mcp">MCP</button>
+          <button type="button" role="tab" aria-selected="true" data-tools-tab="all">全部</button>
+          <button type="button" role="tab" aria-selected="false" data-tools-tab="installed">已安装</button>
+          <button type="button" role="tab" aria-selected="false" data-tools-tab="analysis">分析补查</button>
+          <button type="button" role="tab" aria-selected="false" data-tools-tab="finance">金融股票</button>
+          <button type="button" role="tab" aria-selected="false" data-tools-tab="custom">OpenAPI</button>
+          <button type="button" role="tab" aria-selected="false" data-tools-tab="workflow">专业工作流</button>
+          <button type="button" role="tab" aria-selected="false" data-tools-tab="mcp">MCP 服务</button>
           <button type="button" role="tab" aria-selected="false" data-tools-tab="plugin">插件</button>
         </div>
         <div class="tools-filters">
-          <label class="tools-search"><span class="sr-only">搜索工具</span><span aria-hidden="true">⌕</span><input type="search" data-tools-search placeholder="搜索工具、描述或标签" autocomplete="off"></label>
+          <label class="tools-search"><span class="sr-only">搜索工具</span><span aria-hidden="true">⌕</span><input type="search" data-tools-search placeholder="搜索名称、用途、标签或来源" autocomplete="off"></label>
           <label class="tools-tag-filter"><span class="sr-only">标签筛选</span><select data-tools-tag><option value="">全部标签</option></select></label>
         </div>
       </div>
 
       <section class="tools-actions-grid" aria-label="添加工具">
+        <button type="button" class="tools-action-card" data-tools-action="finance-source">
+          <span class="tools-action-icon tools-action-icon-mcp" aria-hidden="true">◒</span>
+          <span><strong>接入本地金融资料</strong><small>从合成示例或本机 JSON 发现股票工具</small></span>
+          <span class="tools-action-arrow" aria-hidden="true">→</span>
+        </button>
         <button type="button" class="tools-action-card" data-tools-action="mcp">
           <span class="tools-action-icon tools-action-icon-mcp" aria-hidden="true">⌁</span>
-          <span><strong>添加 MCP 服务请求</strong><small>连接外部 MCP 服务并配置授权</small></span>
+          <span><strong>添加 MCP 服务请求</strong><small>连接 HTTP 服务或启动本机 stdio 程序</small></span>
           <span class="tools-action-arrow" aria-hidden="true">→</span>
         </button>
         <button type="button" class="tools-action-card" data-tools-action="custom">
@@ -1294,9 +1302,9 @@
       </section>
 
       <section class="tools-resource-section" aria-labelledby="tools-resource-title">
-        <div class="tools-section-head"><div><p class="tools-kicker">资源目录</p><h2 id="tools-resource-title">可用工具</h2></div><span id="tools-filter-status" class="tools-filter-status" role="status"></span></div>
-        <div id="tools-resource-grid" class="tools-resource-grid"></div>
-        <div id="tools-empty" class="tools-empty" hidden><span class="tools-empty-mark" aria-hidden="true">∅</span><strong>没有匹配的工具</strong><p>调整搜索词或先添加一个工具。</p><button type="button" class="tools-secondary-button" data-tools-action="custom">创建自定义工具</button></div>
+        <div class="tools-section-head"><h2 id="tools-resource-title">工具目录</h2><span id="tools-filter-status" class="tools-filter-status" role="status"></span></div>
+        <div id="tools-resource-grid" class="tools-resource-grid" role="tabpanel" aria-labelledby="tools-resource-title"></div>
+        <div id="tools-empty" class="tools-empty" hidden><strong></strong></div>
       </section>
       <p id="tools-status" class="tools-status" role="status" aria-live="polite"></p>
     </div>
@@ -1310,6 +1318,7 @@
 
 <script src="/app.js" defer></script>
 <script src="/knowledge-import.js" defer></script>
+<script src="/tools-center.js" defer></script>
 <script src="/memory.js?v=company-labels" defer></script>
 </body>
 </html>

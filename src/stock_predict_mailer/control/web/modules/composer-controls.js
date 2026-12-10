@@ -22,6 +22,7 @@ window.ComposerControls = (() => {
   const plus=$('analysis-data-open');plus.className='composer-tool composer-add';plus.onclick=null;
   const permission=button('composer-permission','操作权限',icon('shield')+'<span></span>');
   const expertButton=button('composer-expert','选择专家',icon('expert')+'<span></span>');
+  const toolButton=button('composer-tools','本轮工具',icon('skills')+'<span>工具</span>');
   const effort=button('composer-effort','选择模型与推理强度','<span class="composer-priority-badge" hidden>'+icon('bolt')+'</span><span class="composer-model-name"></span><span class="composer-effort-label"></span>');
   const modelName=effort.querySelector('.composer-model-name'), effortLabel=effort.querySelector('.composer-effort-label');
   const priorityBadge=effort.querySelector('.composer-priority-badge');
@@ -36,12 +37,17 @@ window.ComposerControls = (() => {
   send.innerHTML=icon('arrow');send.className='composer-send';send.setAttribute('aria-label','发送消息');send.title='发送消息 · Enter';
   const cancel=$('task-cancel');cancel.innerHTML=icon('stop');cancel.className='composer-tool';cancel.setAttribute('aria-label','停止任务');cancel.title='停止任务';
   $('analysis-session-label').hidden=true;
-  left.append(plus,permission,expertButton);right.append(options,voice,cancel,send);toolbar.prepend(left);toolbar.append(right);
+  left.append(plus,permission,expertButton,toolButton);right.append(options,voice,cancel,send);toolbar.prepend(left);toolbar.append(right);
   let active=null,trigger=null,flushEffort=null,paintPriority=null,refreshExpertPreparation=null;
+  let refreshToolPreview=null, cancelToolPreview=null;
   let prioritySupported=false, priorityChoice=null;
   const general={id:'general',name:'通用分析',group:'综合研究',description:'沿用标准预测解读、依据与风险提示',tags:['预测解读','风险提示']};
   let experts=[general];
-  let marketSelection;
+  let selectedTools = [];
+  let inheritedTools = false;
+  const marketId = 'stock:daily_bars';
+  const marketContextId = 'stock:market_context';
+  let marketSelection, marketContextSelection;
   const marketTicker = () => {
     const subject = window.AnalysisInput?.currentPrediction()?.subject;
     return typeof subject === 'string' && /^(?:(?:sh|sz)[0-9]{6}|[0-9]{6}\.(?:sh|sz))$/i.test(subject)
@@ -50,12 +56,16 @@ window.ComposerControls = (() => {
   const marketSelected = () => Boolean(marketSelection && AnalysisMode.current(marketSelection) &&
     marketSelection.cid === $('conversation-id').value && marketSelection.expert === currentExpert().id &&
     marketSelection.ticker === marketTicker());
+  const marketContextSelected = () => Boolean(marketContextSelection && AnalysisMode.current(marketContextSelection) &&
+    marketContextSelection.cid === $('conversation-id').value && currentExpert().id === 'general' &&
+    marketContextSelection.ticker === marketTicker());
+  const toolConsent = id => id === marketId ? marketSelected() : id === marketContextId ? marketContextSelected() : true;
   const panel=document.createElement('div');panel.className='composer-popover';panel.hidden=true;panel.id='composer-popover';panel.setAttribute('role','dialog');dock.append(panel);
   const desktop=matchMedia('(min-width: 761px)');
   const useCategories=()=>desktop.matches&&!dock.classList.contains('desktop-canvas-composer');
   const levels=['light','medium','high','extreme','ultra'],labels=['轻度','中','高','极高','Ultra'];
   const effective=()=>$('task-effort').value||settings?.default_reasoning_effort||'high';
-  function close(focus=false){flushEffort?.();flushEffort=paintPriority=refreshExpertPreparation=null;panel.hidden=true;trigger?.setAttribute('aria-expanded','false');if(focus)trigger?.focus();active=null;}
+  function close(focus=false){flushEffort?.();cancelToolPreview?.();refreshToolPreview=cancelToolPreview=null;flushEffort=paintPriority=refreshExpertPreparation=null;panel.hidden=true;trigger?.setAttribute('aria-expanded','false');if(focus)trigger?.focus();active=null;}
   function row(label,callback,selected=false,host=panel){const b=document.createElement('button');b.type='button';b.className='composer-menu-row';b.textContent=label;b.onclick=callback;if(selected){b.classList.add('selected');b.setAttribute('aria-current','true');}host.append(b);return b;}
   function title(text){const h=document.createElement('h3');h.textContent=text;panel.append(h);panel.setAttribute('aria-label',text);}
   function note(text){const p=document.createElement('p');p.className='hint';p.textContent=text;panel.append(p);}
@@ -96,7 +106,9 @@ window.ComposerControls = (() => {
     if (model.provider === 'mock') return {reason:'Mock 模型仅模拟分析，无法按需调用工具。'};
     if (model.has_secret === false) return {reason:'当前模型缺少 API 密钥，请到模型服务检查配置。'};
     if (!model.workflow_capabilities?.includes('tool_calls')) return {reason:'当前模型未声明工具调用能力，将使用已有资料。'};
-    return {model, toolCount: new Set(AnalysisMode.tools()).size};
+    const catalog = window.ToolsCenter?.installedCatalog() || [];
+    return {model, toolCount: catalog.filter(item => item.id !== marketId && !item.general_only &&
+      item.available && selectedTools.includes(item.id)).length};
   }
   function selectExpert(id) {
     const expert = experts.find(item => item.id === id);
@@ -146,13 +158,14 @@ window.ComposerControls = (() => {
         const ticker = marketTicker();
         marketSelection = field.checked && ticker && expertRuntime().model ?
           {...AnalysisMode.capture(), cid:$('conversation-id').value, expert:expert.id, ticker} : null;
-        refreshExpertPreparation?.();
+        writeTools(marketSelection ? [...selectedTools, marketId] : selectedTools.filter(id => id !== marketId));
       };
     }
     row('填写分析资料', () => {
       close(); AnalysisInput.open('input'); $('analysis-tab-input').focus();
     }, false, details);
     row('配置本轮知识检索', openKnowledgeQuery, false, details);
+    row('选择本轮工具', () => show('tools', toolButton), false, details);
     refreshExpertPreparation = () => {
       if (!details.isConnected) return;
       if (fill) {
@@ -167,9 +180,11 @@ window.ComposerControls = (() => {
         ? '已勾选允许将本轮获准检索的资料送入模型。' : '已设置检索问题，尚未允许将资料送入模型。';
       if (market) {
         const ticker = marketTicker();
-        field.disabled = !ticker || !state.model;
+        const installed = ToolsCenter.installedCatalog()?.some(item => item.id === marketId && item.installed);
+        field.disabled = !ticker || !state.model || !installed;
         field.checked = !field.disabled && marketSelected();
-        caption.textContent = ticker ? `允许本轮按需查询 ${ticker} 的沪深日线` : '填写受支持的沪深代码后可授权日线查询';
+        caption.textContent = !installed ? '先在工具中心安装沪深日线' : ticker ?
+          `允许本轮按需查询 ${ticker} 的沪深日线` : '填写受支持的沪深代码后可授权日线查询';
       }
     };
     refreshExpertPreparation();
@@ -220,7 +235,7 @@ window.ComposerControls = (() => {
         if(window.MailRecipients)window.MailRecipients.open();
         else show('permission',permission);
       }],
-      ...servers.map(server=>[server.name,server.enabled?'已启用':'已停用',()=>{close();showView('tools');}]),
+      ...(AnalysisMode.active()==='standard' ? [] : servers.map(server=>[server.name,server.enabled?'已启用':'已停用',()=>{close();showView('tools');}])),
     ];
     function filter() {
       const query=search.value.trim().toLocaleLowerCase();
@@ -232,6 +247,10 @@ window.ComposerControls = (() => {
       if (!list.childElementCount) text(list,'p','没有找到匹配的连接器。','hint');
     }
     search.oninput=filter;host.append(search,list);filter();
+    if (AnalysisMode.active()==='standard') {
+      row('选择本轮工具…', () => show('tools', toolButton), false, host);
+      return;
+    }
     const authorized = settings?.agents?.main?.tools || [];
     if (authorized.length) {
       const group = document.createElement('fieldset');
@@ -263,6 +282,144 @@ window.ComposerControls = (() => {
     }
     row('配置主 Agent 读取工具…', () => {close();settingsPage('roles');}, false, host);
     row('管理工具中心…',()=>{close();showView('tools');},false,host);
+  }
+  function writeTools(ids) {
+    selectedTools = [...new Set(ids)].slice(0, 12);
+    inheritedTools = false;
+    if (!selectedTools.includes(marketId)) marketSelection = null;
+    if (!selectedTools.includes(marketContextId)) marketContextSelection = null;
+    draftWrite(draftSnapshot());
+    update();
+  }
+  function toolReason(item) {
+    if (!item?.installed) return '已卸载或未安装';
+    if (!item.available) return item.reason;
+    if (item.id === marketId && (!currentExpert().market || !marketTicker() || !expertRuntime().model)) {
+      return '需要适用专家、沪深标的和支持工具调用的模型';
+    }
+    if (item.id === marketContextId && (currentExpert().id !== 'general' || !marketTicker())) {
+      return '选择通用分析并填写有效的沪深代码后可授权';
+    }
+    return '';
+  }
+  function toolChoices(host) {
+    const scope = AnalysisMode.capture(), cid = $('conversation-id').value;
+    const owns = () => host.contains(search) && active === 'tools' && AnalysisMode.current(scope) && cid === $('conversation-id').value;
+    const search = text(host, 'input', '');
+    search.type = 'search'; search.placeholder = '搜索已安装工具';
+    search.setAttribute('aria-label', search.placeholder);
+    const status = text(host, 'p', '正在读取已安装工具…', 'hint');
+    status.role = 'status';
+    if (currentExpert().id !== 'general') text(host, 'p', expertRuntime().reason ||
+      `${currentExpert().name}会在需要证据时补查，每轮最多调用两项。`, 'hint');
+    const list = text(host, 'div', '', 'composer-connector-list composer-tool-choices');
+    const previewLine = text(host, 'p', '', 'hint');
+    previewLine.dataset.toolPreview = '';
+    previewLine.role = 'status';
+    previewLine.hidden = true;
+    const retryPreview = row('重试参数预检', () => { search.focus(); refreshToolPreview(true); }, false, host);
+    retryPreview.hidden = true;
+    const clear = row('清空本轮选择', () => {writeTools([]); paint();}, false, host);
+    row('打开工具中心', () => {close(); ConsoleNavigation.navigate('tools');}, false, host);
+    let error = '';
+    let loading = true;
+    let checked = new Map(), previewKey, previewCatalog, timer, controller;
+    const reasonFor = item => toolReason(item) || checked.get(item?.id)?.reason || '';
+    function paint() {
+      if (!owns()) return;
+      const catalog = ToolsCenter.installedCatalog() || [];
+      const available = catalog.filter(item => item.installed);
+      const stale = selectedTools.filter(id => reasonFor(catalog.find(item => item.id === id)) || !toolConsent(id));
+      status.textContent = error || (loading ? '正在读取已安装工具…' :
+        inheritedTools ? '此草稿使用旧版工具设置，请重新选择本轮工具。' :
+        stale.length ? '草稿中的部分工具当前不可用或需要重新授权。请复核选择。' :
+        available.some(item => !reasonFor(item)) ? `已选 ${selectedTools.length} 项，最多 12 项。` : '当前没有可用于本轮的已安装工具。');
+      clear.disabled = !selectedTools.length && !inheritedTools;
+      const focused = document.activeElement;
+      const focusKey = list.contains(focused) && (focused.dataset.analysisTool || focused.dataset.removeAnalysisTool);
+      const offset = list.scrollTop;
+      list.replaceChildren();
+      if (error) { row('重试读取', read, false, list); return; }
+      const query = search.value.trim().normalize('NFKC').toLowerCase();
+      for (const item of [
+        ...available, ...selectedTools.filter(id => !available.some(item => item.id === id)).map(id => ({id, name:id}))
+      ]) {
+        if (![item.name, item.source, item.description].join(' ').normalize('NFKC').toLowerCase().includes(query)) continue;
+        const reason = reasonFor(item);
+        const label = text(list, 'label', '', 'check');
+        const field = document.createElement('input'); field.type = 'checkbox';
+        field.dataset.analysisTool = item.id;
+        field.checked = selectedTools.includes(item.id) && toolConsent(item.id);
+        const selected = selectedTools.includes(item.id);
+        field.disabled = Boolean(reason && !field.checked) || (!selected && selectedTools.length >= 12);
+        label.append(field);
+        const caption = text(label, 'span', [item.name, item.source].filter(Boolean).join(' · '));
+        if (reason) text(caption, 'small', reason);
+        else if (item.id === marketId) text(caption, 'small', `允许本轮按需查询 ${marketTicker()} 的沪深日线`);
+        else if (item.id === marketContextId) text(caption, 'small', `允许本轮在价格不足时查询 ${marketTicker()} 的历史收盘价`);
+        else if (item.kind === 'builtin') text(caption, 'small', item.requirements);
+        if (reason && selected && !field.checked) {
+          const remove = row('移除 ' + item.name, () => {
+            writeTools(selectedTools.filter(id => id !== item.id)); paint(); search.focus();
+          }, false, list);
+          remove.dataset.removeAnalysisTool = item.id;
+        }
+        field.onchange = () => {
+          if (item.id === marketId) marketSelection = field.checked && !reason ?
+            {...scope, cid, expert:currentExpert().id, ticker:marketTicker()} : null;
+          if (item.id === marketContextId) marketContextSelection = field.checked && !reason ?
+            {...scope, cid, ticker:marketTicker()} : null;
+          writeTools(field.checked && !reason ? [...selectedTools, item.id] : selectedTools.filter(id => id !== item.id));
+          paint();
+          ([...list.querySelectorAll('input')].find(input => input.dataset.analysisTool === item.id && !input.disabled) || search).focus();
+        };
+      }
+      if (query && !list.childElementCount && !loading) text(list, 'p', '没有匹配的工具。', 'hint');
+      list.scrollTop = offset;
+      if (focusKey) ([...list.querySelectorAll('[data-analysis-tool]:not(:disabled),[data-remove-analysis-tool]')].find(node =>
+        (node.dataset.analysisTool || node.dataset.removeAnalysisTool) === focusKey) || search).focus({preventScroll:true});
+    }
+    cancelToolPreview = () => { clearTimeout(timer); controller?.abort(); };
+    refreshToolPreview = (force = false) => {
+      if (!owns() || loading || error) return;
+      const current = AnalysisInput.currentPrediction();
+      const subject = typeof current?.subject === 'string' ? current.subject.trim() : '';
+      const generated_at = typeof current?.generated_at === 'string' && Number.isFinite(Date.parse(current.generated_at)) ? current.generated_at : null;
+      const payload = {subject, generated_at};
+      const key = JSON.stringify(payload), catalog = ToolsCenter.installedCatalog();
+      if (!force && key === previewKey && catalog === previewCatalog) return;
+      previewKey = key; previewCatalog = catalog;
+      cancelToolPreview();
+      checked = new Map(); retryPreview.hidden = true;
+      const hasMcp = catalog?.some(item => item.installed && item.available && item.kind === 'mcp-tool');
+      previewLine.hidden = !hasMcp;
+      previewLine.textContent = subject ? '正在预检本轮 MCP 参数…' : '填写标的后可预检 MCP 工具参数。';
+      paint();
+      if (!hasMcp || !subject) return;
+      const check = new AbortController(); controller = check;
+      timer = setTimeout(async () => {
+        try {
+          const response = await api('memory/tools/preview', 'POST', payload,
+            AbortSignal.any([check.signal, AbortSignal.timeout(8000)]), scope);
+          if (!owns() || check.signal.aborted) return;
+          checked = new Map(response.checks.map(item => [item.binding, item]));
+          const invalid = response.checks.filter(item => item.reason).length;
+          previewLine.textContent = invalid ? `${invalid} 项 MCP 工具与本轮资料不匹配。` :
+            response.checks.length ? '已预检本轮 MCP 工具参数。' : '当前没有已授权的 MCP 工具可预检。';
+          paint();
+        } catch (_) {
+          if (!owns() || check.signal.aborted) return;
+          previewLine.textContent = '暂时无法预检 MCP 工具参数。发送时会再次校验。';
+          retryPreview.hidden = false;
+        }
+      }, 180);
+    };
+    function read() {
+      loading = true; error = ''; paint();
+      ToolsCenter.loadInstalled().catch(failure => { error = failure.message; }).finally(() => {loading = false; paint(); refreshToolPreview?.();});
+    }
+    search.oninput = paint;
+    read();
   }
   function categories() {
     panel.setAttribute('aria-label','对话工具');
@@ -426,7 +583,7 @@ window.ComposerControls = (() => {
       document.body.classList.add('report-dismissed');
     }
     close();active=kind;trigger=source;panel.replaceChildren();panel.hidden=false;
-    panel.classList.toggle('composer-popover-left',kind==='add'||kind==='permission'||kind==='expert');
+    panel.classList.toggle('composer-popover-left',['add','permission','expert','tools'].includes(kind));
     const cascade=kind==='add'&&useCategories();
     panel.classList.toggle('composer-cascade',cascade);
     panel.classList.toggle('composer-options-popover',kind==='effort'||kind==='models');
@@ -438,6 +595,9 @@ window.ComposerControls = (() => {
       else{title('添加分析资料');files(panel);}
     }else if(kind==='expert'){
       title('专家');expertChoices(panel);
+      if (!ToolsCenter.installedCatalog()) ToolsCenter.loadInstalled().catch(() => {});
+    }else if(kind==='tools'){
+      title('本轮工具');toolChoices(panel);
     }else if(kind==='permission'){
       title('操作权限');
       row('仅分析与生成报告',()=>{$('task-notify').checked=false;changed($('task-notify'));showPermission();},!$('task-notify').checked);
@@ -464,7 +624,7 @@ window.ComposerControls = (() => {
     AnalysisMode.write('model', id);
     close(true); update(); window.DesktopWorkbench?.update();
   }
-  for(const [node,kind]of [[plus,'add'],[permission,'permission'],[expertButton,'expert'],[effort,'effort']]){
+  for(const [node,kind]of [[plus,'add'],[permission,'permission'],[expertButton,'expert'],[toolButton,'tools'],[effort,'effort']]){
     node.setAttribute('aria-haspopup','dialog');node.setAttribute('aria-controls',panel.id);node.setAttribute('aria-expanded','false');
     node.onclick=()=>{if(trigger===node&&!panel.hidden)close();else show(kind,node);};
   }
@@ -509,11 +669,21 @@ window.ComposerControls = (() => {
   $('task-form').addEventListener('submit',stopSpeech,true);
   function update(){
     if (marketSelection && !marketSelected()) marketSelection = null;
+    if (marketContextSelection && !marketContextSelected()) marketContextSelection = null;
     refreshExpertPreparation?.();
+    refreshToolPreview?.();
     plus.innerHTML=icon('plus');plus.title=$('analysis-data-status').textContent;
     permission.querySelector('span').textContent=$('task-notify').checked?'授权邮件':'仅分析';
     const expert=currentExpert();
     expertButton.hidden=AnalysisMode.active()!=='standard';
+    toolButton.hidden=expertButton.hidden;
+    const catalog = window.ToolsCenter?.installedCatalog();
+    const stale = inheritedTools || selectedTools.some(id => (catalog && toolReason(catalog.find(item => item.id === id))) ||
+      !toolConsent(id));
+    const toolLabel = stale ? `工具 · ${selectedTools.length} 待复核` : selectedTools.length ? `工具 · ${selectedTools.length}` : '工具';
+    toolButton.querySelector('span').textContent=toolLabel;
+    toolButton.setAttribute('aria-label',stale ? '本轮工具，草稿选择待复核' : `本轮工具，已选 ${selectedTools.length} 项`);
+    toolButton.title=toolButton.getAttribute('aria-label');
     const unavailable=$('task-expert').value && expert.id!==$('task-expert').value;
     const expertLabel=unavailable?'专家不可用，请重新选择':expert.name;
     expertButton.querySelector('span').textContent=expertLabel;
@@ -538,6 +708,7 @@ window.ComposerControls = (() => {
   new MutationObserver(syncMenu).observe(document.body,{attributes:true,attributeFilter:['class']});
   desktop.addEventListener('change',syncMenu);
   new ResizeObserver(positionOptions).observe(dock);
+  document.addEventListener('analysis-tools-updated', update);
   syncMenu();update();return {update,close,openModels,icon,button,effortPicker,effortLabel:level=>labels[levels.indexOf(level)]||'默认',modelChoices,speechInput,
     setExperts(catalog){experts=catalog?.[0]?.id==='general'?catalog:[general];update();}, selectExpert,fillExpertQuestion,
     applyExpert(request){
@@ -545,9 +716,32 @@ window.ComposerControls = (() => {
       const id=$('task-expert').value;
       if(AnalysisMode.active()!=='standard'||!id||id==='general')return;
       request.expert_id=id;
-      if(currentExpert().market&&marketSelected()&&expertRuntime().model)request.expert_market=true;
+      if(currentExpert().market&&selectedTools.includes(marketId)&&marketSelected()&&expertRuntime().model)request.expert_market=true;
     },
-    consumeExpertMarket(){marketSelection=null;refreshExpertPreparation?.();},
+    toolSnapshot: () => [...selectedTools],
+    restoreTools(values, legacy = false) {
+      selectedTools = Array.isArray(values) ? [...new Set(values.filter(value => typeof value === 'string'))].slice(0, 12) : [];
+      inheritedTools = legacy;
+      marketSelection = null;
+      marketContextSelection = null;
+      if (selectedTools.length) window.ToolsCenter?.loadInstalled().catch(() => {});
+      update();
+    },
+    applyTools(request) {
+      delete request.market_subject;
+      const catalog = ToolsCenter.installedCatalog();
+      if (catalog && selectedTools.some(id => toolReason(catalog.find(item => item.id === id)))) {
+        throw Error('草稿中有工具暂不可用，请打开「工具」重新选择。');
+      }
+      if (selectedTools.includes(marketId) && !request.expert_market) throw Error('请为本轮重新授权沪深日线，或从工具选择中移除。');
+      if (selectedTools.includes(marketContextId)) {
+        if (!marketContextSelected()) throw Error('请在工具面板重新确认本轮沪深收盘行情授权。');
+        request.market_subject = marketContextSelection.ticker;
+      }
+      request.tools = [...selectedTools];
+      request.tool_selection = 'installed';
+    },
+    consumeExpertMarket(){marketSelection=marketContextSelection=null;refreshExpertPreparation?.();},
     prioritySelection, prioritySupported:()=>prioritySupported,setPrioritySupport:supported=>{prioritySupported=supported;},
     consumePriority(choice){if(choice&&choice===priorityChoice){priorityChoice=null;update();}}};
 })();

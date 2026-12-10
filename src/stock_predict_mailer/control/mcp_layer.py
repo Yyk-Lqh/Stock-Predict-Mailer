@@ -142,7 +142,8 @@ class MCPLayer:
             return bounded({"status": "ok", "tools": tools, "resources": resources,
                             "protocol_version": info.protocolVersion, "server": info.serverInfo.model_dump(mode="json")})
 
-    async def call(self, sid, name, arguments, *, effect="read", role_tools=None, expected_endpoint=None, before_call=None):
+    async def call(self, sid, name, arguments, *, effect="read", role_tools=None, expected_endpoint=None, before_call=None,
+                   check_contract=None):
         profile = self.store.get("mcp", sid)
         if name not in profile["allowed_tools"] or profile["effects"].get(name, "deny") != effect:
             raise ServiceError("PERMISSION_DENIED", "工具未授权或副作用类型不匹配")
@@ -157,6 +158,8 @@ class MCPLayer:
         async with self.session(sid, expected_endpoint) as (client, _, _):
             tools = await self.pages(client.list_tools)
             tool = next((t for t in tools if t["name"] == name), None)
+            if check_contract is not None:
+                check_contract(tool)
             if tool is None:
                 raise ServiceError("TOOL_NOT_FOUND", "服务未提供此工具")
             validate_data(tool["inputSchema"], arguments)

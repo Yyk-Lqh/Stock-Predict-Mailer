@@ -77,6 +77,7 @@ window.Workbench = (() => {
     window.ComposerControls?.close();
     window.ComposerControls?.consumeExpertMarket();
     $('task-expert').value = '';
+    window.ComposerControls?.restoreTools([]);
     taskControlsDirty = false;
     for (const id of ['task-complexity', 'task-goal', 'task-effort']) $(id).value = PREDICTION_TEMPLATE_DEFAULTS[id];
     $('task-notify').checked = false;
@@ -553,6 +554,7 @@ window.Workbench = (() => {
   }
   async function identityChanged() {
     if (!ready) return;
+    window.ToolsCenter?.identityChanged();
     window.KnowledgeUI?.identityReset();
     pendingSubmissions.clear();
     submitErrors.clear();

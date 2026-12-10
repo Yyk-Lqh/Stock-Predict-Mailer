@@ -173,26 +173,35 @@ def reaction(data, key):
     error(key, "模型未返回有效的 ReAct 决策", "WORKFLOW_AGENT_RESPONSE")
 
 
-def native_action(response, key):
+def native_actions(response, key, *, maximum):
     from .workflow_values import error
 
     calls = response["message"]["tool_calls"]
-    if not isinstance(calls, list) or len(calls) > 1:
-        error(key, "每轮最多允许一个原生工具调用", "WORKFLOW_AGENT_RESPONSE")
+    if not isinstance(calls, list) or len(calls) > maximum:
+        error(key, "每轮最多允许一个原生工具调用" if maximum == 1 else f"每轮最多允许 {maximum} 个原生工具调用", "WORKFLOW_AGENT_RESPONSE")
     if not calls:
-        return response["message"]["content"], None
+        return response["message"]["content"], []
+    actions, ids = [], set()
     try:
-        call = calls[0]
-        name, payload = call["function"]["name"], call["function"]["arguments"]
-        identifier = call["id"]
-        if not isinstance(name, str) or not isinstance(payload, str) or not isinstance(identifier, str) or not 1 <= len(identifier) <= 128:
-            raise ValueError()
-        arguments = decode(payload.encode(), max_bytes=8000)
-        if not isinstance(arguments, dict):
-            raise ValueError()
+        for call in calls:
+            name, payload = call["function"]["name"], call["function"]["arguments"]
+            identifier = call["id"]
+            if (not isinstance(name, str) or not isinstance(payload, str) or not isinstance(identifier, str)
+                    or not 1 <= len(identifier) <= 128 or identifier in ids):
+                raise ValueError()
+            arguments = decode(payload.encode(), max_bytes=8000)
+            if not isinstance(arguments, dict):
+                raise ValueError()
+            ids.add(identifier)
+            actions.append((name, arguments, identifier))
     except (KeyError, TypeError, ValueError, ServiceError):
         error(key, "原生工具调用参数无效", "WORKFLOW_AGENT_RESPONSE")
-    return None, (name, arguments, identifier)
+    return None, actions
+
+
+def native_action(response, key):
+    final, actions = native_actions(response, key, maximum=1)
+    return final, actions[0] if actions else None
 
 
 def make_output(config, text, usage, records, key):

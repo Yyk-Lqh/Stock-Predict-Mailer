@@ -22,6 +22,7 @@ from ..agent_service.reporting import save_report
 from ..delivery import address
 from ..mail_core.transports import MCPTransport
 from ..private_knowledge.service import Knowledge
+from . import analysis_tools, finance_tools, market_context
 from .a2a import A2AClient
 from .analysis_experts import installations as expert_installations
 from .analysis_experts import resolve as resolve_expert
@@ -53,7 +54,9 @@ class TaskRequest(Closed):
     model_id: str | None = None
     expert_id: str | None = None
     expert_market: bool = False
+    market_subject: str | None = Field(default=None, max_length=12)
     tools: list[str] | None = None
+    tool_selection: Literal["installed"] | None = None
     chart_data: dict | None = None
     goal: Literal["overview", "risk", "comparison"] = "overview"
     conversation_id: str | None = None
@@ -133,6 +136,9 @@ def task_brief(request):
             "recipient": request.get("recipient"), "recipients": request.get("recipients", []), "goal": request.get("goal"),
             "conversation_id": request.get("conversation_id"), "model_id": request.get("model_id"),
             **({"expert": request["_expert"]} if "_expert" in request else {}),
+            **({"tools": [{"id": key, "name": item["name"], "source": item["source"]}
+                          for key, item in request["_installed_tools"].items()],
+                "tool_dispatch_tracking": True} if "_installed_tools" in request else {}),
             **({"submission": request["_submission"]} if "_submission" in request else {}),
             **({"knowledge_scope": "local" if knowledge_owner == LOCAL_KNOWLEDGE_OWNER else "private",
                 "knowledge_library": request.get("knowledge_library", "default")}
@@ -277,8 +283,10 @@ class Orchestrator:
         mode = mode or (PROFESSIONAL if graph is not None else STANDARD)
         if mode not in MODES or (graph is not None) != (mode == PROFESSIONAL):
             raise ServiceError("INVALID_INPUT", "任务模式与工作流输入不匹配")
-        if mode != STANDARD and ({"expert_id", "expert_market"} & raw.keys()):
+        if mode != STANDARD and ({"expert_id", "expert_market", "tool_selection"} & raw.keys()):
             raise ServiceError("INVALID_INPUT", "专家选择仅用于普通分析")
+        if mode != STANDARD and "market_subject" in raw:
+            raise ServiceError("INVALID_INPUT", "本轮行情授权仅用于通用分析")
         if type(raw.get("expert_market", False)) is not bool:
             raise ServiceError("INVALID_INPUT", "行情授权必须为布尔值")
         priority = raw.get("priority_processing", False)
@@ -334,7 +342,9 @@ class Orchestrator:
             self.expire_workflow_inputs()
             if len(self.active.keys() | self.pauses.ids()) >= 4:
                 raise ServiceError("BUSY", "最多同时运行 4 个主任务，请稍后再试", True)
-            settings = self.execution_settings(self.store.settings(), raw.get("model_id"), raw.get("tools"), priority_processing=priority)
+            installed_selection = raw.get("tool_selection") == "installed"
+            settings = self.execution_settings(self.store.settings(), raw.get("model_id"),
+                                               [] if installed_selection else raw.get("tools"), priority_processing=priority)
             if graph is not None:
                 workflow = freeze(graph, self, settings)
                 if workflow["mode"] == "system":
@@ -366,6 +376,11 @@ class Orchestrator:
                 if settings["agents"]["main"]["endpoint_id"]:
                     raise ServiceError("EXPERT_MODEL_REQUIRED", "当前外部主 Agent 不支持专家视角，请在角色协作中配置本机主 Agent，或使用通用分析")
                 settings = _expert_model_settings(settings, request["_expert"])
+            if installed_selection:
+                selection = request["_installed_tools"] = analysis_tools.freeze(self.store, owner, raw.get("tools"), request)
+                settings["agents"]["main"]["tools"] = [key for key in selection if key not in analysis_tools.BUILTINS]
+            if request.get("market_subject") is not None and market_context.TOOL not in request.get("_installed_tools", {}):
+                raise ServiceError("INVALID_INPUT", "行情授权需要选择本轮沪深收盘行情工具")
             if submission:
                 request["_submission"] = submission
             brief = task_brief(request)
@@ -631,8 +646,8 @@ class Orchestrator:
             if expert_context:
                 from .expert_tools import analyze as analyze_expert
 
-                request, notes = expert_context
-                raw = await analyze_expert(self, self.store.get("models", mid), request, data, settings, budget, notes)
+                request, notes, receipts = expert_context
+                raw = await analyze_expert(self, self.store.get("models", mid), request, data, settings, budget, notes, receipts)
             else:
                 raw = await self.models.generate(mid, role, data, settings, budget)
         budget.check()
@@ -692,32 +707,60 @@ class Orchestrator:
                 with self.lock:
                     self.active.pop(tid, None)
 
-    async def collect(self, p, facts, series, tools, progress, notes, *, step="tools"):
+    async def collect(self, p, facts, series, tools, progress, notes, *, step="tools", request=None, receipts=None):
+        selected = (request or {}).get("_installed_tools")
+
+        def record(binding, status, **details):
+            if receipts is not None:
+                item = {"binding": binding, "status": status, **details}
+                receipts[binding] = item
+                progress.emit("tool_receipt", step=step, label=selected[binding]["name"], **item)
+
         for index, binding in enumerate(tools):
             sid, name = binding.split(":", 1)
             safe_name = name if re.fullmatch(r"[\w.-]{1,80}", name) else "已授权行情工具"
 
             def authorize(binding=binding):
+                progress.budget.check()
                 check_tool(self, binding, self.store.settings(), step)
+                if selected is not None:
+                    analysis_tools.require_current(self.store, request, binding)
+
+            def check_contract(tool, binding=binding):
+                analysis_tools.require_current(self.store, request, binding, tool)
+
+            def dispatch(binding=binding):
+                with self.store.lock:
+                    authorize(binding)
+                    analysis_tools.record_dispatch(progress, request, binding, step)
 
             for attempt in range(1, 3):
                 try:
                     progress.tool_attempt()
                 except ServiceError as exc:
+                    if exc.code in ("CANCELLED", "TASK_TIMEOUT"):
+                        raise
                     notes.append(f"{exc.code}：停止补查，报告使用已校验的数据。")
                     progress.emit("adjustment", label=notes[-1], step=step, code=exc.code)
                     return facts, series
-                progress.emit("tool", step=step, status="running", label=f"调用 {safe_name} 补充上下文", attempt=attempt)
+                label = f"{'准备调用' if selected is not None else '调用'} {safe_name} 补充上下文"
+                progress.emit("tool", step=step, status="running", label=label, attempt=attempt)
                 try:
                     authorize()
-                    raw = await self.mcp.call(sid, name, {"subject": p["subject"]}, role_tools=tools,
-                                              before_call=authorize)
+                    contract_check = {"check_contract": check_contract} if selected is not None else {}
+                    arguments = analysis_tools.call_arguments(request, binding, p["subject"])
+                    raw = await self.mcp.call(sid, name, arguments, role_tools=tools,
+                                              before_call=dispatch, **contract_check)
                     extra = chart_data(raw.get("chart_data"), p)
-                    validated = context({k: v for k, v in raw.items() if k != "chart_data"}, p["subject"])
-                    incoming = validated["facts"]
+                    synthetic = raw.get("synthetic")
+                    if synthetic is not None and type(synthetic) is not bool:
+                        raise ServiceError("INVALID_TOOL_DATA", "工具合成标记无效")
+                    incoming = analysis_tools.context_facts(raw, arguments)
                     if {f["id"] for f in facts} & {f["id"] for f in incoming}:
                         raise ServiceError("INVALID_TOOL_DATA", "外部事实 ID 与已有事实冲突")
                 except ServiceError as exc:
+                    if exc.code in ("CANCELLED", "TASK_TIMEOUT"):
+                        raise
                     progress.emit("tool", step=step, status="failed", label=f"{safe_name} 调用失败", code=exc.code, attempt=attempt)
                     retry = exc.retryable and attempt == 1 and progress.tools < progress.budget.limits["max_tool_calls"]
                     if retry:
@@ -726,6 +769,7 @@ class Orchestrator:
                         continue
                     notes.append(f"{exc.code}：{safe_name} 未补充数据，后续结论仅使用已有事实。")
                     progress.emit("adjustment", step=step, label=notes[-1])
+                    record(binding, "failed", code=exc.code)
                     break
                 facts = [*facts, *incoming]
                 if extra and series and extra["unit"] == series["unit"]:
@@ -733,6 +777,16 @@ class Orchestrator:
                 else:
                     series = series or extra
                 dates = sorted(point["at"] for s in (extra or {}).get("series", {}).values() for point in s["points"])
+                sources = {item["source"] for item in incoming} | {item["source"] for item in (extra or {}).get("series", {}).values()}
+                if synthetic is None and sources and all(source.lower().startswith("mock") for source in sources):
+                    synthetic = True
+                record(binding, "returned" if incoming or dates else "empty",
+                       source="、".join(sorted(sources))[:240] or (selected[binding]["source"] if selected is not None else ""),
+                       as_of=max([*dates, *(item["observed_at"] for item in incoming)], default=""),
+                       synthetic=synthetic,
+                       evidence_ids=[item["id"] for item in incoming])
+                if selected is not None and not (incoming or dates):
+                    notes.append(f"{safe_name} 未返回当前标的的可用事实或序列，报告使用已有资料。")
                 detail = f"，覆盖 {dates[0][:10]} 至 {dates[-1][:10]} UTC" if dates else ""
                 progress.emit("tool", step=step, status="completed",
                               label=f"{safe_name} 返回 {len(incoming)} 条事实、{len(dates)} 个图表点{detail}")
@@ -832,6 +886,10 @@ class Orchestrator:
         expert = request.get("_expert")
         specialist = expert and expert["id"] != "general"
         tools = [] if specialist else settings["agents"]["main"]["tools"]
+        selected = request.get("_installed_tools")
+        market_lookup = market_context.TOOL in (selected or {}) and not specialist
+        financial = [key for key in selected or {} if key in finance_tools.CATALOG] if not specialist else []
+        receipts = {} if selected is not None else None
         series = request.get("chart_data")
         cid, owner = request.get("conversation_id"), request.get("_owner")
         checkpoint = self.memory.state(owner, cid).get("checkpoint", {}) if cid else {}
@@ -839,8 +897,8 @@ class Orchestrator:
         focus = {"overview": "综合解读", "risk": "风险分析", "comparison": "历史预测对比"}[goal]
         subject = p["subject"] if re.fullmatch(r"[\w.-]{1,40}", p["subject"]) else "所选股票"
         plan = [("validate", "校验预测与数据"), ("main", "主 Agent 分析"), ("charts", "生成分析图表"), ("report", "汇总并保存报告")]
-        if tools:
-            plan.insert(1, ("tools", "通过 MCP 补充数据"))
+        if tools or financial or market_lookup:
+            plan.insert(1, ("tools", "通过本轮工具补充数据" if financial or market_lookup else "通过 MCP 补充数据"))
         if request.get("knowledge_query"):
             plan.insert(1, ("knowledge", "检索已授权的知识资料"))
         if request.get("evaluation_definition") is not None:
@@ -874,9 +932,9 @@ class Orchestrator:
                 knowledge_result = await self.analysis_knowledge(request, p["generated_at"][:10])
             progress.emit("node_result", step="knowledge", label="知识检索来源", status="completed",
                           summary=summary({"request": request, "facts": facts, "series": series, "knowledge": knowledge_result}))
-        if tools:
+        if tools or financial or market_lookup:
             with progress.step("tools", f"为 {subject} 补充行情与事实"):
-                if checkpoint.get("tools") == tools and "facts" in checkpoint:
+                if selected is None and checkpoint.get("tools") == tools and "facts" in checkpoint:
                     try:
                         saved_context = context({"schema_version": "1", "context_id": "checkpoint", "subject": p["subject"],
                                                  "facts": checkpoint["facts"]}, p["subject"])
@@ -886,10 +944,15 @@ class Orchestrator:
                         progress.emit("memory", label="会话数据已过期，重新执行补查")
                         facts, series = await self.collect(p, facts, series, tools, progress, notes)
                 else:
-                    facts, series = await self.collect(p, facts, series, tools, progress, notes)
-                if cid and not notes:
+                    facts, series = await self.collect(p, facts, series, tools, progress, notes, request=request, receipts=receipts)
+                if market_lookup:
+                    series = await market_context.prefetch(self, request, facts, series, budget, notes, receipts)
+                if financial:
+                    await finance_tools.prefetch(self, request, financial, facts, series, budget, notes, receipts)
+                if cid and tools and selected is None and not notes:
                     self.memory.checkpoint(owner, cid, facts=facts, chart_data=series, tools=tools, completed_step="tools")
-            progress.emit("node_result", step="tools", label="MCP 上下文输出摘要", status="degraded" if notes else "completed", attempts=progress.tools,
+            progress.emit("node_result", step="tools", label="本轮工具输出摘要" if financial or market_lookup else "MCP 上下文输出摘要",
+                          status="degraded" if notes else "completed", attempts=progress.tools,
                           retries=progress.retries.get("tools", 0), summary=summary({"request": request, "facts": facts, "series": series}))
         c = {"schema_version": "1", "context_id": "task-" + tid, "subject": p["subject"], "facts": facts} if facts else None
         data = {"prediction": p, "facts": facts}
@@ -911,7 +974,7 @@ class Orchestrator:
             with progress.step("main", "主 Agent 分析预测、风险与建议"):
                 main = await self.role("main", main_data, settings, budget,
                                        workflow_step="main" if request.get("_mode") == PROFESSIONAL else None,
-                                       expert_context=(request, notes) if specialist else None)
+                                       expert_context=(request, notes, receipts) if specialist else None)
             results.append(main)
         except ServiceError as exc:
             main = {"delegate_roles": []}
@@ -1016,6 +1079,14 @@ class Orchestrator:
                 if any("section" in item for item in review["findings"]):
                     review = {**review, "sections": settings["expert_sections"]}
                 analysis["expert_review"] = review
+        if selected is not None:
+            for item in main_data.get("tool_evidence", []):
+                if item.get("binding") in selected:
+                    receipts[item["binding"]] = {key: value for key, value in item.items() if key != "data"}
+            analysis["tool_receipts"] = [
+                {"binding": binding, "name": item["name"], "source": item["source"], "status": "not_called",
+                 **receipts.get(binding, {})} for binding, item in selected.items()
+            ]
         if cid:
             preference = next((item["report_format"] for item in budget.recalled if item.get("report_format")), None)
             analysis["report_format"] = request.get("report_format") or preference or "standard"

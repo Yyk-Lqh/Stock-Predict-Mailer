@@ -139,3 +139,60 @@ class FixtureEvidenceTests(unittest.TestCase):
                     runner.run_scenario(scenario, folder, browse, {})
 
             browser.assert_called_once_with(browse, {}, "screenshot", str(folder / "failed.png"))
+
+
+class ToolObservationTests(unittest.TestCase):
+    def setUp(self):
+        subject = "DEMO.SZ"
+        close, fundamental = "fixture:closes", "fixture:fundamentals"
+        selections = [[close], [close, fundamental], [], [close], [close]]
+        statuses = [["returned"], ["returned", "returned"], [], ["returned"], ["not_called"]]
+        self.result = {"requests": [], "receipts": []}
+        for number, (bindings, states) in enumerate(zip(selections, statuses, strict=True)):
+            self.result["requests"].append({"prediction": {"subject": subject}, "tool_selection": "installed", "tools": bindings})
+            self.result["receipts"].append({
+                "id": str(number), "selected": [{"id": binding} for binding in bindings],
+                "receipts": [{"binding": binding, "status": state} for binding, state in zip(bindings, states, strict=True)],
+                "references": [["expert-tool:1"]] if number == 3 else [],
+            })
+        declaration = {"function": {"name": "context_1", "description": "Context tool closes", "parameters": {
+            "properties": {"subject": {"type": "string", "enum": [subject]}}, "required": ["subject"], "additionalProperties": False,
+        }}}
+        models = []
+        for index in range(6):
+            data = {"prediction": {"subject": subject}}
+            if index == 4:
+                data["tool_evidence"] = [{"id": "expert-tool:1", "status": "returned"}]
+            models.append({"model": "same-fixture", "messages": [{"content": json.dumps({"data": data})}],
+                           "tools": [declaration] if index in (3, 5) else []})
+        self.trace = {
+            "model_requests": models,
+            "mcp_calls": [{"tool": name, "arguments": {"subject": subject}}
+                          for name in ("closes", "closes", "fundamentals", "closes")],
+            "timeline": [{"kind": kind, "index": index} for kind, index in (
+                ("mcp", 0), ("model", 0), ("mcp", 1), ("mcp", 2), ("model", 1), ("model", 2),
+                ("model", 3), ("mcp", 3), ("model", 4), ("model", 5),
+            )],
+        }
+
+    def test_matches_each_report_to_observed_calls_and_declarations(self):
+        observed = runner.verify_tool_observations(self.result, self.trace)
+        self.assertEqual([len(item["mcp_calls"]) for item in observed["rounds"]], [1, 2, 0, 1, 0])
+        self.assertEqual(observed["rounds"][3]["citations"], ["expert-tool:1"])
+
+    def test_rejects_a_call_in_the_wrong_round_even_when_total_matches(self):
+        timeline = self.trace["timeline"]
+        timeline[5], timeline[7] = timeline[7], timeline[5]
+        with self.assertRaisesRegex(RuntimeError, "events do not match"):
+            runner.verify_tool_observations(self.result, self.trace)
+
+    def test_rejects_extra_tool_arguments_and_wider_model_scope(self):
+        args = self.trace["mcp_calls"][0]["arguments"]
+        args["unselected"] = True
+        with self.assertRaisesRegex(RuntimeError, "MCP arguments"):
+            runner.verify_tool_observations(self.result, self.trace)
+        del args["unselected"]
+        schema = self.trace["model_requests"][3]["tools"][0]["function"]["parameters"]
+        schema["properties"]["subject"]["enum"].append("OTHER.SZ")
+        with self.assertRaisesRegex(RuntimeError, "selected subject"):
+            runner.verify_tool_observations(self.result, self.trace)

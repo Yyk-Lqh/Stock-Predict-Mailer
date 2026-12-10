@@ -29,20 +29,20 @@
     setup.agents.main.tools = [binding, inactive.id + ':context'];
     await api('settings', 'PUT', setup);
     await window.refreshConsole();
-    assert(AnalysisMode.tools().join() === binding, 'Ordinary mode must filter a disabled service');
     assert(Object.keys((await api('workflows/tools/mcp')).bindings).join() === binding, 'Professional catalog must agree');
+    const discovery = await api(`mcp/${profile.id}/test`, 'POST', {});
+    await api(`mcp/${profile.id}/tool-review`, 'POST', {tools:['get_context'], discovery_token:discovery.discovery_token});
+    await api('memory/tools/' + encodeURIComponent(binding), 'PUT');
     ConsoleNavigation.navigate('analysis');
     $('analysis-data-open').click();
     await wait(() => byText(document, '连接器'), 'ordinary connector menu').then(button => button.click());
-    const group = await wait(() => [...document.querySelectorAll('fieldset')].find(node =>
-      node.querySelector('legend')?.textContent === '本模式的上下文工具'), 'ordinary tool choices');
-    const rows = [...group.querySelectorAll('label')];
-    assert(rows[0].querySelector('input').checked && rows[1].querySelector('input').disabled &&
-      rows[1].textContent.includes('服务已停用'), 'Disabled grant must be explained beside the active selection');
-    rows[0].querySelector('input').click();
-    assert(AnalysisMode.tools().length === 0, 'An explicit empty selection must not inherit tools');
-    byText(document, '恢复主 Agent 默认工具').click();
-    assert(AnalysisMode.tools().join() === binding && AnalysisMode.read('tools') === null, 'Default tool selection was not restored');
+    byText(document, '选择本轮工具…').click();
+    const field = await wait(() => document.querySelector('[data-analysis-tool]'), 'ordinary tool choices');
+    assert(!field.checked && field.dataset.analysisTool === binding, 'Ordinary mode should start empty and list the installed tool');
+    field.click();
+    assert(ComposerControls.toolSnapshot().join() === binding, 'The selected binding must be in the current draft');
+    byText(document, '清空本轮选择').click();
+    assert(ComposerControls.toolSnapshot().length === 0, 'An explicit empty selection must not inherit tools');
     ComposerControls.close();
 
     const model = await api('models', 'POST', {name: '本地工具验收 Mock', provider: 'mock'});

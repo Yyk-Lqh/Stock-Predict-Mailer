@@ -156,7 +156,7 @@
 
     const selected = dayRows()[0].dataset.taskId;
     dayRows()[0].click();
-    await wait(() => location.hash === '#records' && $('record-detail').checkVisibility() &&
+    await wait(() => location.hash === '#records/task/' + selected && $('record-detail').checkVisibility() &&
       $('record-detail').textContent.includes(selected), 'Day task did not open the existing record detail');
     history.back();
     await wait(() => location.hash === '#profile' && picker.value === day &&

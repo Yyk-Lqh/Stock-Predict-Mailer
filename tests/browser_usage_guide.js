@@ -127,7 +127,7 @@
     selectMode('focus');
     await wait(() => visible($('guide-recent')) && $('guide-task').textContent.includes('报告可查看'), 'Ordinary report readiness in professional mode');
     click($('guide-recent'), 'Recent ordinary task');
-    assert(location.hash === '#records' && AnalysisMode.active() === 'standard' &&
+    await wait(() => location.hash === '#records/task/' + accepted.id && AnalysisMode.active() === 'standard' &&
       $('record-detail').textContent.includes(accepted.id), 'Recent task route did not switch to its mode');
     history.back();
     await wait(() => location.hash === '#overview', 'History returns to guide');

@@ -323,6 +323,25 @@
     await wait(() => !$('record-detail').hidden && $('record-detail').textContent.includes('PROFESSIONAL.SZ'),
       'Professional record detail did not open');
     await checkReportDownload(pro.id, 'PROFESSIONAL.SZ');
+    const draftGraph = JSON.stringify(DesktopWorkbench.canvasSnapshot().graph);
+    const openCanvas = button($('record-detail'), '打开画布运行');
+    assert(openCanvas, 'Unbound professional run did not offer canvas replay');
+    openCanvas.click();
+    await wait(() => location.hash === '#workflow-canvas' &&
+      document.querySelector('button[data-workflow-surface=run]').getAttribute('aria-pressed') === 'true' &&
+      button($('desktop-node-runtime'), '查看分析报告'), 'Historical run did not restore inside the canvas');
+    assert($('report-inspector').hidden, 'History reopened the shared workbench inspector');
+    window.modeIsolation = {state:'canvas-replay'};
+    await wait(() => window.modeIsolationContinue === 'canvas-replay', 'Canvas replay screenshot gate timed out');
+    button($('desktop-node-runtime'), '查看分析报告').click();
+    const replayReport = await wait(() => document.querySelector('dialog[aria-label="分析报告"][open]:has(iframe)'),
+      'Canvas did not load the historical report');
+    assert(replayReport.querySelector('iframe').srcdoc.includes('PROFESSIONAL.SZ'), 'Canvas opened a different report');
+    replayReport.close();
+    surface('edit');
+    assert(JSON.stringify(DesktopWorkbench.canvasSnapshot().graph) === draftGraph, 'Viewing a historical run changed the editable graph');
+    history.back();
+    await wait(() => document.body.dataset.view === 'records' && row(pro.id), 'Back did not return to professional records');
     mode('hall');
     await wait(() => row(standardId), 'Ordinary history did not return from professional detail');
     assert($('record-detail').hidden || !$('record-detail').textContent.includes('PROFESSIONAL.SZ'),

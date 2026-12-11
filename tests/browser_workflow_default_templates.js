@@ -143,22 +143,29 @@
       await wait(() => card(names[2]), 'Research approval template missing from the directory');
       await openTemplateChat('stock-research-approval');
       const conclusion = $('workflow-chat-input-conclusion');
-      assert(conclusion && !conclusion.value && !ticker(), 'The market draft leaked into another template');
+      assert(conclusion && !conclusion.value && ticker()?.value === '' && !$('workflow-chat-input-benchmark'),
+        'The market draft leaked into another template');
       $('workflow-canvas-nav').click();
       await wait(() => card(names[0]), 'Market template missing after switching conversations');
       await openTemplateChat(marketId);
       assert(ticker().value === '600519.SH' && !requests.length, 'Switching templates lost the draft or started a run');
+      inputValue($('workflow-chat-input-window'), '5');
+      inputValue($('workflow-chat-input-benchmark'), '000001.SZ');
       await wait(() => !$('workflow-chat-send').disabled, 'Restored conversation did not become ready');
       $('workflow-chat-send').click();
       const messages = $('workflow-chat-messages');
       const completed = await wait(() => [...messages.querySelectorAll('[data-run]')].find(run =>
         run.querySelector('.wfchat-run-head strong')?.textContent === '已完成' && run.textContent.includes('1490.0')),
         'Template conversation did not complete with market evidence');
-      assert(requests.length === 1 && requests[0].parameters.symbol === '600519.SH',
-        'The recorded request did not match the selected ticker');
+      assert(requests.length === 1 && requests[0].parameters.symbol === '600519.SH' &&
+        requests[0].parameters.window === '5' && requests[0].parameters.benchmark === '000001.SZ',
+        'The recorded request did not match the selected ticker, window and benchmark');
       const receipt = await api('workflows/definitions/' + marketId + '/runs/' + completed.dataset.run);
       assert(receipt.version === requests[0].revision && receipt.input.parameters.symbol === '600519.SH' &&
-        completed.textContent.includes('样例市场'), 'The saved run did not identify the input, source and template version');
+        completed.textContent.includes('个股区间表现强于对照') && completed.textContent.includes('000001.SZ'),
+        'The saved run did not identify the input, market comparison and template version');
+      window.workflowTemplateQA = {stage:'market-comparison'};
+      await wait(() => window.workflowTemplateContinue === 'market-comparison', 'Market comparison screenshot timed out');
       taskId = completed.dataset.run;
       button(completed, '查看任务详情').click();
       await wait(() => showsTask(taskId),
@@ -173,6 +180,66 @@
         'Canvas snapshot did not return to the exact task');
       assert(AnalysisMode.active() === 'professional', 'Task shortcuts changed the analysis mode');
     } finally { window.fetch = originalFetch; }
+
+    $('workflow-canvas-nav').click();
+    await wait(() => card(names[1]), 'Filing template was not available from the directory');
+    const scope = {...AnalysisMode.capture(), knowledgeScope:'local', knowledgeLibrary:'default'};
+    const files = [];
+    for (const [filename, data] of [['current-filing.txt', 'Current cash flow 120.'],
+      ['prior-filing.txt', 'Prior cash flow 100.']]) {
+      files.push(await api('knowledge/documents', 'POST', {filename, data:btoa(data), metadata:{}}, undefined, scope));
+    }
+    for (let i = 0; i < 60; i++) {
+      const {items} = await api('knowledge/documents', 'GET', undefined, undefined, scope);
+      if (files.every(file => items.some(item => item.id === file.id && item.status === 'ready'))) break;
+      await new Promise(resolve => setTimeout(resolve, 120));
+    }
+    await openTemplateChat('stock-filing-review');
+    inputValue($('workflow-chat-knowledge'), 'local');
+    for (const [index, name] of ['filing', 'comparison'].entries()) {
+      const field = await wait(() => {
+        const input = $('workflow-chat-input-' + name);
+        return input && !input.disabled && [...input.options].some(option => option.value === files[index].id && !option.disabled) && input;
+      }, 'Processed filing not selectable: ' + name);
+      inputValue(field, files[index].id);
+    }
+    inputValue($('workflow-chat-input-focus'), '逐项核对原文');
+    inputValue($('workflow-chat-message'), '比较两期经营现金流');
+    await wait(() => !$('workflow-chat-send').disabled, 'Filing conversation is not ready');
+    $('workflow-chat-send').click();
+    const filingRun = await wait(() => [...$('workflow-chat-messages').querySelectorAll('[data-run]')].find(run =>
+      ['已完成', '失败'].includes(run.querySelector('.wfchat-run-head strong')?.textContent)), 'Filing did not reach a terminal state');
+    if (!filingRun.textContent.includes('样例公告对照研读') || !filingRun.textContent.includes('[B] prior-filing.txt')) {
+      const task = await api('tasks/' + filingRun.dataset.run);
+      const trace = await api('tasks/' + filingRun.dataset.run + '/events');
+      throw Error('Filing response missing: ' + JSON.stringify({
+        error:task.metadata?.error,
+        failures:trace.events.filter(event => event.status === 'failed').map(({step, code, reason}) => ({step, code, reason}))
+      }));
+    }
+    window.workflowTemplateQA = {stage:'filing-comparison'};
+    await wait(() => window.workflowTemplateContinue === 'filing-comparison', 'Filing comparison screenshot timed out');
+
+    $('workflow-canvas-nav').click();
+    await wait(() => card(names[2]), 'Approval template was not available from the directory');
+    await openTemplateChat('stock-research-approval');
+    for (const [name, value] of Object.entries({conclusion:'样例研究草稿', symbol:'600519.SH',
+      as_of:'2025-11-26', evidence:'样例三季报', risk:'对照口径待确认'})) {
+      inputValue($('workflow-chat-input-' + name), value);
+    }
+    await wait(() => !$('workflow-chat-send').disabled, 'Approval conversation is not ready');
+    $('workflow-chat-send').click();
+    const review = await wait(() => $('workflow-chat-messages').querySelector('.workflow-human-action'),
+      'The checklist did not open');
+    assert(review.textContent.includes('样例三季报') && review.querySelectorAll('select').length === 2,
+      'The checklist did not show the source and confirmation fields');
+    window.workflowTemplateQA = {stage:'review-checklist'};
+    await wait(() => window.workflowTemplateContinue === 'review-checklist', 'Checklist screenshot timed out');
+    review.querySelector('textarea').value = '补上同比口径';
+    button(review, '要求补证').click();
+    await wait(() => $('workflow-chat-messages').textContent.includes('本轮待补证') &&
+      $('workflow-chat-messages').textContent.includes('补上同比口径'), 'The supplement decision was not recorded');
+
     $('workflow-canvas-nav').click();
     await wait(() => card(names[0]), 'Template directory did not reopen after running in chat');
     $('wfcat-new').click();

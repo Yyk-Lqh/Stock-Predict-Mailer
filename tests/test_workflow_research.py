@@ -2,6 +2,7 @@
 import json
 import unittest
 import uuid
+from datetime import UTC, datetime
 from email import policy
 from email.parser import BytesParser
 from unittest.mock import patch
@@ -80,6 +81,30 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertIn("来源未返回日线", self.reply(missing))
         self.assertFalse(self.provider.requests)
 
+    def test_market_snapshot_compares_only_matching_dates_and_records_actual_sources(self):
+        closes = [(f"2025-11-{day}", 100.0 + (day - 20) * 2) for day in range(20, 27)]
+        stock = {**BARS, "closes": closes}
+        benchmark = {**BARS, "symbol": "000001.SZ", "source": "对照行情源",
+                     "closes": [(day, 100.0 + index) for index, (day, _) in enumerate(closes)]}
+        for observed, expected in (
+            (benchmark, "个股区间表现强于对照"),
+            ({**benchmark, "as_of": "2025-11-25", "closes": benchmark["closes"][:-1]}, "起止日期不一致"),
+            ({"status": "unavailable", "reason": "对照源缺少数据"}, "对照源缺少数据"),
+        ):
+            with self.subTest(expected=expected):
+                with patch("stock_predict_mailer.control.workflow_stock.daily_bars", side_effect=[stock, observed]) as market:
+                    task = self.terminal(self.run_default_template("stock-market-snapshot", symbol="600519.SH",
+                                                                   benchmark="000001.SZ", window="5", chart=False))
+                self.assertIn(expected, self.reply(task))
+                self.assertEqual([call.args[1] for call in market.call_args_list], ["sh600519", "sz000001"])
+                receipt = self.result(task)
+                self.assertEqual(receipt["window"], "5")
+                self.assertEqual(receipt["quotes"]["primary"]["closes"], [list(item) for item in closes[-5:]])
+                self.assertEqual(receipt["quotes"]["primary"]["period_change_pct"], 7.69)
+                self.assertEqual(receipt["quotes"]["benchmark"]["status"], observed["status"])
+                self.assertFalse(any(event["kind"] == "chart" for event in self.events(task)))
+        self.assertFalse(self.provider.requests)
+
     def test_filing_review_passes_selected_document_and_consumes_model_answer(self):
         owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])
         kb = self.server.engine.knowledge
@@ -89,23 +114,96 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertEqual(kb.process_one()["status"], "ready")
         self.actions("本期经营现金流 120。")
         task = self.terminal(self.run_default_template("stock-filing-review", "核对经营现金流", filing=file["id"]))
-        self.assertEqual(self.reply(task), "本期经营现金流 120。")
+        self.assertIn("本期经营现金流 120。", self.reply(task))
+        self.assertIn("[A] synthetic-filing.txt", self.reply(task))
+        self.assertNotIn("comparison", self.result(task))
+        self.assertEqual(self.result(task)["primary"]["id"], file["id"])
         self.assertEqual(len(self.provider.requests), 1)
         prompt = self.provider.requests[0]["messages"][-1]["content"]
         for token in ("核对经营现金流", "synthetic-filing.txt", "cash flow 120"):
             self.assertIn(token, prompt)
 
-    def test_research_approval_waits_and_reject_does_not_deliver_draft(self):
+    def test_filing_review_compares_two_versions_and_bounds_model_input(self):
+        owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])
+        kb = self.server.engine.knowledge
+        kb.profile(owner, {**kb.profile(owner), "retrieval": "lexical"})
+        first = kb.upload(owner, "current.txt", ("CURRENT 120. " + "本期" * 425 + " OMITTED_MIDDLE " +
+                                                 "数据" * 425 + " TAIL_MARKER").encode(), {})
+        prior = kb.upload(owner, "prior.txt", b"Prior period comparable cash flow 100.", {})
+        self.assertEqual(kb.process_one()["status"], "ready")
+        self.assertEqual(kb.process_one()["status"], "ready")
+        self.actions("本期 [A] 120，对照 [B] 100。")
+        task = self.terminal(self.run_default_template("stock-filing-review", "核对两期现金流",
+                                                       filing=first["id"], comparison=prior["id"], focus="逐项核对原文"))
+        self.assertEqual(len(self.provider.requests), 1)
+        prompt = self.provider.requests[0]["messages"][-1]["content"]
+        for token in ("[A] current.txt", "[B] prior.txt", "CURRENT 120", "TAIL_MARKER",
+                      "Prior period comparable cash flow 100", "逐项核对原文", "片段之间有省略"):
+            self.assertIn(token, prompt)
+        self.assertNotIn("OMITTED_MIDDLE", prompt)
+        receipt = self.result(task)
+        self.assertEqual(receipt["primary"]["id"], first["id"])
+        self.assertEqual(receipt["comparison"]["id"], prior["id"])
+        self.assertEqual(receipt["primary"]["hash"], kb.document(owner, first["id"])["hash"])
+        self.assertIn("实际研读材料\n[A] current.txt\n[B] prior.txt", self.reply(task))
+
+    def test_filing_review_with_no_text_skips_model(self):
+        owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])
+        kb = self.server.engine.knowledge
+        kb.profile(owner, {**kb.profile(owner), "retrieval": "lexical"})
+        file = kb.upload(owner, "filing.txt", b"The resolved document will have no visible text.", {})
+        self.assertEqual(kb.process_one()["status"], "ready")
+        read = kb.document
+
+        def without_text(owner, ref, detail=False):
+            document = read(owner, ref, detail)
+            return {**document, "chunks": []} if detail else document
+
+        with patch.object(kb, "document", side_effect=without_text):
+            task = self.terminal(self.run_default_template("stock-filing-review", filing=file["id"]))
+        self.assertIn("没有可研读的文本", self.reply(task))
+        self.assertFalse(self.provider.requests)
+
+    def test_research_approval_records_outcome_and_delivers_only_after_checklist(self):
         flow_id = "stock-research-approval"
-        for action, expected in (("approve", "人工复核已通过。"), ("revise", "本轮已退回。")):
-            with self.subTest(action=action):
-                tid = self.run_default_template(flow_id, conclusion="待核对的合成原稿")
-                self.waiting(tid, "review")
+        for action, sources, inference, decision, expected in (
+            ("approve", True, True, "approved", "人工复核已通过。"),
+            ("approve", True, False, "incomplete", "复核未通过"),
+            ("revise", False, False, "revise", "本轮已退回。"),
+            ("more_evidence", False, False, "more_evidence", "本轮待补证。"),
+        ):
+            with self.subTest(decision=decision):
+                tid = self.run_default_template(flow_id, conclusion="待核对的合成原稿", symbol="600519.SH",
+                                                evidence="2025 年三季报", as_of="2025-11-26", risk="样例中缺少上期口径")
+                pending = self.waiting(tid, "review")
+                self.assertIn("2025 年三季报", pending["prompt"])
+                self.assertIn("样例中缺少上期口径", pending["prompt"])
                 self.assertFalse(any(event["kind"] == "workflow_reply" for event in self.events({"id": tid})))
-                self.resume(tid, "review", action)
-                result = self.reply(self.terminal(tid))
-                self.assertIn(expected, result)
-                self.assertEqual("待核对的合成原稿" in result, action == "approve")
+                self.resume(tid, "review", action, {"checked_sources": sources, "checked_inference": inference, "note": "请核对报告期"})
+                task = self.terminal(tid)
+                self.assertIn(expected, self.reply(task))
+                self.assertEqual("待核对的合成原稿" in self.reply(task), decision == "approved")
+                self.assertEqual(self.result(task)["decision"], decision)
+                self.assertEqual(self.result(task)["checks"]["note"], "请核对报告期")
+        tid = self.run_default_template(flow_id, conclusion="缺少来源的原稿")
+        self.resume(tid, "review", "approve", {"checked_sources": True, "checked_inference": True})
+        self.assertEqual(self.result(self.terminal(tid))["decision"], "incomplete")
+        self.assertFalse(self.provider.requests)
+
+    def test_research_approval_timeout_and_intake_limit(self):
+        flow_id = "stock-research-approval"
+        tid = self.run_default_template(flow_id, conclusion="不应在超时反馈中交付的草稿")
+        pending = self.waiting(tid, "review")
+        deadline = datetime.fromtimestamp(pending["expires_at"], UTC)
+        with patch("stock_predict_mailer.control.orchestrator.utcnow", return_value=deadline):
+            self.server.engine.expire_workflow_inputs()
+        timed_out = self.terminal(tid)
+        self.assertIn("本轮复核已超时", self.reply(timed_out))
+        self.assertNotIn("不应在超时反馈中交付的草稿", self.reply(timed_out))
+        self.assertEqual(self.result(timed_out)["decision"], "timeout")
+        too_long = self.terminal(self.run_default_template(flow_id, conclusion="长" * 901))
+        self.assertIn("复核材料超出填写上限", self.reply(too_long))
+        self.assertFalse(self.provider.requests)
         self.assertFalse(self.provider.requests)
 
     def test_full_research_resumes_merges_evidence_and_replays_chart(self):

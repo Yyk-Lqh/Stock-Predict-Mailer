@@ -1280,8 +1280,6 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
             output["event"] = spec["flow"]["trigger"]["event"]
         return output
     if kind == "trained_prediction":
-        import asyncio
-
         from .prediction_catalog import run
 
         budget.reserve()

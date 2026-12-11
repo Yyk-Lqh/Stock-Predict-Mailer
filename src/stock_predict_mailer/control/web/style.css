@@ -203,6 +203,7 @@ button { font: inherit; }
 .guide-start p { color:var(--ink-2); }
 #guide-search > .field { max-width:48rem; }
 #guide-search-links a { text-decoration:none; }
+#guide-search-links p { margin:3px 0 0; overflow-wrap:anywhere; }
 .guide-layout { display:grid; grid-template-columns:minmax(168px, 220px) minmax(0,1fr); align-items:start; gap:22px; }
 .guide-index { display:grid; gap:16px; position:sticky; top:16px; }
 .guide-index p { color:var(--ink-3); font-size:12px; margin:0 0 5px; }

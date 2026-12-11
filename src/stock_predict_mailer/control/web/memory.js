@@ -17370,7 +17370,7 @@ window.DesktopInteractions=(()=>{
   menu.addEventListener('toggle',()=>{if(menu.open&&document.activeElement===summary&&memoryKey)$('desktop-session-query').focus();});
   document.addEventListener('keydown',event=>{
     if(['Home','End'].includes(event.key)&&event.target.closest('.analysis-tabs [role="tab"]')){event.preventDefault();event.stopImmediatePropagation();const tabs=AnalysisInput.availableTabs(),pane=event.key==='Home'?tabs[0]:tabs.at(-1);AnalysisInput.open(pane);$('analysis-tab-'+pane).focus();return;}
-    if(event.key!=='Escape' || event.target.closest('#desktop-focus,.wfcat-context-menu,#settings-search,#magic-calendar,#record-activity-canvas'))return;
+    if(event.key!=='Escape' || event.target.closest('#desktop-focus,.wfcat-context-menu,#settings-search,#guide-query,#magic-calendar,#record-activity-canvas'))return;
     event.stopImmediatePropagation();
     if(document.querySelector('dialog[open]'))return; // Keep native cancel and its saving guard.
     const popup=$('composer-popover');
@@ -19088,21 +19088,38 @@ window.ConsoleGuide = (() => {
     const index = [...chapters].map(([id, article]) => {
       const title = article.querySelector('h2').textContent;
       const heading = normalize([title, article.dataset.guideKeywords || ''].join(' '));
-      return {id, title, heading, body: heading + ' ' + normalize(article.textContent)};
+      const lines = [...article.querySelectorAll('p, li, dd:not(.guide-troubleshooting dd), .guide-troubleshooting dt')]
+        .filter(node => !node.closest('.guide-checks')).map(node => {
+          const answer = node.tagName === 'DT' ? ' · ' + node.nextElementSibling.textContent : '';
+          const value = (node.textContent + answer).trim().replace(/\s+/g, ' ');
+          return {value, normalized: normalize(value)};
+        });
+      return {id, title, heading, lines, body: heading + ' ' + lines.map(line => line.normalized).join(' ')};
     });
     function search() {
-      const terms = normalize(query.value).trim().split(/\s+/).filter(Boolean);
+      const terms = normalize(query.value).match(/[\p{L}\p{N}_]+/gu) || [];
       results.hidden = !terms.length;
       list.replaceChildren();
       if (!terms.length) { status.textContent = ''; return; }
-      const titleMatches = item => terms.every(term => item.heading.includes(term));
+      const hitCount = value => terms.filter(term => value.includes(term)).length;
       const matches = index.filter(item => terms.every(term => item.body.includes(term)))
-        .sort((first, second) => Number(titleMatches(second)) - Number(titleMatches(first)));
+        .map(item => {
+          const preview = item.lines.reduce((best, line) =>
+            hitCount(line.normalized) > hitCount(best.normalized) ? line : best, item.lines[0]);
+          const score = (hitCount(normalize(item.title)) === terms.length ? 4 : 0) +
+            (hitCount(preview.normalized) === terms.length ? 2 : 0) + Number(hitCount(item.heading) === terms.length);
+          return {...item, preview, score};
+        }).sort((first, second) => second.score - first.score);
       status.textContent = matches.length ? `找到 ${matches.length} 个章节` : '没有匹配的章节，可换用更简短的关键词。';
-      for (const {id, title} of matches) {
-        const link = text(list, 'a', title, 'btn tiny');
+      for (const {id, title, preview: {value, normalized}} of matches) {
+        const start = Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
+        const entry = document.createElement('div');
+        const link = text(entry, 'a', title, 'btn tiny');
         link.href = id === 'start' ? '#overview' : '#overview/' + id;
         link.dataset.guideTopic = id;
+        if (value) text(entry, 'p', (start ? '…' : '') + value.slice(start, start + 90) +
+          (value.length > start + 90 ? '…' : ''), 'hint');
+        list.append(entry);
       }
     }
     const clear = () => { query.value = ''; search(); };

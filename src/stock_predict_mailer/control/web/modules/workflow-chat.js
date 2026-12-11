@@ -221,7 +221,7 @@ window.WorkflowChat = (() => {
       const entries = [['打开画布', () => enterCanvas(item)]];
       if (editable) entries.push(['编辑卡片', () => editCard(item)]);
       if (item.runnable && canChat(item)) {
-        const useInChat = () => { select(item.id); setSurface('chat'); };
+        const useInChat = () => openConversation(item.id);
         entries.push(['在对话中使用', useInChat]);
         const actions = mk('div', 'actions wfcat-actions');
         actions.append(button('在对话中使用', event => { event.stopPropagation(); useInChat(); }));
@@ -354,6 +354,11 @@ window.WorkflowChat = (() => {
         text(card, 'p', item.runnable ? '可运行' : item.reason || '运行前需要完成配置', item.runnable ? 'hint' : 'warn');
         const actions = mk('div', 'actions');
         const commands = [['打开画布', () => open(item)], ['另存为流程', () => open(item, true)]];
+        if (item.runnable && canChat(item)) commands.unshift(['在对话中使用', () => {
+          if (!layer.open || !directoryActive() || !AnalysisMode.current(context)) return;
+          layer.close();
+          openConversation(item.id);
+        }, 'btn primary tiny']);
         for (const [name, action, style] of commands) {
           const control = button(name, action, style);
           control.setAttribute('aria-label', name + ' · ' + item.name);
@@ -615,7 +620,7 @@ window.WorkflowChat = (() => {
     const runnable=[...flows.values()].filter(item=>item.runnable && canChat(item));
     if(!runnable.length && !failedCatalog)text(listing,'p','当前没有可运行的对话流程。请到画布检查流程配置。','hint');
     for (const item of runnable) {
-      const row = button('', () => { layer.close(); select(item.id); }, 'wfchat-choice');
+      const row = button('', () => { layer.close(); openConversation(item.id); }, 'wfchat-choice');
       row.setAttribute('aria-pressed', String(item.id === current));
       appendFlowImage(row, item);
       text(row, 'strong', item.name);
@@ -630,6 +635,27 @@ window.WorkflowChat = (() => {
     current = id; write('selected', id);
     render();
     resume(id);
+  }
+  function openConversation(id) {
+    const item = flows.get(id);
+    if (!canChat(item) || !item.runnable) return;
+    const data = state(id), context = scope();
+    const missing = inputFields(item).find(field => {
+      if (!needsInput(field)) return false;
+      const value = String(data.draft.values[field.name] ?? '').trim();
+      return !value || field.type === 'file_list' && value === '[]';
+    });
+    data.viewing = '';
+    if (missing) data.draft.inputsOpen = true;
+    select(id);
+    setSurface('chat');
+    persist(id, context);
+    requestAnimationFrame(() => {
+      if (!matches(id) || !AnalysisMode.current(context) || data.viewing || document.querySelector('dialog[open]')) return;
+      const input = missing && el('input-' + missing.name);
+      const target = !missing ? el('message') : input?.disabled ? el('parameter-toggle') : input;
+      target?.focus({preventScroll:true});
+    });
   }
   function renderCurrentFlow() {
     const item = flow();
@@ -686,7 +712,7 @@ window.WorkflowChat = (() => {
     el('inputs').hidden = !parameters.length && !knowledge;
     el('knowledge').closest('label').hidden = !knowledge;
     el('fill').hidden = custom;
-    const requiredCount = parameters.filter(field=>field.required && (field.default===undefined || field.default==='') && !field.prefill).length;
+    const requiredCount = parameters.filter(needsInput).length;
     el('parameter-toggle').lastElementChild.textContent = requiredCount ? '参数 · ' + requiredCount + ' 项必填' : '补充参数';
     if(custom) {
       typedInputs=WorkflowNodeUI.runFields(host,parameters,data.draft.values,{
@@ -733,6 +759,9 @@ window.WorkflowChat = (() => {
   function inputFields(item) {
     if (Array.isArray(item?.fields)) return item.fields.map(field=>({...field,label:field.label || field.name}));
     return Object.entries(item?.inputs || {}).filter(([name])=>fields[name]).map(([name,required])=>({...fields[name],name,required}));
+  }
+  function needsInput(field) {
+    return field.required && !field.prefill && (field.default === undefined || field.default === '');
   }
   function applyParameters(params) {
     const item = flow();

@@ -192,11 +192,11 @@ window.DesktopRecords = (() => {
     useRange(AnalysisMode.active());
     openDetail(task,cache.get(task.id)?.node);
   }
-  function openDetail(task,row,{restore=false,y=0}={}){
+  function openDetail(task,row,{restore=false,y=0,replaceRoute=false}={}){
     if(taskMode(task)!==context().mode)return;
     if(!viewing())return window.ConsoleNavigation.recordChanged(task.id,context().mode==='legacy');
     if(!restore&&!selected&&tab==='tasks')scrolls.tasks=scrollY;
-    if(!restore)window.ConsoleNavigation.recordChanged(task.id,context().mode==='legacy');
+    if(!restore)window.ConsoleNavigation.recordChanged(task.id,context().mode==='legacy',replaceRoute);
     linkedRead?.controller.abort();linkedRead=null;
     lastRow=row;
     selected?.read?.abort();

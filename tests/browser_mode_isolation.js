@@ -162,8 +162,9 @@
       assert(!$('analysis-pane-input').hidden && !$('report-inspector').hidden,
         'Ordinary materials did not open from their normal entry');
       AnalysisMode.write('ui', {panel:'input', report:true, expanded:true}, 'professional');
-      mode('focus');
-      WorkflowChat.showCanvas();
+      location.hash = 'workflow-canvas';
+      await wait(() => AnalysisMode.active() === 'professional' && document.body.classList.contains('workflow-mobile-canvas'),
+        'Direct canvas link did not activate professional mode');
       assert(!$('desktop-focus-data') && $('analysis-tab-input').hidden &&
         $('analysis-pane-input').hidden && $('report-inspector').hidden,
         'An old professional UI preference exposed the ordinary materials');
@@ -171,12 +172,7 @@
       assert($('analysis-pane-input').hidden && $('report-inspector').hidden,
         'A stale materials action opened the ordinary inspector in professional mode');
       AnalysisInput.open('report');
-      $('analysis-tab-report').dispatchEvent(new KeyboardEvent('keydown', {key:'Home', bubbles:true, cancelable:true}));
-      assert(AnalysisInput.pane() === 'progress' && document.activeElement.id === 'analysis-tab-progress',
-        'Home did not select visible progress. Pane ' + AnalysisInput.pane() + ' focus ' + document.activeElement.id);
-      $('analysis-tab-progress').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowLeft', bubbles:true, cancelable:true}));
-      assert(document.activeElement.id === 'analysis-tab-report', 'ArrowLeft did not wrap within the available tabs');
-      $('report-close').click();
+      assert($('report-inspector').hidden, 'Shared workbench report opened over the professional canvas');
       assert(AnalysisMode.active() === 'professional' && !$('task-recipient').value, 'Standard recipient leaked into the professional draft');
       sample();
       const professionalModel = await api('models', 'POST', {name:'Professional Mock ' + Date.now(), provider:'mock'});

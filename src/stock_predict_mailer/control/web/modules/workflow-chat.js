@@ -263,7 +263,10 @@ window.WorkflowChat = (() => {
     shortcut.hidden = !professional;
     canvasShortcut.hidden = !professional;
     $('rail-professional').hidden = !professional;
-    if (canvas && (!wasCanvas || changed)) window.DesktopWorkbench?.resumeWorkspace();
+    if (canvas && (!wasCanvas || changed)) {
+      window.Workbench?.inspector(false);
+      window.DesktopWorkbench?.resumeWorkspace();
+    }
     if (wasCanvas && !canvas) window.DesktopWorkbench?.closeDialogs();
     if (!changed && show === !root.hidden && showDirectory === !directoryRoot.hidden) return;
     if (!show) {

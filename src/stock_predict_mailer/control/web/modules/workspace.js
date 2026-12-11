@@ -43,7 +43,8 @@ window.Workbench = (() => {
     window.DesktopWorkbench?.historyOpen(Boolean(ui.history));
   }
   function inspector(open) {
-    if (open && document.body.dataset.view && document.body.dataset.view !== 'analysis') open = false;
+    if (open && (document.body.dataset.view && document.body.dataset.view !== 'analysis' ||
+        document.body.classList.contains('workflow-mobile-canvas'))) open = false;
     $('report-inspector').hidden = !open;
     document.body.classList.toggle('inspector-visible', open);
     $('report-open').setAttribute('aria-expanded', String(open));

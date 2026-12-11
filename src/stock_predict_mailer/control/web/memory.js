@@ -2076,7 +2076,8 @@ window.Workbench = (() => {
     window.DesktopWorkbench?.historyOpen(Boolean(ui.history));
   }
   function inspector(open) {
-    if (open && document.body.dataset.view && document.body.dataset.view !== 'analysis') open = false;
+    if (open && (document.body.dataset.view && document.body.dataset.view !== 'analysis' ||
+        document.body.classList.contains('workflow-mobile-canvas'))) open = false;
     $('report-inspector').hidden = !open;
     document.body.classList.toggle('inspector-visible', open);
     $('report-open').setAttribute('aria-expanded', String(open));
@@ -17408,7 +17409,10 @@ window.WorkflowChat = (() => {
     shortcut.hidden = !professional;
     canvasShortcut.hidden = !professional;
     $('rail-professional').hidden = !professional;
-    if (canvas && (!wasCanvas || changed)) window.DesktopWorkbench?.resumeWorkspace();
+    if (canvas && (!wasCanvas || changed)) {
+      window.Workbench?.inspector(false);
+      window.DesktopWorkbench?.resumeWorkspace();
+    }
     if (wasCanvas && !canvas) window.DesktopWorkbench?.closeDialogs();
     if (!changed && show === !root.hidden && showDirectory === !directoryRoot.hidden) return;
     if (!show) {

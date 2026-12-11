@@ -1,7 +1,7 @@
 /* Task records with stable pagination, an owner-scoped detail and a separate archive view. */
 window.DesktopRecords = (() => {
   const host=$('record-list'),cache=new Map(),dates=new Map(),headings=new Map();
-  let stage='idle',epoch=0,counts=null,filterTimer, restoreDetail=null, restoring=null;
+  let stage='idle',epoch=0,counts=null,filterTimer, restoreDetail=null, linkedRead=null;
   let tab='tasks', selected=null, lastRow=null;
   const scrolls={tasks:0, forecasts:0};
   const detailHost=$('record-detail'), taskPanel=$('task-records'), archivePanel=$('forecast-records');
@@ -153,7 +153,17 @@ window.DesktopRecords = (() => {
     if(restore)restoreScroll();
     persist();
   }
-  function view(restore){selectTab(tab,restore);restoreSelected();}
+  function view(restore){
+    const link=window.ConsoleNavigation.recordRoute();
+    if(link){
+      useRange(link.legacy?'legacy':AnalysisMode.active());
+      if(selected?.task.id===link.id && owns(selected)) selectTab('tasks',restore);
+      else readLinkedTask(link);
+      return;
+    }
+    clearDetail();
+    selectTab(tab,restore);
+  }
   function schedule(){
     clearTimeout(recordTimer);
     if(viewing()&&tab==='tasks'&&(records.some(task=>recordGroup(task.status.state)==='active')|| selected && recordGroup(selected.task.status.state)==='active'))
@@ -162,18 +172,32 @@ window.DesktopRecords = (() => {
   function refresh(){
     if(tab==='forecasts')return window.ForecastUI?.refresh();
     if(selected)loadDetail(selected);
+    else if(window.ConsoleNavigation.recordRoute())view(false);
     return loadRecords(true);
   }
-  function closeDetail(){
+  function clearDetail(){
+    linkedRead?.controller.abort();linkedRead=null;
     selected?.read?.abort();
-    const focus=lastRow;lastRow=null;selected=restoreDetail=null;detailHost.replaceChildren();
+    lastRow=null;selected=restoreDetail=null;detailHost.replaceChildren();
+  }
+  function closeDetail(){
+    const focus=lastRow;
+    clearDetail();
+    window.ConsoleNavigation.recordChanged('',false,true);
     selectTab('tasks');
     focus?.focus({preventScroll:true});
   }
+  function inspectRun(task){
+    if(taskMode(task)!==AnalysisMode.active())return;
+    useRange(AnalysisMode.active());
+    openDetail(task,cache.get(task.id)?.node);
+  }
   function openDetail(task,row,{restore=false,y=0}={}){
     if(taskMode(task)!==context().mode)return;
-    if(!viewing())showView('records');
+    if(!viewing())return window.ConsoleNavigation.recordChanged(task.id,context().mode==='legacy');
     if(!restore&&!selected&&tab==='tasks')scrolls.tasks=scrollY;
+    if(!restore)window.ConsoleNavigation.recordChanged(task.id,context().mode==='legacy');
+    linkedRead?.controller.abort();linkedRead=null;
     lastRow=row;
     selected?.read?.abort();
     const entry={task,scope:AnalysisMode.capture(),ctx:context(),events:new Map(),more:false,scroll:y};
@@ -183,21 +207,31 @@ window.DesktopRecords = (() => {
     if(!restore){detailHost.focus({preventScroll:true});scrollTo(0,0);}
     loadDetail(entry).then(()=>{if(restore&&owns(entry))restoreScroll();});
   }
-  async function restoreSelected(){
-    if(!restoreDetail || restoring===restoreDetail || tab!=='tasks')return;
-    const selection=restoreDetail, scope=AnalysisMode.capture(), ctx=context();
-    restoring=selection;
+  async function readLinkedTask(link){
+    if(linkedRead?.id===link.id)return;
+    const scope=AnalysisMode.capture(), ctx=context(), y=restoreDetail?.id===link.id?restoreDetail.scroll:0;
+    clearDetail();
+    selectTab('tasks',false);
+    const controller=new AbortController(), read=linkedRead={id:link.id,controller};
+    const current=()=>linkedRead===read && AnalysisMode.current(scope) && viewing() &&
+      window.ConsoleNavigation.recordRoute()?.id===link.id && context().mode===ctx.mode;
+    taskPanel.hidden=true;detailHost.hidden=false;
+    detailHost.append(action('返回任务列表',closeDetail));
+    const status=text(detailHost,'p','正在读取任务详情…','hint');status.role='status';
     try{
-      const task=await api('tasks/'+encodeURIComponent(selection.id),'GET',undefined,undefined,ctx);
-      if(AnalysisMode.current(scope)&&restoreDetail===selection&&viewing()&&tab==='tasks'&&taskMode(task)===ctx.mode&&!selected){
-        openDetail(task,cache.get(task.id)?.node,{restore:true,y:selection.scroll});
-      }
+      const task=await api('tasks/'+encodeURIComponent(link.id),'GET',undefined,controller.signal,ctx);
+      if(!current())return;
+      if(taskMode(task)!==ctx.mode)throw Object.assign(Error('任务与当前模式不匹配'),{status:403});
+      linkedRead=null;
+      openDetail(task,cache.get(task.id)?.node,{restore:true,y});
+      detailHost.focus({preventScroll:true});
     }catch(error){
-      if(AnalysisMode.current(scope)&&restoreDetail===selection&&[403,404].includes(error.status)){
-        restoreDetail=null;
-        persist();
-      }
-    }finally{if(restoring===selection)restoring=null;}
+      if(!current())return;
+      const unavailable=[403,404].includes(error.status);
+      status.textContent=unavailable?'当前身份或模式无法打开此任务，任务可能已删除。':'任务读取失败 · '+error.message;
+      if(!unavailable)detailHost.append(action('重新读取',()=>readLinkedTask(link)));
+      detailHost.focus({preventScroll:true});
+    }finally{if(linkedRead===read)linkedRead=null;}
   }
   const owns=entry=>entry===selected&&AnalysisMode.current(entry.scope)&&entry.ctx.mode===context().mode;
   const request=(entry,suffix='',method='GET',body,signal)=>api('tasks/'+encodeURIComponent(entry.task.id)+suffix,method,body,signal,entry.ctx);
@@ -281,7 +315,10 @@ window.DesktopRecords = (() => {
       window.WorkflowChat.downloadResearchReport(task.id,entry.ctx,()=>owns(entry)&&viewing())));
     if(result?.analysis?.forecast_evidence)operations.append(action('查看预测归档',()=>window.ForecastUI?.openTask(task.id,false,entry.ctx.mode)));
     if(flow?.id||info.conversation_id||workflow||result?.analysis)
-      operations.append(action(flow?.id?'打开流程运行':info.conversation_id?'打开分析会话':workflow?'打开画布运行':'打开分析记录',()=>openRecord(task)));
+      operations.append(action(flow?.id?'打开流程运行':mode==='professional' && workflow?'打开画布运行':
+        info.conversation_id?'打开分析会话':'打开分析记录',()=>openRecord(task)));
+    if(mode==='professional' && flow?.id)
+      operations.append(action('打开画布快照',()=>window.DesktopWorkbench.openTaskRun(task)));
     if(mode!=='legacy'&&['submitted','working'].includes(state))operations.append(action('取消运行',()=>mutate(entry,false)));
     if(mode!=='legacy'&&['completed','failed','canceled'].includes(state))operations.append(action('删除记录',()=>mutate(entry,true)));
     const feedback=text(detailHost,'p',message,'hint');feedback.role='status';
@@ -345,18 +382,28 @@ window.DesktopRecords = (() => {
     remember();
     setRange(mode);
     recordDay='';activity.select('');
-    selected?.read?.abort();
-    selected=restoreDetail=lastRow=null;detailHost.hidden=true;detailHost.replaceChildren();
+    clearDetail();detailHost.hidden=true;
     taskPanel.hidden=tab!=='tasks';
     window.ForecastUI?.identityChanged();
     filterChanged();
     if(tab==='forecasts')window.ForecastUI?.enter();
     return true;
   }
-  range.onchange=()=>{if(!useRange(range.value))range.value=rangeMode;};
-  $('records-tabs').onclick=event=>{const value=event.target.closest('[data-record-tab]')?.dataset.recordTab;if(value){selectTab(value);restoreSelected();}};
+  range.onchange=()=>{
+    if(!useRange(range.value))range.value=rangeMode;
+    else if(window.ConsoleNavigation.recordRoute())closeDetail();
+  };
+  $('records-tabs').onclick=event=>{
+    const value=event.target.closest('[data-record-tab]')?.dataset.recordTab;
+    if(!value)return;
+    if(value==='forecasts' && window.ConsoleNavigation.recordRoute()){
+      clearDetail();
+      window.ConsoleNavigation.recordChanged('',false,true);
+    }
+    selectTab(value);
+  };
   function identityChanged(){
-    ++epoch;stopRecordRequest();selected?.read?.abort();
+    ++epoch;stopRecordRequest();clearDetail();
     clearTimeout(filterTimer);clearTimeout(recordTimer);recordBusy=false;recordLoaded=false;recordCursor=null;
     const stored=AnalysisMode.read('records-view') || {};
     records=[]; recordFilter=Object.hasOwn(RECORD_FILTER,stored.filter)?stored.filter:'all'; recordQuery=stored.query || ''; counts=null;
@@ -373,9 +420,9 @@ window.DesktopRecords = (() => {
     if(viewing())view(true);
   }
   window.addEventListener('pagehide',remember);
-  return {active:()=>true,revision:()=>epoch,context,query,useRange,identityChanged,render,page,selectTab,view,remember,openDetail,refresh,schedule,filterChanged,
+  return {active:()=>true,revision:()=>epoch,context,query,useRange,identityChanged,render,page,selectTab,view,remember,openDetail,inspectRun,refresh,schedule,filterChanged,
     setActivitySupport(value){activitySupported=value;resetActivity();},
-    returnToTasks(){if(selected)closeDetail();else selectTab('tasks');},
+    returnToTasks(){if(selected||window.ConsoleNavigation.recordRoute())closeDetail();else selectTab('tasks');},
     forecastCount(count){if(tab==='forecasts')put($('record-count'),count);},
     loading,
     loaded(warning,values,chart){counts=values;if(chart)activity.load(chart);receipt(warning?'partial':'ready',warning||'记录已更新。');},

@@ -364,6 +364,9 @@ window.Workbench = (() => {
       if (window.DesktopWorkbench) window.DesktopWorkbench.setMode(mode === 'professional' ? 'focus' : mode === 'legacy' ? 'legacy' : 'hall', {read: false});
       else switchMode(mode, {read: false});
     }
+    if (mode === 'professional' && value.metadata?.workflow && window.DesktopWorkbench) {
+      return window.DesktopWorkbench.openTaskRun(value);
+    }
     changeSelection();
     pinnedTask = true;
     const scope = AnalysisMode.capture(), epoch = ++selectionEpoch;
@@ -376,21 +379,20 @@ window.Workbench = (() => {
         if (!AnalysisMode.current(scope) || epoch !== selectionEpoch) return;
         if (data) {
           await select(cid, {taskId: value.id, prefetched: data});
-          if (AnalysisMode.current(scope) && currentTask === value.id) openRecordedResult(value, mode);
+          if (AnalysisMode.current(scope) && currentTask === value.id) openRecordedResult(value);
           return;
         }
       }
       document.body.classList.remove('report-dismissed');
       showView('analysis');
       displayTask(value);
-      openRecordedResult(value, mode);
+      openRecordedResult(value);
       await historyPage();
     } catch (error) {
       if (AnalysisMode.current(scope)) notice(error.message, true);
     }
   }
-  function openRecordedResult(value, mode) {
-    if (mode === 'professional') window.DesktopWorkbench?.acceptWorkflow(value);
+  function openRecordedResult(value) {
     window.AnalysisInput?.open(['submitted', 'working'].includes(value.status.state) ? 'progress' : 'report');
   }
   async function draftExpertFollowup(value, question, reportVisible) {

@@ -2306,10 +2306,16 @@ window.DesktopWorkbench = (() => {
     };
     if (canvasVisible()) {
       const scope=AnalysisMode.capture(), runId=record.value.id;
+      const current=()=>AnalysisMode.current(scope) && canvasVisible() &&
+        (showingRun()?shownTask()?.id:lastRun?.record?.value?.id)===runId;
+      if (archive) {
+        const actions=text(host,'div','','actions');
+        actions.append(makeButton('查看任务详情',()=>{if(current())window.DesktopRecords.inspectRun(record.value);}));
+        if (record.value.artifacts?.[0]?.parts?.[0]?.data?.analysis)
+          actions.append(makeButton('查看分析报告',()=>window.WorkflowChat.showTaskReport(runId,scope,current)));
+      }
       NodeUI.humanAction(host,record.value,events,values=>{
-        if(!AnalysisMode.current(scope) || !canvasVisible() || !host.isConnected ||
-           (showingRun()?shownTask()?.id:lastRun?.record?.value?.id)!==runId)
-          throw Error('请重新打开本次运行后确认。');
+        if(!current() || !host.isConnected) throw Error('请重新打开本次运行后确认。');
         return api('tasks/'+encodeURIComponent(runId)+'/continue','POST',values,undefined,scope);
       });
     }
@@ -2860,14 +2866,21 @@ window.DesktopWorkbench = (() => {
       if(request===lastRunRequest && lastRun?.pending)lastRun.pending=false;
     }
   }
+  function openTaskRun(value) {
+    if (AnalysisMode.active() !== professional || taskMode(value) !== professional || !value.metadata?.workflow) return;
+    window.ConsoleNavigation.navigate('workflow-canvas');
+    return openRecordedRun(null,value.id);
+  }
   async function openRecordedRun(flowId,id) {
-    const scope=AnalysisMode.capture(), request=++recordRequest;
-    const matches=()=>request===recordRequest && AnalysisMode.current(scope) && definition?.id===flowId &&
-      document.body.dataset.view==='analysis' && document.body.classList.contains('workflow-mobile-canvas');
+    const scope=AnalysisMode.capture(), request=++recordRequest, source=graph;
+    const matches=()=>request===recordRequest && AnalysisMode.current(scope) && canvasVisible() &&
+      (flowId ? definition?.id===flowId : graph===source);
     try {
-      const endpoint='workflows/definitions/'+encodeURIComponent(flowId)+'/runs/'+encodeURIComponent(id);
-      const {task:value}=await api(endpoint,'GET',undefined,undefined,scope);
-      if(!matches())return;
+      const key=encodeURIComponent(id);
+      const value=flowId
+        ? (await api('workflows/definitions/'+encodeURIComponent(flowId)+'/runs/'+key,'GET',undefined,undefined,scope)).task
+        : await api('tasks/'+key,'GET',undefined,undefined,scope);
+      if(!matches() || taskMode(value)!==professional || !value.metadata?.workflow)return;
       const events=await loadRunEvents(id,scope);
       if(matches()) {
         showRun(value,events);
@@ -3723,7 +3736,8 @@ window.DesktopWorkbench = (() => {
     if (!inCanvas && dock.parentElement === focus) { composerParent.parent.insertBefore(dock, composerParent.next && composerParent.next.parentElement === composerParent.parent ? composerParent.next : null); dock.classList.remove('desktop-canvas-composer'); }
   }
   function closeDialogs() {
-    for (const dialog of document.querySelectorAll('.workflow-run-dialog[open], .report-page-preview[open], .workflow-mail-dialog[open]')) dialog.close();
+    ++recordRequest;
+    for (const dialog of document.querySelectorAll('.workflow-run-dialog[open], .report-page-preview[open], .workflow-mail-dialog[open], .workflow-chat-dialog[aria-label="分析报告"][open]')) dialog.close();
     runtimeStamp=null;
   }
   function resumeWorkspace() {
@@ -3859,7 +3873,7 @@ window.DesktopWorkbench = (() => {
     runtime.states.clear(); runtime.details.clear(); update();
   }
   return {update, panel, setMode, restoreWorkspace, saveIdentityState, resumeWorkspace, closeDialogs, clearRuntime, historyOpen: historyPanel,
-    useDefinition, savedDefinition, canvasSnapshot, openRecordedRun, fitCanvas, knowledgeScope, legacyDefinitions() {
+    useDefinition, savedDefinition, canvasSnapshot, openRecordedRun, openTaskRun, fitCanvas, knowledgeScope, legacyDefinitions() {
       const current=read('workflow'), library=read('workflow-library') || [];
       return [...library, ...(current?.mode==='custom' ? [{label:'本机已保存流程', graph:current, key:'saved-canvas'}] : [])];
     },

@@ -81,7 +81,8 @@ window.ConsoleNavigation = (() => {
   const workflowRoutes = {chat: 'workflow-chat', directory: 'workflow-catalog', canvas: 'workflow-canvas'};
   const modes = {standard: 'hall', professional: 'focus', legacy: 'legacy'};
   const settingsSections = new Set(['models', 'roles', 'memory', 'experts']);
-  let ready = false, applying = false, route, routeHash, tipAnchor;
+  const taskPath = /^(task|legacy-task)\/([A-Za-z0-9_-]{1,64})$/;
+  let ready = false, applying = false, route, routeHash, routeResource, tipAnchor;
 
   function hideTooltip() {
     tipAnchor = null;
@@ -187,10 +188,10 @@ window.ConsoleNavigation = (() => {
     }
     $('account-toggle').classList.toggle('account-page-active', Object.hasOwn(accountPages, route));
   }
-  function commit(value, replace = false, panel = null) {
+  function commit(value, replace = false, panel = null, resource = '') {
     const hasSection = value === 'personalization' && panel !== defaultPersonalPanel ||
       value === 'settings' && settingsSections.has(panel) || value === 'overview' && panel !== 'start';
-    const section = hasSection && panel ? '/' + panel : '';
+    const section = resource ? '/' + resource : hasSection && panel ? '/' + panel : '';
     const nextHash = '#' + value + section, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
     const prior = history.state;
     const changed = location.hash !== nextHash || prior?.analysisMode !== analysisMode;
@@ -199,6 +200,7 @@ window.ConsoleNavigation = (() => {
     else if (changed) history.pushState(state, '', nextHash);
     route = value;
     routeHash = nextHash;
+    routeResource = resource;
     syncSelection();
   }
   function focusPage(value) {
@@ -219,11 +221,12 @@ window.ConsoleNavigation = (() => {
     }
     for (const [key, panel] of personalPanels) panel.hidden = key !== id;
   }
-  function navigate(value, {analysisMode, panel, replace = false, focus = false} = {}) {
+  function navigate(value, {analysisMode, panel, resource = '', replace = false, focus = false} = {}) {
     if (value === 'memory') { value = 'settings'; panel = 'memory'; }
     if (value === 'settings' && panel === 'appearance') value = 'personalization';
     if (!pages.has(value) && !Object.hasOwn(surfaces, value)) return;
-    const surface = surfaces[value], nextMode = surface ? 'professional' : analysisMode;
+    const task = value === 'records' && taskPath.test(resource);
+    const surface = surfaces[value], nextMode = surface ? 'professional' : task ? undefined : analysisMode;
     let activePanel = null;
     if (value === 'settings') activePanel = window.SettingsNavigation.resolve(panel);
     if (value === 'personalization') activePanel = personalPanels.has(panel) ? panel : defaultPersonalPanel;
@@ -236,7 +239,7 @@ window.ConsoleNavigation = (() => {
         window.DesktopWorkbench.setMode(modes[nextMode]);
       }
       if (value === 'analysis' || surface) window.WorkflowChat?.navigate(surface || 'canvas');
-      commit(value, replace, activePanel);
+      commit(value, replace, activePanel, task ? resource : '');
       if (value === 'overview') window.ConsoleGuide.showChapter(activePanel);
       showView(surface ? 'analysis' : value);
       if (value === 'settings') showPanel(activePanel);
@@ -262,17 +265,20 @@ window.ConsoleNavigation = (() => {
     const personal = /^personalization(?:\/([^/]+))?$/.exec(hash);
     const guide = /^overview(?:\/([^/]+))?$/.exec(hash);
     const section = hash.startsWith('settings/') && hash.slice('settings/'.length);
+    const [base] = hash.split('/');
+    const suffix = hash.slice(base.length + 1);
+    const linked = base === 'records' && taskPath.test(suffix);
     const saved = history.state;
     const {workspace, owner} = AnalysisMode.capture();
     const state = !saved?.workspace || saved.workspace === workspace && saved.owner === owner ? saved : null;
     const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
-    const value = personal ? 'personalization' : guide ? 'overview' : settingsSections.has(section) ? 'settings' :
+    const value = linked ? base : personal ? 'personalization' : guide ? 'overview' : settingsSections.has(section) ? 'settings' :
       Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
       pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial || 'analysis';
     const panel = personal ? personal[1] : guide ? guide[1] : settingsSections.has(section) ? section :
       {models: 'models', collab: 'settings'}[hash] || state?.panel;
     ready = true;
-    navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, replace: true});
+    navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, resource: linked ? suffix : '', replace: true});
   }
   function historyChanged() {
     if (ready && (location.hash !== routeHash || history.state?.analysisMode !== AnalysisMode.active())) restore();
@@ -301,6 +307,16 @@ window.ConsoleNavigation = (() => {
   }
   setDrawer(false);
   return {navigate, restore, viewChanged, placePopup, focusEntry, hideTooltip,
+    recordRoute() {
+      const task = route === 'records' && taskPath.exec(routeResource);
+      return task ? {id: task[2], legacy: task[1] === 'legacy-task'} : null;
+    },
+    recordChanged(id, legacy = false, replace = false) {
+      const resource = id ? `${legacy ? 'legacy-task' : 'task'}/${id}` : '';
+      if (resource && !taskPath.test(resource)) return;
+      if (route === 'records') commit('records', replace, null, resource);
+      else navigate('records', {resource, replace});
+    },
     modeChanged() {
       if (!applying && ready && Object.hasOwn(surfaces, route) && AnalysisMode.active() !== 'professional') {
         commit('analysis', true);
@@ -2401,6 +2417,9 @@ window.Workbench = (() => {
       if (window.DesktopWorkbench) window.DesktopWorkbench.setMode(mode === 'professional' ? 'focus' : mode === 'legacy' ? 'legacy' : 'hall', {read: false});
       else switchMode(mode, {read: false});
     }
+    if (mode === 'professional' && value.metadata?.workflow && window.DesktopWorkbench) {
+      return window.DesktopWorkbench.openTaskRun(value);
+    }
     changeSelection();
     pinnedTask = true;
     const scope = AnalysisMode.capture(), epoch = ++selectionEpoch;
@@ -2413,21 +2432,20 @@ window.Workbench = (() => {
         if (!AnalysisMode.current(scope) || epoch !== selectionEpoch) return;
         if (data) {
           await select(cid, {taskId: value.id, prefetched: data});
-          if (AnalysisMode.current(scope) && currentTask === value.id) openRecordedResult(value, mode);
+          if (AnalysisMode.current(scope) && currentTask === value.id) openRecordedResult(value);
           return;
         }
       }
       document.body.classList.remove('report-dismissed');
       showView('analysis');
       displayTask(value);
-      openRecordedResult(value, mode);
+      openRecordedResult(value);
       await historyPage();
     } catch (error) {
       if (AnalysisMode.current(scope)) notice(error.message, true);
     }
   }
-  function openRecordedResult(value, mode) {
-    if (mode === 'professional') window.DesktopWorkbench?.acceptWorkflow(value);
+  function openRecordedResult(value) {
     window.AnalysisInput?.open(['submitted', 'working'].includes(value.status.state) ? 'progress' : 'report');
   }
   async function draftExpertFollowup(value, question, reportVisible) {
@@ -13898,10 +13916,16 @@ window.DesktopWorkbench = (() => {
     };
     if (canvasVisible()) {
       const scope=AnalysisMode.capture(), runId=record.value.id;
+      const current=()=>AnalysisMode.current(scope) && canvasVisible() &&
+        (showingRun()?shownTask()?.id:lastRun?.record?.value?.id)===runId;
+      if (archive) {
+        const actions=text(host,'div','','actions');
+        actions.append(makeButton('查看任务详情',()=>{if(current())window.DesktopRecords.inspectRun(record.value);}));
+        if (record.value.artifacts?.[0]?.parts?.[0]?.data?.analysis)
+          actions.append(makeButton('查看分析报告',()=>window.WorkflowChat.showTaskReport(runId,scope,current)));
+      }
       NodeUI.humanAction(host,record.value,events,values=>{
-        if(!AnalysisMode.current(scope) || !canvasVisible() || !host.isConnected ||
-           (showingRun()?shownTask()?.id:lastRun?.record?.value?.id)!==runId)
-          throw Error('请重新打开本次运行后确认。');
+        if(!current() || !host.isConnected) throw Error('请重新打开本次运行后确认。');
         return api('tasks/'+encodeURIComponent(runId)+'/continue','POST',values,undefined,scope);
       });
     }
@@ -14452,14 +14476,21 @@ window.DesktopWorkbench = (() => {
       if(request===lastRunRequest && lastRun?.pending)lastRun.pending=false;
     }
   }
+  function openTaskRun(value) {
+    if (AnalysisMode.active() !== professional || taskMode(value) !== professional || !value.metadata?.workflow) return;
+    window.ConsoleNavigation.navigate('workflow-canvas');
+    return openRecordedRun(null,value.id);
+  }
   async function openRecordedRun(flowId,id) {
-    const scope=AnalysisMode.capture(), request=++recordRequest;
-    const matches=()=>request===recordRequest && AnalysisMode.current(scope) && definition?.id===flowId &&
-      document.body.dataset.view==='analysis' && document.body.classList.contains('workflow-mobile-canvas');
+    const scope=AnalysisMode.capture(), request=++recordRequest, source=graph;
+    const matches=()=>request===recordRequest && AnalysisMode.current(scope) && canvasVisible() &&
+      (flowId ? definition?.id===flowId : graph===source);
     try {
-      const endpoint='workflows/definitions/'+encodeURIComponent(flowId)+'/runs/'+encodeURIComponent(id);
-      const {task:value}=await api(endpoint,'GET',undefined,undefined,scope);
-      if(!matches())return;
+      const key=encodeURIComponent(id);
+      const value=flowId
+        ? (await api('workflows/definitions/'+encodeURIComponent(flowId)+'/runs/'+key,'GET',undefined,undefined,scope)).task
+        : await api('tasks/'+key,'GET',undefined,undefined,scope);
+      if(!matches() || taskMode(value)!==professional || !value.metadata?.workflow)return;
       const events=await loadRunEvents(id,scope);
       if(matches()) {
         showRun(value,events);
@@ -15315,7 +15346,8 @@ window.DesktopWorkbench = (() => {
     if (!inCanvas && dock.parentElement === focus) { composerParent.parent.insertBefore(dock, composerParent.next && composerParent.next.parentElement === composerParent.parent ? composerParent.next : null); dock.classList.remove('desktop-canvas-composer'); }
   }
   function closeDialogs() {
-    for (const dialog of document.querySelectorAll('.workflow-run-dialog[open], .report-page-preview[open], .workflow-mail-dialog[open]')) dialog.close();
+    ++recordRequest;
+    for (const dialog of document.querySelectorAll('.workflow-run-dialog[open], .report-page-preview[open], .workflow-mail-dialog[open], .workflow-chat-dialog[aria-label="分析报告"][open]')) dialog.close();
     runtimeStamp=null;
   }
   function resumeWorkspace() {
@@ -15451,7 +15483,7 @@ window.DesktopWorkbench = (() => {
     runtime.states.clear(); runtime.details.clear(); update();
   }
   return {update, panel, setMode, restoreWorkspace, saveIdentityState, resumeWorkspace, closeDialogs, clearRuntime, historyOpen: historyPanel,
-    useDefinition, savedDefinition, canvasSnapshot, openRecordedRun, fitCanvas, knowledgeScope, legacyDefinitions() {
+    useDefinition, savedDefinition, canvasSnapshot, openRecordedRun, openTaskRun, fitCanvas, knowledgeScope, legacyDefinitions() {
       const current=read('workflow'), library=read('workflow-library') || [];
       return [...library, ...(current?.mode==='custom' ? [{label:'本机已保存流程', graph:current, key:'saved-canvas'}] : [])];
     },
@@ -16626,7 +16658,7 @@ window.RecordsActivity = (() => {
 /* Task records with stable pagination, an owner-scoped detail and a separate archive view. */
 window.DesktopRecords = (() => {
   const host=$('record-list'),cache=new Map(),dates=new Map(),headings=new Map();
-  let stage='idle',epoch=0,counts=null,filterTimer, restoreDetail=null, restoring=null;
+  let stage='idle',epoch=0,counts=null,filterTimer, restoreDetail=null, linkedRead=null;
   let tab='tasks', selected=null, lastRow=null;
   const scrolls={tasks:0, forecasts:0};
   const detailHost=$('record-detail'), taskPanel=$('task-records'), archivePanel=$('forecast-records');
@@ -16778,7 +16810,17 @@ window.DesktopRecords = (() => {
     if(restore)restoreScroll();
     persist();
   }
-  function view(restore){selectTab(tab,restore);restoreSelected();}
+  function view(restore){
+    const link=window.ConsoleNavigation.recordRoute();
+    if(link){
+      useRange(link.legacy?'legacy':AnalysisMode.active());
+      if(selected?.task.id===link.id && owns(selected)) selectTab('tasks',restore);
+      else readLinkedTask(link);
+      return;
+    }
+    clearDetail();
+    selectTab(tab,restore);
+  }
   function schedule(){
     clearTimeout(recordTimer);
     if(viewing()&&tab==='tasks'&&(records.some(task=>recordGroup(task.status.state)==='active')|| selected && recordGroup(selected.task.status.state)==='active'))
@@ -16787,18 +16829,32 @@ window.DesktopRecords = (() => {
   function refresh(){
     if(tab==='forecasts')return window.ForecastUI?.refresh();
     if(selected)loadDetail(selected);
+    else if(window.ConsoleNavigation.recordRoute())view(false);
     return loadRecords(true);
   }
-  function closeDetail(){
+  function clearDetail(){
+    linkedRead?.controller.abort();linkedRead=null;
     selected?.read?.abort();
-    const focus=lastRow;lastRow=null;selected=restoreDetail=null;detailHost.replaceChildren();
+    lastRow=null;selected=restoreDetail=null;detailHost.replaceChildren();
+  }
+  function closeDetail(){
+    const focus=lastRow;
+    clearDetail();
+    window.ConsoleNavigation.recordChanged('',false,true);
     selectTab('tasks');
     focus?.focus({preventScroll:true});
   }
+  function inspectRun(task){
+    if(taskMode(task)!==AnalysisMode.active())return;
+    useRange(AnalysisMode.active());
+    openDetail(task,cache.get(task.id)?.node);
+  }
   function openDetail(task,row,{restore=false,y=0}={}){
     if(taskMode(task)!==context().mode)return;
-    if(!viewing())showView('records');
+    if(!viewing())return window.ConsoleNavigation.recordChanged(task.id,context().mode==='legacy');
     if(!restore&&!selected&&tab==='tasks')scrolls.tasks=scrollY;
+    if(!restore)window.ConsoleNavigation.recordChanged(task.id,context().mode==='legacy');
+    linkedRead?.controller.abort();linkedRead=null;
     lastRow=row;
     selected?.read?.abort();
     const entry={task,scope:AnalysisMode.capture(),ctx:context(),events:new Map(),more:false,scroll:y};
@@ -16808,21 +16864,31 @@ window.DesktopRecords = (() => {
     if(!restore){detailHost.focus({preventScroll:true});scrollTo(0,0);}
     loadDetail(entry).then(()=>{if(restore&&owns(entry))restoreScroll();});
   }
-  async function restoreSelected(){
-    if(!restoreDetail || restoring===restoreDetail || tab!=='tasks')return;
-    const selection=restoreDetail, scope=AnalysisMode.capture(), ctx=context();
-    restoring=selection;
+  async function readLinkedTask(link){
+    if(linkedRead?.id===link.id)return;
+    const scope=AnalysisMode.capture(), ctx=context(), y=restoreDetail?.id===link.id?restoreDetail.scroll:0;
+    clearDetail();
+    selectTab('tasks',false);
+    const controller=new AbortController(), read=linkedRead={id:link.id,controller};
+    const current=()=>linkedRead===read && AnalysisMode.current(scope) && viewing() &&
+      window.ConsoleNavigation.recordRoute()?.id===link.id && context().mode===ctx.mode;
+    taskPanel.hidden=true;detailHost.hidden=false;
+    detailHost.append(action('返回任务列表',closeDetail));
+    const status=text(detailHost,'p','正在读取任务详情…','hint');status.role='status';
     try{
-      const task=await api('tasks/'+encodeURIComponent(selection.id),'GET',undefined,undefined,ctx);
-      if(AnalysisMode.current(scope)&&restoreDetail===selection&&viewing()&&tab==='tasks'&&taskMode(task)===ctx.mode&&!selected){
-        openDetail(task,cache.get(task.id)?.node,{restore:true,y:selection.scroll});
-      }
+      const task=await api('tasks/'+encodeURIComponent(link.id),'GET',undefined,controller.signal,ctx);
+      if(!current())return;
+      if(taskMode(task)!==ctx.mode)throw Object.assign(Error('任务与当前模式不匹配'),{status:403});
+      linkedRead=null;
+      openDetail(task,cache.get(task.id)?.node,{restore:true,y});
+      detailHost.focus({preventScroll:true});
     }catch(error){
-      if(AnalysisMode.current(scope)&&restoreDetail===selection&&[403,404].includes(error.status)){
-        restoreDetail=null;
-        persist();
-      }
-    }finally{if(restoring===selection)restoring=null;}
+      if(!current())return;
+      const unavailable=[403,404].includes(error.status);
+      status.textContent=unavailable?'当前身份或模式无法打开此任务，任务可能已删除。':'任务读取失败 · '+error.message;
+      if(!unavailable)detailHost.append(action('重新读取',()=>readLinkedTask(link)));
+      detailHost.focus({preventScroll:true});
+    }finally{if(linkedRead===read)linkedRead=null;}
   }
   const owns=entry=>entry===selected&&AnalysisMode.current(entry.scope)&&entry.ctx.mode===context().mode;
   const request=(entry,suffix='',method='GET',body,signal)=>api('tasks/'+encodeURIComponent(entry.task.id)+suffix,method,body,signal,entry.ctx);
@@ -16906,7 +16972,10 @@ window.DesktopRecords = (() => {
       window.WorkflowChat.downloadResearchReport(task.id,entry.ctx,()=>owns(entry)&&viewing())));
     if(result?.analysis?.forecast_evidence)operations.append(action('查看预测归档',()=>window.ForecastUI?.openTask(task.id,false,entry.ctx.mode)));
     if(flow?.id||info.conversation_id||workflow||result?.analysis)
-      operations.append(action(flow?.id?'打开流程运行':info.conversation_id?'打开分析会话':workflow?'打开画布运行':'打开分析记录',()=>openRecord(task)));
+      operations.append(action(flow?.id?'打开流程运行':mode==='professional' && workflow?'打开画布运行':
+        info.conversation_id?'打开分析会话':'打开分析记录',()=>openRecord(task)));
+    if(mode==='professional' && flow?.id)
+      operations.append(action('打开画布快照',()=>window.DesktopWorkbench.openTaskRun(task)));
     if(mode!=='legacy'&&['submitted','working'].includes(state))operations.append(action('取消运行',()=>mutate(entry,false)));
     if(mode!=='legacy'&&['completed','failed','canceled'].includes(state))operations.append(action('删除记录',()=>mutate(entry,true)));
     const feedback=text(detailHost,'p',message,'hint');feedback.role='status';
@@ -16970,18 +17039,28 @@ window.DesktopRecords = (() => {
     remember();
     setRange(mode);
     recordDay='';activity.select('');
-    selected?.read?.abort();
-    selected=restoreDetail=lastRow=null;detailHost.hidden=true;detailHost.replaceChildren();
+    clearDetail();detailHost.hidden=true;
     taskPanel.hidden=tab!=='tasks';
     window.ForecastUI?.identityChanged();
     filterChanged();
     if(tab==='forecasts')window.ForecastUI?.enter();
     return true;
   }
-  range.onchange=()=>{if(!useRange(range.value))range.value=rangeMode;};
-  $('records-tabs').onclick=event=>{const value=event.target.closest('[data-record-tab]')?.dataset.recordTab;if(value){selectTab(value);restoreSelected();}};
+  range.onchange=()=>{
+    if(!useRange(range.value))range.value=rangeMode;
+    else if(window.ConsoleNavigation.recordRoute())closeDetail();
+  };
+  $('records-tabs').onclick=event=>{
+    const value=event.target.closest('[data-record-tab]')?.dataset.recordTab;
+    if(!value)return;
+    if(value==='forecasts' && window.ConsoleNavigation.recordRoute()){
+      clearDetail();
+      window.ConsoleNavigation.recordChanged('',false,true);
+    }
+    selectTab(value);
+  };
   function identityChanged(){
-    ++epoch;stopRecordRequest();selected?.read?.abort();
+    ++epoch;stopRecordRequest();clearDetail();
     clearTimeout(filterTimer);clearTimeout(recordTimer);recordBusy=false;recordLoaded=false;recordCursor=null;
     const stored=AnalysisMode.read('records-view') || {};
     records=[]; recordFilter=Object.hasOwn(RECORD_FILTER,stored.filter)?stored.filter:'all'; recordQuery=stored.query || ''; counts=null;
@@ -16998,9 +17077,9 @@ window.DesktopRecords = (() => {
     if(viewing())view(true);
   }
   window.addEventListener('pagehide',remember);
-  return {active:()=>true,revision:()=>epoch,context,query,useRange,identityChanged,render,page,selectTab,view,remember,openDetail,refresh,schedule,filterChanged,
+  return {active:()=>true,revision:()=>epoch,context,query,useRange,identityChanged,render,page,selectTab,view,remember,openDetail,inspectRun,refresh,schedule,filterChanged,
     setActivitySupport(value){activitySupported=value;resetActivity();},
-    returnToTasks(){if(selected)closeDetail();else selectTab('tasks');},
+    returnToTasks(){if(selected||window.ConsoleNavigation.recordRoute())closeDetail();else selectTab('tasks');},
     forecastCount(count){if(tab==='forecasts')put($('record-count'),count);},
     loading,
     loaded(warning,values,chart){counts=values;if(chart)activity.load(chart);receipt(warning?'partial':'ready',warning||'记录已更新。');},
@@ -18365,6 +18444,9 @@ window.WorkflowChat = (() => {
     if(receipt.trigger)text(head,'span',WorkflowNodeUI.triggerLabel(receipt.trigger),'wfchat-meta');
     text(head, 'time', shortTime(receipt.started_at || task.status.timestamp), 'wfchat-meta');
     const interactive = !terminal(task.status.state) && (!readonly || conversationRun(receipt));
+    head.append(button('查看任务详情', () => {
+      if (matches(entry.flowId) && AnalysisMode.current(context)) window.DesktopRecords.inspectRun(task);
+    }));
     if (interactive) {
       const stop = button('取消运行', () => cancel(entry)); stop.disabled = Boolean(entry.canceling); head.append(stop);
     }

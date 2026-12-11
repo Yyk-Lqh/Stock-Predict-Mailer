@@ -1216,6 +1216,9 @@ window.WorkflowChat = (() => {
     if(receipt.trigger)text(head,'span',WorkflowNodeUI.triggerLabel(receipt.trigger),'wfchat-meta');
     text(head, 'time', shortTime(receipt.started_at || task.status.timestamp), 'wfchat-meta');
     const interactive = !terminal(task.status.state) && (!readonly || conversationRun(receipt));
+    head.append(button('查看任务详情', () => {
+      if (matches(entry.flowId) && AnalysisMode.current(context)) window.DesktopRecords.inspectRun(task);
+    }));
     if (interactive) {
       const stop = button('取消运行', () => cancel(entry)); stop.disabled = Boolean(entry.canceling); head.append(stop);
     }

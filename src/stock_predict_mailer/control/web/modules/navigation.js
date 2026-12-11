@@ -13,6 +13,7 @@ window.ConsoleNavigation = (() => {
   const surfaces = {'workflow-chat': 'chat', 'workflow-catalog': 'directory', 'workflow-canvas': 'canvas'};
   const workflowRoutes = {chat: 'workflow-chat', directory: 'workflow-catalog', canvas: 'workflow-canvas'};
   const modes = {standard: 'hall', professional: 'focus', legacy: 'legacy'};
+  const settingsSections = new Set(['models', 'roles', 'memory', 'experts']);
   let ready = false, applying = false, route, routeHash, tipAnchor;
 
   function hideTooltip() {
@@ -121,7 +122,7 @@ window.ConsoleNavigation = (() => {
   }
   function commit(value, replace = false, panel = null) {
     const hasSection = value === 'personalization' && panel !== defaultPersonalPanel ||
-      value === 'settings' && ['memory', 'experts'].includes(panel) || value === 'overview' && panel !== 'start';
+      value === 'settings' && settingsSections.has(panel) || value === 'overview' && panel !== 'start';
     const section = hasSection && panel ? '/' + panel : '';
     const nextHash = '#' + value + section, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
     const prior = history.state;
@@ -190,16 +191,19 @@ window.ConsoleNavigation = (() => {
   }
   function restore() {
     const hash = location.hash.slice(1);
-    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization', 'settings/memory': 'memory', 'settings/experts': 'settings'};
+    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization'};
     const personal = /^personalization(?:\/([^/]+))?$/.exec(hash);
     const guide = /^overview(?:\/([^/]+))?$/.exec(hash);
+    const section = hash.startsWith('settings/') && hash.slice('settings/'.length);
     const saved = history.state;
     const {workspace, owner} = AnalysisMode.capture();
     const state = !saved?.workspace || saved.workspace === workspace && saved.owner === owner ? saved : null;
     const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
-    const value = personal ? 'personalization' : guide ? 'overview' : Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
+    const value = personal ? 'personalization' : guide ? 'overview' : settingsSections.has(section) ? 'settings' :
+      Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
       pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial || 'analysis';
-    const panel = personal ? personal[1] : guide ? guide[1] : {models: 'models', collab: 'settings', 'settings/experts': 'experts'}[hash] || state?.panel;
+    const panel = personal ? personal[1] : guide ? guide[1] : settingsSections.has(section) ? section :
+      {models: 'models', collab: 'settings'}[hash] || state?.panel;
     ready = true;
     navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, replace: true});
   }

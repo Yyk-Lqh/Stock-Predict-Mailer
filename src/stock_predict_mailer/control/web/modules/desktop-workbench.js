@@ -1645,7 +1645,7 @@ window.DesktopWorkbench = (() => {
       source:selectedModel?'运行入口选择':mainModel?'主角色模型':'工作区默认模型',
       schemaDraft:(model,description)=>modelDraft(model,description,'json'),
       promptDraft:(model,description)=>modelDraft(model,description,'text'),
-      manage:()=>{showView('settings');showPanel('models');},
+      manage:()=>window.ConsoleNavigation.navigate('settings',{panel:'models',focus:true}),
       retry:()=>refreshConsole().catch(error=>notice(error.message,true))};
   }
   function compactEditor(form,saved) {
@@ -2516,7 +2516,7 @@ window.DesktopWorkbench = (() => {
     origin = event.currentTarget;
     $('analysis-tab-' + pane).focus();
   }
-  function chooseModel() { origin = document.activeElement; if (safeProfiles().some(item => item.enabled && item.id === AnalysisMode.model())) window.ComposerControls.openModels(); else { showView('settings'); showPanel('models'); $('model-name').focus(); } }
+  function chooseModel() { origin = document.activeElement; if (safeProfiles().some(item => item.enabled && item.id === AnalysisMode.model())) window.ComposerControls.openModels(); else { window.ConsoleNavigation.navigate('settings',{panel:'models'}); $('model-name').focus(); } }
   async function sample() {
     if (sampling) return;
     sampling = true; update();

@@ -75,8 +75,7 @@ window.ComposerControls = (() => {
   }
   function settingsPage(tab) {
     close();
-    showView('settings');
-    showPanel(tab);
+    window.ConsoleNavigation.navigate('settings', {panel: tab, focus: true});
   }
   function openKnowledgeQuery() {
     close(); AnalysisInput.open('input');

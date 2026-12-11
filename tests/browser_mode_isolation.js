@@ -158,7 +158,25 @@
       draft('task-recipient', 'normal@example.invalid');
       $('facts-editor').open = true;
       const model = AnalysisMode.model();
+      $('desktop-data').click();
+      assert(!$('analysis-pane-input').hidden && !$('report-inspector').hidden,
+        'Ordinary materials did not open from their normal entry');
+      AnalysisMode.write('ui', {panel:'input', report:true, expanded:true}, 'professional');
       mode('focus');
+      WorkflowChat.showCanvas();
+      assert(!$('desktop-focus-data') && $('analysis-tab-input').hidden &&
+        $('analysis-pane-input').hidden && $('report-inspector').hidden,
+        'An old professional UI preference exposed the ordinary materials');
+      AnalysisInput.open('input');
+      assert($('analysis-pane-input').hidden && $('report-inspector').hidden,
+        'A stale materials action opened the ordinary inspector in professional mode');
+      AnalysisInput.open('report');
+      $('analysis-tab-report').dispatchEvent(new KeyboardEvent('keydown', {key:'Home', bubbles:true, cancelable:true}));
+      assert(AnalysisInput.pane() === 'progress' && document.activeElement.id === 'analysis-tab-progress',
+        'Home did not select visible progress. Pane ' + AnalysisInput.pane() + ' focus ' + document.activeElement.id);
+      $('analysis-tab-progress').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowLeft', bubbles:true, cancelable:true}));
+      assert(document.activeElement.id === 'analysis-tab-report', 'ArrowLeft did not wrap within the available tabs');
+      $('report-close').click();
       assert(AnalysisMode.active() === 'professional' && !$('task-recipient').value, 'Standard recipient leaked into the professional draft');
       sample();
       const professionalModel = await api('models', 'POST', {name:'Professional Mock ' + Date.now(), provider:'mock'});
@@ -185,7 +203,8 @@
       const snapshot = {model, professionalModel:professionalModel.id, x:node().style.left, viewport:canvas()};
       for (let count = 0; count < 3; count++) {
         mode('hall');
-        assert($('conversation-message').value === '普通草稿' && $('facts-editor').open, 'Standard draft or expanded panel lost');
+        assert($('conversation-message').value === '普通草稿' && $('facts-editor').open &&
+          !$('analysis-tab-input').hidden && !$('analysis-pane-input').hidden, 'Standard draft or expanded panel lost');
         assert($('task-knowledge-query').value === '普通选定资料' && $('task-knowledge-scope').value === 'local' &&
           $('task-recipient').value === 'normal@example.invalid' && AnalysisMode.model() === model, 'Standard model or source selection changed');
         mode('focus');

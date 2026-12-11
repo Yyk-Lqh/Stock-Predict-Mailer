@@ -191,8 +191,12 @@
     assert(kind('llm').data.config.parameters.temperature===0 && kind('llm').data.config.parameters.max_tokens===64,
       'Switching canvases lost the saved node overrides');
 
+    assert(!$('desktop-focus-data') && $('analysis-tab-input').hidden && $('analysis-pane-input').hidden,
+      'Typed workflow exposed the ordinary materials entry');
     click($('desktop-focus'),'运行流程');
     const run=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Canvas run form missing');
+    assert(!document.querySelector('[data-workflow-prediction-input][open]'),'Typed flow received a prediction dialog');
+    await stage('canvas-input');
     set(run.elements.message,'画布校验');run.requestSubmit();
     await wait(()=>$('desktop-node-runtime').textContent.includes('已分析 画布校验'),'Canvas run did not return the model output');
     card(llm.id).click();

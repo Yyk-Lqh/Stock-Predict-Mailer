@@ -111,19 +111,41 @@
     await wait(()=>$('desktop-workflow-inspector').getBoundingClientRect().width,'Forecast debug panel was hidden');
     await stage('debug');
     document.querySelector('[data-workflow-surface=edit]').click();
-    applySample();
-    const context=JSON.parse($('task-data').value);
+    document.querySelector('[data-workflow-node=start]').click();
+    $('workflow-node-config-tab').click();
+    click($('desktop-workflow-inspector'),'编辑流程输入');
+    const form=()=>document.querySelector('[data-workflow-prediction-input][open] form');
+    await wait(form,'Forecast input editor did not open from the prediction node');
+    click(form(),'载入合成示例');
+    const context=JSON.parse(form().elements.request.value);
     context.prediction.prediction_id='browser-agent-prediction';
-    $('task-data').value=JSON.stringify(context);
-    set($('conversation-message'),'复核预测结果');
-    const previous=currentTask;
+    context.message='复核预测结果';
+    set(form().elements.request,JSON.stringify(context));
+    form().requestSubmit();
+    await wait(()=>!form(),'Saving forecast input did not close the editor');
     click($('desktop-focus'),'运行流程');
-    const whole=await wait(async()=>{
-      if(!currentTask || currentTask===previous)return null;
-      const task=await api('tasks/'+encodeURIComponent(currentTask));
-      if(task.status.state==='failed')throw Error(task.metadata?.error?.message || 'Forecast run failed');
-      return task.status.state==='completed' && task.artifacts[0]?.parts[0]?.data?.analysis && task;
-    },'Forecast report was not generated from the canvas');
+    const run=await wait(form,'Forecast run did not open its own input dialog');
+    assert(JSON.parse(run.elements.request.value).prediction.prediction_id===context.prediction.prediction_id,
+      'Forecast input did not restore for the run');
+    assert($('analysis-pane-input').hidden && !$('desktop-focus-data'),'Ordinary materials leaked into forecast editor');
+    await stage('prediction-input');
+    let id;
+    const fetchOriginal=window.fetch;
+    window.fetch=async (url,options)=>{
+      const response=await fetchOriginal(url,options);
+      if (url==='/api/tasks' && options?.method==='POST' && response.ok) id=(await response.clone().json()).id;
+      return response;
+    };
+    let whole;
+    try {
+      run.requestSubmit();
+      whole=await wait(async()=>{
+        if (!id) return null;
+        const task=await api('tasks/'+encodeURIComponent(id));
+        if(task.status.state==='failed')throw Error(task.metadata?.error?.message || 'Forecast run failed');
+        return task.status.state==='completed' && task.artifacts[0]?.parts[0]?.data?.analysis && task;
+      },'Forecast report was not generated from the canvas');
+    } finally { window.fetch=fetchOriginal; }
     card().click();
     await wait(()=>runtime().textContent.includes('16 Tokens'),'Forecast full-run usage missing');
     assert(whole.artifacts[0].parts[0].data.analysis.prediction.prediction_id==='browser-agent-prediction','Forecast report lost input identity');

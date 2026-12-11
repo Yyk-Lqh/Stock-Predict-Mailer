@@ -80,6 +80,30 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertIn("来源未返回日线", self.reply(missing))
         self.assertFalse(self.provider.requests)
 
+    def test_market_snapshot_compares_only_matching_dates_and_records_actual_sources(self):
+        closes = [(f"2025-11-{day}", 100.0 + (day - 20) * 2) for day in range(20, 27)]
+        stock = {**BARS, "closes": closes}
+        benchmark = {**BARS, "symbol": "000001.SZ", "source": "对照行情源",
+                     "closes": [(day, 100.0 + index) for index, (day, _) in enumerate(closes)]}
+        for observed, expected in (
+            (benchmark, "个股区间表现强于对照"),
+            ({**benchmark, "as_of": "2025-11-25", "closes": benchmark["closes"][:-1]}, "起止日期不一致"),
+            ({"status": "unavailable", "reason": "对照源缺少数据"}, "对照源缺少数据"),
+        ):
+            with self.subTest(expected=expected):
+                with patch("stock_predict_mailer.control.workflow_stock.daily_bars", side_effect=[stock, observed]) as market:
+                    task = self.terminal(self.run_default_template("stock-market-snapshot", symbol="600519.SH",
+                                                                   benchmark="000001.SZ", window="5", chart=False))
+                self.assertIn(expected, self.reply(task))
+                self.assertEqual([call.args[1] for call in market.call_args_list], ["sh600519", "sz000001"])
+                receipt = self.result(task)
+                self.assertEqual(receipt["window"], "5")
+                self.assertEqual(receipt["quotes"]["primary"]["closes"], [list(item) for item in closes[-5:]])
+                self.assertEqual(receipt["quotes"]["primary"]["period_change_pct"], 7.69)
+                self.assertEqual(receipt["quotes"]["benchmark"]["status"], observed["status"])
+                self.assertFalse(any(event["kind"] == "chart" for event in self.events(task)))
+        self.assertFalse(self.provider.requests)
+
     def test_filing_review_passes_selected_document_and_consumes_model_answer(self):
         owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])
         kb = self.server.engine.knowledge

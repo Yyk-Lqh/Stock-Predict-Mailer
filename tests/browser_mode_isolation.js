@@ -158,7 +158,21 @@
       draft('task-recipient', 'normal@example.invalid');
       $('facts-editor').open = true;
       const model = AnalysisMode.model();
-      mode('focus');
+      $('desktop-data').click();
+      assert(!$('analysis-pane-input').hidden && !$('report-inspector').hidden,
+        'Ordinary materials did not open from their normal entry');
+      AnalysisMode.write('ui', {panel:'input', report:true, expanded:true}, 'professional');
+      location.hash = 'workflow-canvas';
+      await wait(() => AnalysisMode.active() === 'professional' && document.body.classList.contains('workflow-mobile-canvas'),
+        'Direct canvas link did not activate professional mode');
+      assert(!$('desktop-focus-data') && $('analysis-tab-input').hidden &&
+        $('analysis-pane-input').hidden && $('report-inspector').hidden,
+        'An old professional UI preference exposed the ordinary materials');
+      AnalysisInput.open('input');
+      assert($('analysis-pane-input').hidden && $('report-inspector').hidden,
+        'A stale materials action opened the ordinary inspector in professional mode');
+      AnalysisInput.open('report');
+      assert($('report-inspector').hidden, 'Shared workbench report opened over the professional canvas');
       assert(AnalysisMode.active() === 'professional' && !$('task-recipient').value, 'Standard recipient leaked into the professional draft');
       sample();
       const professionalModel = await api('models', 'POST', {name:'Professional Mock ' + Date.now(), provider:'mock'});
@@ -185,7 +199,8 @@
       const snapshot = {model, professionalModel:professionalModel.id, x:node().style.left, viewport:canvas()};
       for (let count = 0; count < 3; count++) {
         mode('hall');
-        assert($('conversation-message').value === '普通草稿' && $('facts-editor').open, 'Standard draft or expanded panel lost');
+        assert($('conversation-message').value === '普通草稿' && $('facts-editor').open &&
+          !$('analysis-tab-input').hidden && !$('analysis-pane-input').hidden, 'Standard draft or expanded panel lost');
         assert($('task-knowledge-query').value === '普通选定资料' && $('task-knowledge-scope').value === 'local' &&
           $('task-recipient').value === 'normal@example.invalid' && AnalysisMode.model() === model, 'Standard model or source selection changed');
         mode('focus');
@@ -308,6 +323,25 @@
     await wait(() => !$('record-detail').hidden && $('record-detail').textContent.includes('PROFESSIONAL.SZ'),
       'Professional record detail did not open');
     await checkReportDownload(pro.id, 'PROFESSIONAL.SZ');
+    const draftGraph = JSON.stringify(DesktopWorkbench.canvasSnapshot().graph);
+    const openCanvas = button($('record-detail'), '打开画布运行');
+    assert(openCanvas, 'Unbound professional run did not offer canvas replay');
+    openCanvas.click();
+    await wait(() => location.hash === '#workflow-canvas' &&
+      document.querySelector('button[data-workflow-surface=run]').getAttribute('aria-pressed') === 'true' &&
+      button($('desktop-node-runtime'), '查看分析报告'), 'Historical run did not restore inside the canvas');
+    assert($('report-inspector').hidden, 'History reopened the shared workbench inspector');
+    window.modeIsolation = {state:'canvas-replay'};
+    await wait(() => window.modeIsolationContinue === 'canvas-replay', 'Canvas replay screenshot gate timed out');
+    button($('desktop-node-runtime'), '查看分析报告').click();
+    const replayReport = await wait(() => document.querySelector('dialog[aria-label="分析报告"][open]:has(iframe)'),
+      'Canvas did not load the historical report');
+    assert(replayReport.querySelector('iframe').srcdoc.includes('PROFESSIONAL.SZ'), 'Canvas opened a different report');
+    replayReport.close();
+    surface('edit');
+    assert(JSON.stringify(DesktopWorkbench.canvasSnapshot().graph) === draftGraph, 'Viewing a historical run changed the editable graph');
+    history.back();
+    await wait(() => document.body.dataset.view === 'records' && row(pro.id), 'Back did not return to professional records');
     mode('hall');
     await wait(() => row(standardId), 'Ordinary history did not return from professional detail');
     assert($('record-detail').hidden || !$('record-detail').textContent.includes('PROFESSIONAL.SZ'),

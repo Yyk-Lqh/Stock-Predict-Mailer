@@ -125,6 +125,18 @@
     assert(panel().querySelector('form h4').textContent==='模型','Model section is not at the top');
     assert(panel().textContent.includes('暂无启用的模型'),'Empty workspace did not explain model setup');
 
+    set(field('messages'),'模型配置往返草稿');
+    click(panel(),'管理模型');
+    await wait(()=>location.hash==='#settings/models' && $('models').checkVisibility(),'Model shortcut did not open a shareable section');
+    $('settings-nav').querySelector('[data-panel=roles]').click();
+    assert(location.hash==='#settings/roles' && $('role-settings').checkVisibility(),'Role settings did not get a stable address');
+    history.back();
+    await wait(()=>location.hash==='#settings/models' && $('models').checkVisibility(),'Back did not restore model services');
+    history.back();
+    await wait(()=>location.hash==='#workflow-canvas' && field('messages')?.value==='模型配置往返草稿',
+      'Returning from settings lost the node draft');
+    assert(AnalysisMode.active()==='professional','Managing the workflow model changed the analysis mode');
+
     const a=await api('models','POST',{name:'浏览器模型 A',model:'mock-a',provider:'mock',supported_parameters:['max_tokens']});
     const b=await api('models','POST',{name:'浏览器模型 B',model:'mock-b',provider:'mock',
       supported_parameters:['temperature','top_p','max_tokens','response_format']});
@@ -191,8 +203,12 @@
     assert(kind('llm').data.config.parameters.temperature===0 && kind('llm').data.config.parameters.max_tokens===64,
       'Switching canvases lost the saved node overrides');
 
+    assert(!$('desktop-focus-data') && $('analysis-tab-input').hidden && $('analysis-pane-input').hidden,
+      'Typed workflow exposed the ordinary materials entry');
     click($('desktop-focus'),'运行流程');
     const run=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Canvas run form missing');
+    assert(!document.querySelector('[data-workflow-prediction-input][open]'),'Typed flow received a prediction dialog');
+    await stage('canvas-input');
     set(run.elements.message,'画布校验');run.requestSubmit();
     await wait(()=>$('desktop-node-runtime').textContent.includes('已分析 画布校验'),'Canvas run did not return the model output');
     card(llm.id).click();

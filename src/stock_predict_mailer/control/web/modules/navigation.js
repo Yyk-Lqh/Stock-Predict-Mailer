@@ -13,7 +13,10 @@ window.ConsoleNavigation = (() => {
   const surfaces = {'workflow-chat': 'chat', 'workflow-catalog': 'directory', 'workflow-canvas': 'canvas'};
   const workflowRoutes = {chat: 'workflow-chat', directory: 'workflow-catalog', canvas: 'workflow-canvas'};
   const modes = {standard: 'hall', professional: 'focus', legacy: 'legacy'};
-  let ready = false, applying = false, route, routeHash, tipAnchor;
+  const settingsSections = new Set(['models', 'roles', 'memory', 'experts']);
+  const taskPath = /^(task|legacy-task)\/([A-Za-z0-9_-]{1,64})$/;
+  const documentPath = /^document\/(local|private)\/(default|[a-f0-9]{32})\/([a-f0-9]{32})$/;
+  let ready = false, applying = false, route, routeHash, routeResource, tipAnchor;
 
   function hideTooltip() {
     tipAnchor = null;
@@ -119,10 +122,10 @@ window.ConsoleNavigation = (() => {
     }
     $('account-toggle').classList.toggle('account-page-active', Object.hasOwn(accountPages, route));
   }
-  function commit(value, replace = false, panel = null) {
+  function commit(value, replace = false, panel = null, resource = '') {
     const hasSection = value === 'personalization' && panel !== defaultPersonalPanel ||
-      value === 'settings' && ['memory', 'experts'].includes(panel) || value === 'overview' && panel !== 'start';
-    const section = hasSection && panel ? '/' + panel : '';
+      value === 'settings' && settingsSections.has(panel) || value === 'overview' && panel !== 'start';
+    const section = resource ? '/' + resource : hasSection && panel ? '/' + panel : '';
     const nextHash = '#' + value + section, {mode:analysisMode, workspace, owner} = AnalysisMode.capture();
     const prior = history.state;
     const changed = location.hash !== nextHash || prior?.analysisMode !== analysisMode;
@@ -131,6 +134,7 @@ window.ConsoleNavigation = (() => {
     else if (changed) history.pushState(state, '', nextHash);
     route = value;
     routeHash = nextHash;
+    routeResource = resource;
     syncSelection();
   }
   function focusPage(value) {
@@ -151,11 +155,13 @@ window.ConsoleNavigation = (() => {
     }
     for (const [key, panel] of personalPanels) panel.hidden = key !== id;
   }
-  function navigate(value, {analysisMode, panel, replace = false, focus = false} = {}) {
+  function navigate(value, {analysisMode, panel, resource = '', replace = false, focus = false} = {}) {
     if (value === 'memory') { value = 'settings'; panel = 'memory'; }
     if (value === 'settings' && panel === 'appearance') value = 'personalization';
     if (!pages.has(value) && !Object.hasOwn(surfaces, value)) return;
-    const surface = surfaces[value], nextMode = surface ? 'professional' : analysisMode;
+    const task = value === 'records' && taskPath.test(resource);
+    const source = value === 'knowledge' && documentPath.exec(resource);
+    const surface = surfaces[value], nextMode = surface ? 'professional' : task || source ? undefined : analysisMode;
     let activePanel = null;
     if (value === 'settings') activePanel = window.SettingsNavigation.resolve(panel);
     if (value === 'personalization') activePanel = personalPanels.has(panel) ? panel : defaultPersonalPanel;
@@ -168,13 +174,17 @@ window.ConsoleNavigation = (() => {
         window.DesktopWorkbench.setMode(modes[nextMode]);
       }
       if (value === 'analysis' || surface) window.WorkflowChat?.navigate(surface || 'canvas');
-      commit(value, replace, activePanel);
+      commit(value, replace, activePanel, task || source ? resource : '');
       if (value === 'overview') window.ConsoleGuide.showChapter(activePanel);
       showView(surface ? 'analysis' : value);
       if (value === 'settings') showPanel(activePanel);
       if (value === 'personalization') showPersonalPanel(activePanel);
       window.WorkflowChat?.syncView();
       if (shouldFocus) focusPage(value);
+      if (source) {
+        const [, scope, library, id] = source, destination = routeHash;
+        window.KnowledgeUI?.openLinkedDocument({scope, library, id}, () => routeHash === destination && location.hash === destination);
+      } else if (value === 'knowledge') window.KnowledgeUI?.closeLinkedDocument();
     } finally { applying = false; }
   }
   function viewChanged(name) {
@@ -185,23 +195,30 @@ window.ConsoleNavigation = (() => {
     const panel = name === 'personalization' ? defaultPersonalPanel : name === 'overview' ? 'start' : null;
     if (name === 'personalization') showPersonalPanel(panel);
     if (name === 'overview') window.ConsoleGuide.showChapter(panel);
+    if (name === 'knowledge') window.KnowledgeUI?.closeLinkedDocument();
     commit(name, false, panel);
     if (shouldFocus) focusPage(name);
   }
   function restore() {
     const hash = location.hash.slice(1);
-    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization', 'settings/memory': 'memory', 'settings/experts': 'settings'};
+    const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization'};
     const personal = /^personalization(?:\/([^/]+))?$/.exec(hash);
     const guide = /^overview(?:\/([^/]+))?$/.exec(hash);
+    const section = hash.startsWith('settings/') && hash.slice('settings/'.length);
+    const [base] = hash.split('/');
+    const suffix = hash.slice(base.length + 1);
+    const linked = base === 'records' && taskPath.test(suffix) || base === 'knowledge' && documentPath.test(suffix);
     const saved = history.state;
     const {workspace, owner} = AnalysisMode.capture();
     const state = !saved?.workspace || saved.workspace === workspace && saved.owner === owner ? saved : null;
     const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
-    const value = personal ? 'personalization' : guide ? 'overview' : Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
+    const value = linked ? base : personal ? 'personalization' : guide ? 'overview' : settingsSections.has(section) ? 'settings' :
+      Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
       pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial || 'analysis';
-    const panel = personal ? personal[1] : guide ? guide[1] : {models: 'models', collab: 'settings', 'settings/experts': 'experts'}[hash] || state?.panel;
+    const panel = personal ? personal[1] : guide ? guide[1] : settingsSections.has(section) ? section :
+      {models: 'models', collab: 'settings'}[hash] || state?.panel;
     ready = true;
-    navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, replace: true});
+    navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, resource: linked ? suffix : '', replace: true});
   }
   function historyChanged() {
     if (ready && (location.hash !== routeHash || history.state?.analysisMode !== AnalysisMode.active())) restore();
@@ -230,6 +247,19 @@ window.ConsoleNavigation = (() => {
   }
   setDrawer(false);
   return {navigate, restore, viewChanged, placePopup, focusEntry, hideTooltip,
+    recordRoute() {
+      const task = route === 'records' && taskPath.exec(routeResource);
+      return task ? {id: task[2], legacy: task[1] === 'legacy-task'} : null;
+    },
+    recordChanged(id, legacy = false, replace = false) {
+      const resource = id ? `${legacy ? 'legacy-task' : 'task'}/${id}` : '';
+      if (resource && !taskPath.test(resource)) return;
+      if (route === 'records') commit('records', replace, null, resource);
+      else navigate('records', {resource, replace});
+    },
+    documentChanged(resource = '', replace = false) {
+      if (route === 'knowledge' && (!resource || documentPath.test(resource))) commit('knowledge', replace, null, resource);
+    },
     modeChanged() {
       if (!applying && ready && Object.hasOwn(surfaces, route) && AnalysisMode.active() !== 'professional') {
         commit('analysis', true);

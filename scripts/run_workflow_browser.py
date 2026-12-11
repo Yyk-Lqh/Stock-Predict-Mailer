@@ -72,6 +72,8 @@ GROUPS = {
         Scenario("validation", "validation", 18799, "validationQA"),
     ),
     "entries": (
+        Scenario("model-services", "browser_model_services.js", 19871, "modelServicesQA", query="#settings",
+                 options=("--model-service-port", "19872")),
         Scenario("schedule", "schedule", 18808, "workflowScheduleQA"),
         Scenario("webhook", "webhook", 18809, "workflowWebhookQA"),
         Scenario("github-push", "github", 18810, "workflowGitHubQA"),
@@ -79,6 +81,7 @@ GROUPS = {
         Scenario("mode-isolation", "browser_mode_isolation.js", 18768, "modeIsolation", signal="state"),
     ),
     "templates": (
+        Scenario("default-templates", "default_templates", 20196, "workflowTemplateQA", options=STOCK, query="#workflow-catalog"),
         Scenario("stock-research", "research", 20188, "researchWorkflowQA", options=STOCK),
         Scenario("stock-qa", "stock", 20188, "stockWorkflowQA", options=STOCK),
         Scenario("stock-stream", "stock", 20192, "stockWorkflowQA", options=("--stock-stream-fixture",), query="?stock-stream#analysis"),
@@ -338,6 +341,47 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     raise RuntimeError(f"Invalid screenshot stage: {stage!r}")
                 if scenario.name == TOOL_DIRECTORY:
                     capture_tool_stage(browser, stage, folder)
+                elif stage == "model-services-mobile":
+                    browser("viewport", "390x844")
+                    if browser("js", "document.documentElement.scrollWidth <= innerWidth") != "true":
+                        raise RuntimeError("The model directory exceeds the narrow viewport")
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "template-picker":
+                    browser("screenshot", str(folder / "template-picker.png"))
+                    browser("viewport", "390x844")
+                    fits = browser("js", """(() => {
+                        const box = document.querySelector('dialog[aria-label="默认流程模板"][open]').getBoundingClientRect();
+                        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+                    })()""")
+                    if fits.strip() != "true":
+                        raise RuntimeError("The workflow template picker exceeds the narrow viewport")
+                    browser("press", "Tab")
+                    focused = browser("js", "Boolean(document.activeElement.closest('[data-template]'))")
+                    if focused.strip() != "true":
+                        raise RuntimeError("Keyboard focus did not move from search to a template action")
+                    browser("press", "Shift+Tab")
+                    browser("screenshot", str(folder / "template-picker-narrow.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "template-run-input":
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "390x844")
+                    fits = browser("js", """(() => {
+                        const field = document.getElementById('workflow-chat-input-symbol').getBoundingClientRect();
+                        return field.width > 0 && field.left >= 0 && field.right <= innerWidth &&
+                            field.top >= 0 && field.bottom <= innerHeight;
+                    })()""")
+                    if fits.strip() != "true":
+                        raise RuntimeError("The required ticker field is outside the narrow viewport")
+                    browser("screenshot", str(folder / "template-run-input-narrow.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "canvas-narrow":
+                    browser("viewport", "390x844")
+                    narrow = read_object(browser("js", "window.checkResearchCanvasNarrow().then(JSON.stringify)"))
+                    if not all(narrow.get(check) is True for check in ("fits", "hasMessage", "isolated")):
+                        raise RuntimeError(f"Narrow canvas checks failed: {narrow}")
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "1600x1000")
                 elif stage == "finance-source-narrow":
                     browser("viewport", "390x844")
                     fitted = browser("js", "document.querySelector('.tools-dialog-finance-source').getBoundingClientRect().width < innerWidth")
@@ -360,6 +404,8 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
     trace_path = folder / ("model-and-market.json" if scenario.name == "market-context" else "model-and-mcp.json")
     traced = scenario.name in (TOOL_DIRECTORY, "finance-context-mcp", "market-context", "tool-input-preview")
     options = scenario.options + (("--tool-evidence", str(trace_path)) if traced else ())
+    if scenario.name == "model-services":
+        options += ("--model-service-evidence", str(folder / "model-requests.json"))
     with log.open("wb") as output:
         fixture = subprocess.Popen([sys.executable, "-u", "tests/" + scenario.fixture, "--port", str(scenario.port),
                                     "--stop-on-stdin-eof", *options], cwd=ROOT, env=env, stdin=subprocess.PIPE,

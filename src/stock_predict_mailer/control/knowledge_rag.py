@@ -65,8 +65,8 @@ async def generate_answer(engine, found, query, model_id):
     if not evidence:
         return {**rag, "message": "命中的资料未能纳入本次模型输入预算。"}
     try:
-        model = engine.store.get("models", model_id)
         settings = engine.store.settings()
+        model = engine.models.profile(model_id, settings, "analysis")
         limits = {**settings["limits"], "max_calls": 1, "timeout_seconds": min(45, settings["limits"]["timeout_seconds"])}
         limit_key = next(key for key in ("max_tokens", "max_completion_tokens") if key in model["parameters"])
         mock = {"sections": [{"text": "模拟回答，供核对引用流程。", "sources": [next(iter(evidence))]}]}

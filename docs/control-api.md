@@ -84,7 +84,7 @@
 
 ## 模型配置结构
 
-必填 name；其他字段默认值见 [示例](../examples/control-model.json)。provider 为 mock/openai_compatible；base_url 为 HTTPS 基础地址（例如 `https://api.openai.com/v1`，本机 HTTP 例外）；model 非空；timeout_seconds 1..120，retries 0..3，enabled 布尔。api_key 为写入专用字段。
+必填 name；其他字段默认值见 [示例](../examples/control-model.json)。provider 为 mock、openai_compatible 或 ollama；base_url 为 HTTPS 基础地址（例如 `https://api.openai.com/v1`，本机 HTTP 例外）；model 非空；timeout_seconds 1..120，retries 0..3，enabled 布尔。api_key 为写入专用字段。
 
 supported_parameters 声明允许参数，当前支持 temperature、top_p、max_tokens、max_completion_tokens、response_format、seed、presence_penalty、frequency_penalty；parameters 为实际参数映射，须属于支持清单。输出上限 max_tokens 或 max_completion_tokens 必须且只能设置一个（1..32768）。response_format 仅支持 json_object；不支持时通过提示词要求 JSON 并严格解析。不支持任意透传工具调用或未知参数。
 
@@ -95,6 +95,15 @@ input_usd_per_million/output_usd_per_million 仅真实服务必需（每百万 t
 请求 POST `<base_url>/chat/completions`，Bearer API Key；system 指令固定，预测/事实/工具文本/同伴产物只出现在 user 数据中。模型必须输出 `{"conclusion_codes":["MODEL_UP"],"evidence_ids":["prediction:pred-001"],"uncertainty_codes":["MODEL_UNVERIFIED"],"delegate_roles":["prediction","risk","advice"]}`。允许的结论为 MODEL_UP/DOWN/FLAT、INSUFFICIENT、DATA_LIMITED、MARKET_RISK、VERIFY、WAIT、DIVERSIFY；不确定性为 NO_CONFIDENCE/NO_CONTEXT/MODEL_UNVERIFIED。未知内容和证据拒绝，自由文本不进入最终结论；方向冲突记录并排除。无效凭据不重试，429/5xx/网络超时仅在次数/时间/预算范围内重试。
 
 请求的 `data.allowed_evidence_ids` 由适配器根据本轮预测、事实和主角色实际提供的知识片段生成。调用方传入的同名列表会被覆盖，历史记忆不加入当前证据；子角色不增加主角色知识引用。模型返回的 `evidence_ids` 必须为该清单的非空子集，即使结论是 `INSUFFICIENT` 也应标识正在评估的预测。引用预测只标识输入，不代表其准确性已验证。清单在记忆预算估算前生成，仍受同一16KiB输入上限约束。
+
+### 统一模型目录
+
+`GET /api/model-directory` 返回共享分析档案摘要 `analysis` 和当前身份可见的训练版本 `predictions`。分析摘要包括档案 ID、来源、用途、启用状态、聊天与普通分析的可用性、有效能力和与配置版本绑定的测试回执。调用方继续通过原 `/api/models` 管理分析档案。Ollama 档案使用本机服务根地址和可选的本机报价，分析调用不发送 Bearer 密钥。
+
+- `POST /api/model-directory/ollama/discover` 接收 `base_url`。 `POST /api/model-directory/ollama/import` 另外接收 `models` 数组，每项包含 `model` 及可选的 `name` 和 `workflow_capabilities`。同地址同模型重复导入沿用原档案。
+- `PUT /api/model-directory/predictions/{version}` 接收布尔 `enabled`，归当前控制台身份。 `GET /api/model-directory/predictions/snapshots` 列出该身份已登记的输入快照。
+- `POST /api/model-directory/predictions/run` 接收 `version`、`snapshot`、`subject`、日期 `cutoff` 和交易日 `horizon`。返回 v1 `prediction` 和 `source` 回执。任务提交时校验来源回执归属和内容。
+- 连接回执及训练版本启用状态使用现有工作区状态表。旧档案无需迁移。缺少测试回执解释为尚未验证，旧任务缺少新来源字段时照常回看。
 
 ## MCP 配置结构及授权
 

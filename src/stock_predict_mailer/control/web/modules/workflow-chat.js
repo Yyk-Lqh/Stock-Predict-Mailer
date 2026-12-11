@@ -194,6 +194,10 @@ window.WorkflowChat = (() => {
     text(createHead,'span',WorkflowNodeUI.flowName(true),'wfcat-meta');
     const createActions = mk('div', 'actions wfcat-actions');
     createActions.append(button('分析模板', event => { event.stopPropagation(); enterCanvas(null); }));
+    const templates = button('默认模板', event => { event.stopPropagation(); chooseTemplate(); });
+    templates.dataset.chooseTemplate = '';
+    templates.setAttribute('aria-haspopup', 'dialog');
+    createActions.append(templates);
     create.append(createHead, createActions); create.onclick = openBlank; grid.append(create);
     if (failedCatalog) { status.append(' ', button('重试读取', loadCatalog)); return; }
     [...flows.values()].sort((a,b) => String(b.updated_at || '').localeCompare(String(a.updated_at || ''))).forEach(item => {
@@ -217,7 +221,7 @@ window.WorkflowChat = (() => {
       const entries = [['打开画布', () => enterCanvas(item)]];
       if (editable) entries.push(['编辑卡片', () => editCard(item)]);
       if (item.runnable && canChat(item)) {
-        const useInChat = () => { select(item.id); setSurface('chat'); };
+        const useInChat = () => openConversation(item.id);
         entries.push(['在对话中使用', useInChat]);
         const actions = mk('div', 'actions wfcat-actions');
         actions.append(button('在对话中使用', event => { event.stopPropagation(); useInChat(); }));
@@ -263,7 +267,10 @@ window.WorkflowChat = (() => {
     shortcut.hidden = !professional;
     canvasShortcut.hidden = !professional;
     $('rail-professional').hidden = !professional;
-    if (canvas && (!wasCanvas || changed)) window.DesktopWorkbench?.resumeWorkspace();
+    if (canvas && (!wasCanvas || changed)) {
+      window.Workbench?.inspector(false);
+      window.DesktopWorkbench?.resumeWorkspace();
+    }
     if (wasCanvas && !canvas) window.DesktopWorkbench?.closeDialogs();
     if (!changed && show === !root.hidden && showDirectory === !directoryRoot.hidden) return;
     if (!show) {
@@ -305,6 +312,87 @@ window.WorkflowChat = (() => {
     layer.onclose = () => layer.remove();
     document.body.append(layer); layer.showModal();
     return {layer, body};
+  }
+  function chooseTemplate() {
+    const context = scope();
+    const {layer, body} = dialog('默认流程模板');
+    layer.classList.add('wfcat-template-dialog');
+    const label = mk('label', 'field');
+    text(label, 'span', '搜索模板');
+    const search = mk('input');
+    search.type = 'search';
+    search.placeholder = '名称、用途或必填参数';
+    label.append(search);
+    const status = mk('p', 'hint wfcat-status');
+    status.role = 'status';
+    const listing = mk('div', 'wfchat-picker');
+    body.append(label, status, listing);
+    let templates = [];
+    layer.addEventListener('close', () => {
+      if (directoryActive()) directoryRoot.querySelector('[data-choose-template]')?.focus();
+    });
+    function open(item, copy = false) {
+      if (!layer.open || !directoryActive() || !AnalysisMode.current(context) || !enterCanvas(item)) return;
+      layer.close();
+      if (copy) saveCanvas(window.DesktopWorkbench.canvasSnapshot());
+    }
+    function render() {
+      const normalize = value => value.normalize('NFKC').toLowerCase();
+      const terms = normalize(search.value).trim().split(/\s+/);
+      const results = templates.filter(({item, required}) => {
+        const description = normalize([item.name, item.description, ...required].join(' '));
+        return terms.every(term => description.includes(term));
+      });
+      status.textContent = results.length ? '' : templates.length ? '没有匹配的模板' : '当前没有默认模板';
+      listing.replaceChildren();
+      for (const {item, required} of results) {
+        const card = mk('article', 'wfchat-choice');
+        card.dataset.template = item.id;
+        text(card, 'strong', item.name);
+        if (item.description) text(card, 'p', item.description, 'hint');
+        if (required.length) text(card, 'p', '必填参数 · ' + required.join('、'), 'hint');
+        text(card, 'p', item.runnable ? '可运行' : item.reason || '运行前需要完成配置', item.runnable ? 'hint' : 'warn');
+        const actions = mk('div', 'actions');
+        const commands = [['打开画布', () => open(item)], ['另存为流程', () => open(item, true)]];
+        if (item.runnable && canChat(item)) commands.unshift(['在对话中使用', () => {
+          if (!layer.open || !directoryActive() || !AnalysisMode.current(context)) return;
+          layer.close();
+          openConversation(item.id);
+        }, 'btn primary tiny']);
+        for (const [name, action, style] of commands) {
+          const control = button(name, action, style);
+          control.setAttribute('aria-label', name + ' · ' + item.name);
+          actions.append(control);
+        }
+        card.append(actions);
+        listing.append(card);
+      }
+    }
+    async function show() {
+      search.disabled = true;
+      status.classList.remove('warn');
+      status.textContent = '正在读取流程…';
+      listing.replaceChildren();
+      await loadCatalog();
+      if (!layer.open || !directoryActive() || !AnalysisMode.current(context)) return;
+      if (failedCatalog) {
+        status.classList.add('warn');
+        status.textContent = '读取失败 · ' + failedCatalog;
+        const retry = button('重新读取', show);
+        listing.append(retry);
+        retry.focus();
+        return;
+      }
+      templates = [...flows.values()].filter(item => item.builtin || item.id === 'system').map(item => ({
+        item,
+        required: inputFields(item).filter(field => field.required).map(field => field.label)
+      }));
+      search.disabled = false;
+      render();
+      search.focus();
+    }
+    search.oninput = render;
+    show();
   }
   function revisionChanges(current, selected) {
     const canonical = value => JSON.stringify(value, (_, item) =>
@@ -532,7 +620,7 @@ window.WorkflowChat = (() => {
     const runnable=[...flows.values()].filter(item=>item.runnable && canChat(item));
     if(!runnable.length && !failedCatalog)text(listing,'p','当前没有可运行的对话流程。请到画布检查流程配置。','hint');
     for (const item of runnable) {
-      const row = button('', () => { layer.close(); select(item.id); }, 'wfchat-choice');
+      const row = button('', () => { layer.close(); openConversation(item.id); }, 'wfchat-choice');
       row.setAttribute('aria-pressed', String(item.id === current));
       appendFlowImage(row, item);
       text(row, 'strong', item.name);
@@ -547,6 +635,27 @@ window.WorkflowChat = (() => {
     current = id; write('selected', id);
     render();
     resume(id);
+  }
+  function openConversation(id) {
+    const item = flows.get(id);
+    if (!canChat(item) || !item.runnable) return;
+    const data = state(id), context = scope();
+    const missing = inputFields(item).find(field => {
+      if (!needsInput(field)) return false;
+      const value = String(data.draft.values[field.name] ?? '').trim();
+      return !value || field.type === 'file_list' && value === '[]';
+    });
+    data.viewing = '';
+    if (missing) data.draft.inputsOpen = true;
+    select(id);
+    setSurface('chat');
+    persist(id, context);
+    requestAnimationFrame(() => {
+      if (!matches(id) || !AnalysisMode.current(context) || data.viewing || document.querySelector('dialog[open]')) return;
+      const input = missing && el('input-' + missing.name);
+      const target = !missing ? el('message') : input?.disabled ? el('parameter-toggle') : input;
+      target?.focus({preventScroll:true});
+    });
   }
   function renderCurrentFlow() {
     const item = flow();
@@ -603,7 +712,7 @@ window.WorkflowChat = (() => {
     el('inputs').hidden = !parameters.length && !knowledge;
     el('knowledge').closest('label').hidden = !knowledge;
     el('fill').hidden = custom;
-    const requiredCount = parameters.filter(field=>field.required && (field.default===undefined || field.default==='') && !field.prefill).length;
+    const requiredCount = parameters.filter(needsInput).length;
     el('parameter-toggle').lastElementChild.textContent = requiredCount ? '参数 · ' + requiredCount + ' 项必填' : '补充参数';
     if(custom) {
       typedInputs=WorkflowNodeUI.runFields(host,parameters,data.draft.values,{
@@ -650,6 +759,9 @@ window.WorkflowChat = (() => {
   function inputFields(item) {
     if (Array.isArray(item?.fields)) return item.fields.map(field=>({...field,label:field.label || field.name}));
     return Object.entries(item?.inputs || {}).filter(([name])=>fields[name]).map(([name,required])=>({...fields[name],name,required}));
+  }
+  function needsInput(field) {
+    return field.required && !field.prefill && (field.default === undefined || field.default === '');
   }
   function applyParameters(params) {
     const item = flow();
@@ -1104,6 +1216,9 @@ window.WorkflowChat = (() => {
     if(receipt.trigger)text(head,'span',WorkflowNodeUI.triggerLabel(receipt.trigger),'wfchat-meta');
     text(head, 'time', shortTime(receipt.started_at || task.status.timestamp), 'wfchat-meta');
     const interactive = !terminal(task.status.state) && (!readonly || conversationRun(receipt));
+    head.append(button('查看任务详情', () => {
+      if (matches(entry.flowId) && AnalysisMode.current(context)) window.DesktopRecords.inspectRun(task);
+    }));
     if (interactive) {
       const stop = button('取消运行', () => cancel(entry)); stop.disabled = Boolean(entry.canceling); head.append(stop);
     }
@@ -1326,7 +1441,7 @@ window.WorkflowChat = (() => {
       '<div class="wfcat-image wfcat-image-preview" data-image-preview></div><button type="button" class="btn tiny" data-image-reset>恢复默认图标</button>'+
       '<fieldset class="stack"><legend>开始节点的输入参数</legend></fieldset><p class="warn" role="alert"></p>'+
       '<button type="submit" class="btn primary">保存流程版本</button>';
-    form.elements.name.value = editing?.name || (template?.builtin ? template.name + ' 副本' : '');
+    form.elements.name.value = editing?.name || (template?.builtin || template?.id === 'system' ? template.name + ' 副本' : '');
     form.elements.description.value = (editing || template)?.description || '';
     let selectedImage = editing?.image || null, resetImage = false;
     const preview = form.querySelector('[data-image-preview]');
@@ -1345,7 +1460,7 @@ window.WorkflowChat = (() => {
     };
     form.querySelector('[data-image-reset]').onclick = () => { selectedImage = null; resetImage = true; form.elements.image.value = ''; showImage(null); };
     const custom=WorkflowNodeUI.isVariable(snapshot.graph);
-    const defaultFields = editing?.inputs || flows.get('system')?.inputs || {prediction:true};
+    const defaultFields = template?.inputs || flows.get('system')?.inputs || {prediction:true};
     form.querySelector('fieldset').hidden=custom;
     for (const [key, field] of custom?[]:Object.entries(fields)) {
       const label = mk('label', 'field wfchat-definition-field');
@@ -1357,7 +1472,10 @@ window.WorkflowChat = (() => {
       label.append(select); form.querySelector('fieldset').append(label);
     }
     form.onsubmit = async event => {
-      event.preventDefault(); const submit = form.querySelector('[type="submit"]'); submit.disabled = true;
+      event.preventDefault();
+      const submit = form.querySelector('[type="submit"]');
+      if (submit.disabled) return;
+      submit.disabled = true;
       const inputs = {prediction:true};
       for (const select of form.querySelectorAll('select')) if (select.value) inputs[select.name.slice(6)] = select.value === 'required';
       const values = {name:form.elements.name.value, description:form.elements.description.value, inputs};

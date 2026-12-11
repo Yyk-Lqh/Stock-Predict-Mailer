@@ -653,6 +653,7 @@ let consoleConfigState = 'loading';
 async function refresh() {
   const revision = ++configRead;
   consoleConfigState = 'loading';
+  window.DesktopSettings?.modelListState();
   window.DesktopWorkbench?.modelCatalogChanged();
   let values;
   try {
@@ -660,6 +661,7 @@ async function refresh() {
   } catch (error) {
     if (revision === configRead) {
       consoleConfigState = 'failed';
+      window.DesktopSettings?.modelListState();
       window.DesktopWorkbench?.modelCatalogChanged();
     }
     throw error;
@@ -692,30 +694,38 @@ function record(container, title, description) {
   return actions;
 }
 function renderModels() {
-  empty($('model-list'), profiles.length ? '' : '尚未配置模型。添加一个 Mock 模型就能离线跑通全流程。');
+  const root = $('model-list');
+  root.replaceChildren();
   for (const p of profiles) {
-    const meta = [
-      `${p.provider} / ${p.model}`,
-      p.enabled ? '已启用' : '已停用',
-      p.provider === 'mock' ? '离线测试' : p.has_secret ? '密钥已设置' : '密钥未设置',
-      modelConfigured(p) ? '' : '缺少报价',
-      p.supported_parameters.includes('temperature') ? `温度 ${p.temperature_min}–${p.temperature_max}` : '不支持温度'
-    ].filter(Boolean).join(' · ');
+    const provider = window.ModelDirectory?.sources[p.provider] || p.provider;
+    const card = text(root, 'article', '', 'record model-card');
+    card.dataset.modelId = p.id;
+    card.dataset.source = p.provider;
+    card.dataset.enabled = String(p.enabled);
+    card.dataset.search = [p.name, p.model, provider, p.provider].join(' ').toLowerCase();
+
+    const header = text(card, 'header', '', 'model-card-header');
+    text(header, 'h3', p.name);
+    const badges = text(header, 'div', '', 'model-pills');
     const isDefault = settings.default_model_id === p.id;
-    const title = p.name;
-    const a = record($('model-list'), title, meta);
-    if (isDefault) {
-      const tag = document.createElement('span');
-      tag.className = 'tag';
-      tag.textContent = '默认';
-      $('model-list').lastChild.querySelector('h3').append(tag);
+    if (isDefault) text(badges, 'span', '默认', 'model-pill is-default');
+    text(badges, 'span', p.enabled ? '已启用' : '已停用', 'model-pill');
+
+    const identifier = text(card, 'p', provider + ' / ', 'model-identifier');
+    text(identifier, 'code', p.model);
+    if (p.provider === 'openai_compatible') {
+      const connection = text(card, 'div', '', 'model-pills');
+      text(connection, 'span', p.has_secret ? '密钥已设置' : '待配置密钥', p.has_secret ? 'model-pill' : 'model-pill is-warning');
+      if (!modelConfigured(p)) text(connection, 'span', '待填写报价', 'model-pill is-warning');
     }
+
+    const a = text(card, 'div', '', 'record-actions');
     const makeDefault = action('设为默认', async () => {
       await api('settings', 'PUT', {...settings, default_model_id: p.id});
       await refresh();
       notice('默认模型已更新。');
     });
-    makeDefault.disabled = !p.enabled || isDefault;
+    makeDefault.hidden = !p.enabled || isDefault;
     const clear = action('清除密钥', async () => {
       if (!confirm('清除该模型已保存的密钥？')) return;
       await api(`models/${p.id}`, 'PUT', {...p, clear_secrets: ['api_key']});
@@ -724,13 +734,17 @@ function renderModels() {
       notice('模型密钥已清除。');
     });
     clear.hidden = !p.has_secret;
-    a.append(
-      action('编辑', () => editModel(p)),
-      action(matchMedia('(min-width: 761px)').matches && p.provider !== 'mock' ? '测试连接（可能计费）' : '测试连接', async () => {
-        try { const result = await api(`models/${p.id}/test`, 'POST', {config_revision:p.config_revision}); window.DesktopSettings?.modelTest(p, result); notice(result.message); }
-        catch (error) { window.DesktopSettings?.modelTest(p, null, error.message); throw error; }
-      }),
-      makeDefault,
+    const test = action('测试连接', () => window.DesktopSettings?.testModel(p));
+    test.dataset.modelTest = '';
+    if (p.provider !== 'mock') test.title = '将向服务商发起推理请求，可能计费';
+    const edit = action('编辑', () => editModel(p));
+    edit.dataset.modelEdit = '';
+    a.append(edit, test, makeDefault);
+
+    const more = text(a, 'details', '', 'model-more');
+    text(more, 'summary', '更多操作');
+    const actions = text(more, 'div', '', 'model-more-actions');
+    actions.append(
       action(p.enabled ? '停用' : '启用', async () => {
         await api(`models/${p.id}`, 'PUT', {...p, enabled: !p.enabled});
         await refresh();
@@ -742,7 +756,11 @@ function renderModels() {
         await refresh();
       })
     );
+    const receipt = text(card, 'p', '', 'hint desktop-model-test-state');
+    receipt.setAttribute('role', 'status');
   }
+  window.DesktopSettings?.refreshModels();
+  window.ModelDirectory?.refresh();
 }
 function editModel(p, saved = false) {
   if (!saved && window.DesktopSettings?.saving('model')) return;
@@ -761,13 +779,13 @@ function editModel(p, saved = false) {
   $('model-params').value = JSON.stringify(p.parameters, null, 2);
   $('model-effort-map').value = JSON.stringify(p.reasoning_effort_map || {}, null, 2);
   window.DesktopSettings?.fillPriorityPricing(p.priority_pricing);
-  window.DesktopSettings?.modelFields();
+  window.DesktopSettings?.openModelEditor(p, !saved);
 }
 $('model-new').onclick = () => {
   $('model-form').reset();
   $('model-id').value = '';
   $('model-heading').textContent = '添加模型';
-  window.DesktopSettings?.modelFields();
+  window.DesktopSettings?.openModelEditor(null, true);
 };
 $('model-form').onsubmit = async event => {
   event.preventDefault();
@@ -795,8 +813,12 @@ $('model-form').onsubmit = async event => {
     const saved = await api('models' + (id ? '/' + id : ''), id ? 'PUT' : 'POST', body);
     $('model-key').value = '';
     window.DesktopSettings?.modelSaved(saved);
-    await refresh();
-    notice('模型已保存。密钥不会回显。');
+    try {
+      await refresh();
+      notice('模型已保存。');
+    } catch (error) {
+      notice('模型已保存，刷新列表失败 · ' + error.message, true);
+    }
   } catch (error) { window.DesktopSettings?.modelError(error.message); notice(error.message, true); }
   finally { window.DesktopSettings?.endSave('model'); }
 };
@@ -1964,6 +1986,7 @@ $('task-form').onsubmit = async event => {
   let extension, canvasReceipt, pendingRun, receiptScope = start;
   try {
     window.AnalysisInput?.validate();
+    if (start.mode === 'standard') window.ModelDirectory?.checkSelection();
     window.ForecastUI?.validate();
     window.KnowledgeUI?.validateTaskSelection();
     const input = JSON.parse($('task-data').value);

@@ -202,6 +202,10 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
         state["degraded"] = True
         state["error_code"] = exc.code
     analysis, conflicts = engine.integrate_analysis(p, _context(p, facts), state.get("forecast"), results, notes, progress)
+    if request.get("_prediction_run"):
+        analysis["prediction_run"] = request["_prediction_run"]
+    if binding := next((item["model_binding"] for item in reversed(results) if item.get("model_binding")), None):
+        analysis["analysis_model"] = binding
     analysis["limitations"] += notes
     analysis["status"] = "degraded" if notes else "ok"
     analysis["mode"] = "orchestrated_bounded"

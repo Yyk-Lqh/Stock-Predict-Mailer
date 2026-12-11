@@ -34,14 +34,17 @@ window.Workbench = (() => {
   function restoreUI(ui) {
     if (!ui) return;
     details().forEach((item, index) => { item.open = Boolean(ui.details?.[index]); });
-    if (ui.panel) window.AnalysisInput?.open(ui.panel, false);
-    inspector(Boolean(ui.report));
-    document.body.classList.toggle('report-dismissed', Boolean(ui.dismissed) || !ui.report);
-    expandReport(Boolean(ui.expanded));
+    const permitted = !ui.panel || window.AnalysisInput?.availableTabs().includes(ui.panel);
+    const report = Boolean(ui.report && permitted);
+    if (ui.panel) window.AnalysisInput?.open(permitted ? ui.panel : 'progress', false);
+    inspector(report);
+    document.body.classList.toggle('report-dismissed', Boolean(ui.dismissed) || !report);
+    expandReport(Boolean(ui.expanded && permitted));
     window.DesktopWorkbench?.historyOpen(Boolean(ui.history));
   }
   function inspector(open) {
-    if (open && document.body.dataset.view && document.body.dataset.view !== 'analysis') open = false;
+    if (open && (document.body.dataset.view && document.body.dataset.view !== 'analysis' ||
+        document.body.classList.contains('workflow-mobile-canvas'))) open = false;
     $('report-inspector').hidden = !open;
     document.body.classList.toggle('inspector-visible', open);
     $('report-open').setAttribute('aria-expanded', String(open));
@@ -361,6 +364,9 @@ window.Workbench = (() => {
       if (window.DesktopWorkbench) window.DesktopWorkbench.setMode(mode === 'professional' ? 'focus' : mode === 'legacy' ? 'legacy' : 'hall', {read: false});
       else switchMode(mode, {read: false});
     }
+    if (mode === 'professional' && value.metadata?.workflow && window.DesktopWorkbench) {
+      return window.DesktopWorkbench.openTaskRun(value);
+    }
     changeSelection();
     pinnedTask = true;
     const scope = AnalysisMode.capture(), epoch = ++selectionEpoch;
@@ -373,21 +379,20 @@ window.Workbench = (() => {
         if (!AnalysisMode.current(scope) || epoch !== selectionEpoch) return;
         if (data) {
           await select(cid, {taskId: value.id, prefetched: data});
-          if (AnalysisMode.current(scope) && currentTask === value.id) openRecordedResult(value, mode);
+          if (AnalysisMode.current(scope) && currentTask === value.id) openRecordedResult(value);
           return;
         }
       }
       document.body.classList.remove('report-dismissed');
       showView('analysis');
       displayTask(value);
-      openRecordedResult(value, mode);
+      openRecordedResult(value);
       await historyPage();
     } catch (error) {
       if (AnalysisMode.current(scope)) notice(error.message, true);
     }
   }
-  function openRecordedResult(value, mode) {
-    if (mode === 'professional') window.DesktopWorkbench?.acceptWorkflow(value);
+  function openRecordedResult(value) {
     window.AnalysisInput?.open(['submitted', 'working'].includes(value.status.state) ? 'progress' : 'report');
   }
   async function draftExpertFollowup(value, question, reportVisible) {
@@ -459,6 +464,7 @@ window.Workbench = (() => {
     window.DesktopPoll?.stop();
     clearTimeout(noticeTimer); $('notice').hidden = true;
     AnalysisMode.activate(mode);
+    window.AnalysisInput?.modeChanged();
     pendingReceipt = null;
     window.PonyMarketFeed?.view();
     window.DesktopRecords?.identityChanged();
@@ -555,6 +561,7 @@ window.Workbench = (() => {
   async function identityChanged() {
     if (!ready) return;
     window.ToolsCenter?.identityChanged();
+    window.ModelDirectory?.identityChanged();
     window.KnowledgeUI?.identityReset();
     pendingSubmissions.clear();
     submitErrors.clear();

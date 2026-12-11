@@ -39,7 +39,7 @@ window.SettingsNavigation = (() => {
     for (const panel of panels) {
       for (const field of panel.querySelectorAll('input:not([type="hidden"]), select, textarea')) {
         const wrapper = field.labels?.[0] || field.closest('label');
-        if (!wrapper) continue;
+        if (!wrapper || field.closest('.model-library-filters')) continue;
         const role = field.closest('.role-row')?.querySelector('h3').textContent;
         if (field.id === 'role-main-endpoint_id' || (field.id.endsWith('-tools') && field.disabled)) continue;
         const label = field.getAttribute('aria-label') || wrapper.querySelector(':scope > span')?.textContent || wrapper.textContent;
@@ -77,7 +77,7 @@ window.SettingsNavigation = (() => {
       if (transport) {
         target = $('mail-transport');
         message = `在投递方式中选择 ${transport === 'smtp' ? 'SMTP' : 'MCP 邮件工具'} 后可设置「${entry.title}」。`;
-      } else if (field.closest('.desktop-model-remote')) {
+      } else if (field.closest('.desktop-model-remote') || field.id === 'model-workflow-capabilities') {
         target = $('model-provider');
         message = `选择 OpenAI 兼容 API 服务后可设置「${entry.title}」。`;
       } else if (field.closest('.role-row')) {

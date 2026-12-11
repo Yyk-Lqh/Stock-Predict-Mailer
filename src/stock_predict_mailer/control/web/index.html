@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stock-Research-Workbench · 预测分析控制台</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/models.css">
 <link rel="stylesheet" href="/experts.css">
 <link rel="stylesheet" href="/tools.css">
 </head>
@@ -874,69 +875,112 @@
       </div>
       <div class="expert-catalog" id="expert-catalog"></div>
     </section>
-    <section id="models" class="panel">
-      <div class="section-head">
-        <h2>已配置模型</h2>
-        <span class="hint">密钥加密保存，查询与界面都不回显</span>
-        <button type="button" id="model-new" class="btn quiet">新建</button>
+    <section id="models" class="panel" aria-label="模型配置">
+      <div class="model-overview">
+        <dl class="model-default">
+          <dt>工作区默认模型</dt>
+          <dd id="model-overview-default">正在读取…</dd>
+        </dl>
+        <dl class="model-totals">
+          <div><dt>已配置</dt><dd id="model-overview-total">—</dd></div>
+          <div><dt>已启用</dt><dd id="model-overview-enabled">—</dd></div>
+        </dl>
+        <button type="button" id="model-new" class="btn primary" aria-controls="model-form">添加模型</button>
       </div>
-      <div id="model-list" class="record-list"></div>
 
-      <form class="mt-26" id="model-form">
-        <div class="section-head"><h2 id="model-heading">添加模型</h2></div>
-        <input id="model-id" type="hidden">
-        <div class="grid-2">
-          <label class="field"><span>配置名称</span><input id="model-name" required placeholder="日常预测分析"></label>
-          <label class="field"><span>服务类型</span>
-            <select id="model-provider">
-              <option value="mock">Mock · 离线测试</option>
-              <option value="openai_compatible">OpenAI 兼容 API</option>
-            </select>
-          </label>
-        </div>
-        <div class="grid-2 mt-14">
-          <label class="field"><span>API 基础地址</span><input id="model-url" type="url" value="https://api.openai.com/v1" required>
-            <span class="hint hint-block">包含 /v1，不含 /chat/completions。</span></label>
-          <label class="field"><span>模型名称</span><input id="model-model" value="mock-analysis" required></label>
-        </div>
-        <div class="grid-3 mt-14">
-          <label class="field"><span>API Key</span><input id="model-key" type="password" autocomplete="new-password" placeholder="留空保留已有值"></label>
-          <label class="field"><span>超时（秒）</span><input id="model-timeout" type="number" value="20" min="1" max="120"></label>
-          <label class="field"><span>重试次数</span><input id="model-retries" type="number" value="1" min="0" max="3"></label>
-        </div>
-        <div class="mt-16">
-          <label class="check"><input id="model-temperature" type="checkbox" checked> 此模型支持温度设置</label>
-        </div>
-        <div class="grid-2 mt-10">
-          <label class="field"><span>温度最小值</span><input id="model-temp-min" type="number" value="0" min="0" max="2" step="0.1"></label>
-          <label class="field"><span>温度最大值</span><input id="model-temp-max" type="number" value="2" min="0" max="2" step="0.1"></label>
-        </div>
-        <div class="grid-2 mt-14">
-          <label class="field"><span>支持的参数（逗号分隔）</span><input id="model-supported" value="max_tokens,response_format">
-            <span class="hint hint-block">temperature 由上方的开关管理。</span></label>
-          <label class="field"><span>输入 / 输出单价（USD / 百万 token）</span>
-            <span class="grid-2">
-              <input id="model-price-in" type="number" min="0" step="0.01" placeholder="输入" aria-label="输入单价">
-              <input id="model-price-out" type="number" min="0" step="0.01" placeholder="输出" aria-label="输出单价">
-            </span>
-            <span class="hint hint-block">真实服务必填，Mock 可留空。</span></label>
-          <label class="field"><span>优先处理单价（USD / 百万 token）</span>
-            <span class="grid-2">
-              <input id="model-priority-in" type="number" min="0" max="100000" step="any" placeholder="输入" aria-label="优先处理输入单价">
-              <input id="model-priority-out" type="number" min="0" max="100000" step="any" placeholder="输出" aria-label="优先处理输出单价">
-            </span>
-            <span class="hint hint-block">服务商支持 service_tier=priority 时填写两项，留空则关闭此模型的优先处理。</span></label>
-        </div>
-        <div class="grid-2 mt-14">
-          <label class="field"><span>原生推理强度映射（JSON）</span><textarea id="model-effort-map" class="mono" rows="2">{}</textarea></label>
-          <label class="field"><span>模型能力（逗号分隔）</span><input id="model-workflow-capabilities" placeholder="stream, stream_usage, json_schema"><small>按供应商实际能力填写。可选 stream、stream_usage、json_schema、reasoning_content、image_url、pdf_file、tool_calls。专家按需补查使用 tool_calls。</small></label>
-          <label class="field"><span>生成参数（JSON）</span><textarea id="model-params" class="mono" rows="2">{"max_tokens":512}</textarea></label>
-        </div>
-        <div class="submit-bar">
-          <button type="submit" class="btn primary">保存模型</button>
-          <span class="hint grow">在「默认参数」中选择工作区默认模型。</span>
-        </div>
-      </form>
+      <div class="model-services-layout">
+        <section class="model-library" aria-labelledby="model-library-heading">
+          <h3 id="model-library-heading" tabindex="-1">已配置模型</h3>
+          <div class="model-library-filters">
+            <label class="field"><span>搜索模型</span><input id="model-search" type="search" placeholder="名称、模型 ID、服务类型" aria-controls="model-list"></label>
+            <label class="field"><span>状态</span>
+              <select id="model-filter" aria-controls="model-list">
+                <option value="all">全部状态</option>
+                <option value="enabled">已启用</option>
+                <option value="disabled">已停用</option>
+              </select>
+            </label>
+          </div>
+          <div class="model-library-feedback">
+            <p id="model-list-feedback" class="hint" role="status">正在读取模型…</p>
+            <button type="button" class="btn" id="model-list-retry" hidden>重新读取</button>
+            <button type="button" class="btn" id="model-filter-clear" hidden>清除筛选</button>
+          </div>
+          <div id="model-list"></div>
+        </section>
+
+        <form id="model-form" aria-labelledby="model-heading">
+          <header class="model-editor-head">
+            <div><h3 id="model-heading">添加模型</h3><p id="model-editor-name" class="hint" hidden></p></div>
+            <button type="button" id="model-back" class="btn" aria-controls="model-list">返回模型列表</button>
+          </header>
+          <input id="model-id" type="hidden">
+
+          <fieldset class="model-fieldset">
+            <legend>基本信息</legend>
+            <div class="model-fields">
+              <label class="field"><span>配置名称</span><input id="model-name" required placeholder="日常预测分析"></label>
+              <label class="field"><span>服务类型</span>
+                <select id="model-provider">
+                  <option value="mock">Mock · 离线测试</option>
+                  <option value="ollama">本机 Ollama</option>
+                  <option value="openai_compatible">OpenAI 兼容 API</option>
+                </select>
+              </label>
+              <label class="field model-field-wide"><span>模型 ID</span><input id="model-model" value="mock-analysis" required></label>
+            </div>
+          </fieldset>
+
+          <div class="desktop-model-remote" hidden>
+            <fieldset class="model-fieldset">
+              <legend>连接与密钥</legend>
+              <div class="model-fields">
+                <label class="field model-field-wide"><span>API 基础地址</span><input id="model-url" type="url" value="https://api.openai.com/v1" required>
+                  <small id="model-endpoint-note">包含 /v1，不含 /chat/completions。</small></label>
+                <label class="field model-field-wide"><span>API Key</span><input id="model-key" type="password" autocomplete="new-password">
+                  <small>密钥加密存储，保存后不会回显。</small></label>
+              </div>
+            </fieldset>
+            <fieldset class="model-fieldset">
+              <legend>计费</legend>
+              <p class="hint model-field-note">单价以 USD / 百万 token 计。测试外部服务会发起推理请求，可能计费。</p>
+              <div class="model-fields">
+                <label class="field"><span>常规输入单价</span>
+                  <input id="model-price-in" type="number" min="0" step="0.01" aria-label="输入单价"></label>
+                <label class="field"><span>常规输出单价</span>
+                  <input id="model-price-out" type="number" min="0" step="0.01" aria-label="输出单价"></label>
+                <label class="field"><span>优先输入单价</span>
+                  <input id="model-priority-in" type="number" min="0" max="100000" step="any" aria-label="优先处理输入单价"></label>
+                <label class="field"><span>优先输出单价</span>
+                  <input id="model-priority-out" type="number" min="0" max="100000" step="any" aria-label="优先处理输出单价"></label>
+                <small id="model-priority-note" class="hint model-field-wide">服务商支持优先处理时填写两项。留空表示关闭此模型的优先处理。</small>
+              </div>
+            </fieldset>
+          </div>
+
+          <details class="desktop-model-advanced">
+            <summary>高级设置 <span class="hint">连接限制、生成参数与模型能力</span></summary>
+            <div class="model-fields">
+              <label class="field"><span>超时（秒）</span><input id="model-timeout" type="number" value="20" min="1" max="120"></label>
+              <label class="field"><span>重试次数</span><input id="model-retries" type="number" value="1" min="0" max="3"></label>
+              <label class="check model-field-wide"><input id="model-temperature" type="checkbox" checked> 此模型支持温度设置</label>
+              <label class="field"><span>温度最小值</span><input id="model-temp-min" type="number" value="0" min="0" max="2" step="0.1"></label>
+              <label class="field"><span>温度最大值</span><input id="model-temp-max" type="number" value="2" min="0" max="2" step="0.1"></label>
+              <label class="field model-field-wide"><span>支持的参数（逗号分隔）</span><input id="model-supported" value="max_tokens,response_format">
+                <small>温度参数由上方的开关管理。</small></label>
+              <label class="field model-field-wide"><span>模型能力（逗号分隔）</span><input id="model-workflow-capabilities" placeholder="stream, stream_usage, json_schema">
+                <small>可选 stream、stream_usage、json_schema、reasoning_content、image_url、pdf_file、tool_calls。专家按需补查需要 tool_calls。</small></label>
+              <label class="field"><span>推理强度映射（JSON）</span><textarea id="model-effort-map" class="mono" rows="3">{}</textarea></label>
+              <label class="field"><span>生成参数（JSON）</span><textarea id="model-params" class="mono" rows="3">{"max_tokens":512}</textarea></label>
+            </div>
+          </details>
+
+          <footer class="model-editor-footer">
+            <p id="desktop-model-feedback" class="hint" role="status"></p>
+            <button type="submit" class="btn primary">保存模型</button>
+          </footer>
+        </form>
+      </div>
     </section>
 
     <section id="settings" class="panel" hidden>
@@ -1320,5 +1364,6 @@
 <script src="/knowledge-import.js" defer></script>
 <script src="/tools-center.js" defer></script>
 <script src="/memory.js?v=company-labels" defer></script>
+<script src="/model-directory.js" defer></script>
 </body>
 </html>

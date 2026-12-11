@@ -36,7 +36,7 @@ class ResearchWorkflowTests(unittest.TestCase):
         catalog = self.client.get(BASE, headers=MODE).json()["items"]
         self.flow = next(flow for flow in catalog if flow["id"] == FLOW_ID)
         self.assertTrue(self.flow["builtin"] and self.flow["runnable"], self.flow.get("issues"))
-        self.assertEqual({"system", "stock-qa", FLOW_ID}, {flow["id"] for flow in catalog})
+        self.assertLessEqual({"system", "stock-qa", FLOW_ID}, {flow["id"] for flow in catalog})
 
     def actions(self, *values):
         self.provider.actions = [value if isinstance(value, str) else json.dumps(value) for value in values]
@@ -51,6 +51,62 @@ class ResearchWorkflowTests(unittest.TestCase):
             "node": node, "request_id": waiting["request_id"], "action": action, "values": values or {},
         })
         self.assertEqual(response.status_code, status, response.text)
+
+    def run_default_template(self, flow_id, message="", **parameters):
+        catalog = self.client.get(BASE, headers=MODE).json()["items"]
+        flow = next(item for item in catalog if item["id"] == flow_id)
+        self.assertTrue(flow["builtin"] and flow["runnable"], flow.get("reason"))
+        return self.submit(flow, {"revision": flow["revision"], "key": uuid.uuid4().hex,
+                                  "message": message, "parameters": parameters})
+
+    @staticmethod
+    def reply(task):
+        return task["artifacts"][0]["parts"][0]["data"]["workflow_replies"][0]["value"]
+
+    def test_market_snapshot_uses_confirmed_code_and_handles_missing_data(self):
+        flow_id = "stock-market-snapshot"
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=BARS) as market:
+            task = self.terminal(self.run_default_template(flow_id, symbol="600519.SH", chart=True))
+            self.assertIn("样例市场 · 截至 2025-11-26", self.reply(task))
+            self.assertIn("1490.0 元", self.reply(task))
+            self.assertTrue(any(event["kind"] == "chart" for event in self.events(task)))
+            bad = self.terminal(self.run_default_template(flow_id, symbol="无交易所", chart=False))
+            self.assertIn("请提供有效的沪深股票代码", self.reply(bad))
+            market.assert_called_once()
+            self.assertEqual(market.call_args.args[1], "sh600519")
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars",
+                   return_value={"status": "unavailable", "reason": "来源未返回日线"}):
+            missing = self.terminal(self.run_default_template(flow_id, symbol="600519.SH"))
+        self.assertIn("来源未返回日线", self.reply(missing))
+        self.assertFalse(self.provider.requests)
+
+    def test_filing_review_passes_selected_document_and_consumes_model_answer(self):
+        owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])
+        kb = self.server.engine.knowledge
+        kb.profile(owner, {**kb.profile(owner), "retrieval": "lexical"})
+        file = kb.upload(owner, "synthetic-filing.txt", b"Fixture ledger: cash flow 120, opening inventory 34.",
+                         {"document_date": "2025-11-25", "available_date": "2025-11-26"})
+        self.assertEqual(kb.process_one()["status"], "ready")
+        self.actions("本期经营现金流 120。")
+        task = self.terminal(self.run_default_template("stock-filing-review", "核对经营现金流", filing=file["id"]))
+        self.assertEqual(self.reply(task), "本期经营现金流 120。")
+        self.assertEqual(len(self.provider.requests), 1)
+        prompt = self.provider.requests[0]["messages"][-1]["content"]
+        for token in ("核对经营现金流", "synthetic-filing.txt", "cash flow 120"):
+            self.assertIn(token, prompt)
+
+    def test_research_approval_waits_and_reject_does_not_deliver_draft(self):
+        flow_id = "stock-research-approval"
+        for action, expected in (("approve", "人工复核已通过。"), ("revise", "本轮已退回。")):
+            with self.subTest(action=action):
+                tid = self.run_default_template(flow_id, conclusion="待核对的合成原稿")
+                self.waiting(tid, "review")
+                self.assertFalse(any(event["kind"] == "workflow_reply" for event in self.events({"id": tid})))
+                self.resume(tid, "review", action)
+                result = self.reply(self.terminal(tid))
+                self.assertIn(expected, result)
+                self.assertEqual("待核对的合成原稿" in result, action == "approve")
+        self.assertFalse(self.provider.requests)
 
     def test_full_research_resumes_merges_evidence_and_replays_chart(self):
         owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])

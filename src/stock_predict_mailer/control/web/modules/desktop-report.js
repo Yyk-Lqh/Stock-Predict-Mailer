@@ -192,6 +192,22 @@ window.DesktopReport = (() => {
     tools.querySelector('.desktop-report-copy').hidden = !readingTools;
     tools.querySelector('.desktop-report-back').hidden = !canReturn;
     if (readingTools) renderOverview();
+    const data = analysis();
+    if (data && (data.prediction_run || data.analysis_model)) {
+      const sources = make('section', null, 'desktop-report-added note model-report-sources');
+      sources.setAttribute('aria-label', '本轮模型来源');
+      if (data.analysis_model) {
+        const model = data.analysis_model;
+        const provider = window.ModelDirectory?.sources[model.provider] || model.provider;
+        sources.append(make('p', ['分析模型', model.name, provider, model.model].filter(Boolean).join(' · ')));
+      }
+      if (data.prediction_run) {
+        const source = data.prediction_run;
+        sources.append(make('p', ['预测生成模型', source.algorithm, source.model_version].join(' · ')));
+        sources.append(make('p', ['行情快照', source.snapshot, '特征日期 ' + source.data_date].join(' · '), 'hint'));
+      }
+      report.querySelector('.report-head')?.after(sources);
+    }
     setOverview(overview); syncExpand();
   }
   function install() {

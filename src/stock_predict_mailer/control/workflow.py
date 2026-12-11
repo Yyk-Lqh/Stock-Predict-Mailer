@@ -95,7 +95,7 @@ def condition_matches(condition, state):
     return {"always": True, "has_facts": facts, "no_facts": not facts, "notify": mail, "no_notify": not mail}[condition]
 
 
-def workflow_profile(engine, model, key, field):
+def workflow_profile(engine, model, key, field, *, purpose="chat"):
     fail = workflow_values.error
     if not isinstance(model, str) or not _IDENT.fullmatch(model):
         fail(key, "请选择已启用的模型配置", "MODEL_REQUIRED", field=field)
@@ -107,12 +107,12 @@ def workflow_profile(engine, model, key, field):
         fail(key, "绑定的模型已删除，请重新选择", "WORKFLOW_PROFILE", field=field)
     if not profile["enabled"]:
         fail(key, "绑定的模型已停用，请重新选择或启用模型", "PERMISSION_DENIED", field=field)
-    if profile["provider"] != "mock":
-        if not profile["has_secret"]:
-            fail(key, "模型缺少 API Key，请在模型设置中补齐", "AUTH_FAILED", field=field)
-        if profile["input_usd_per_million"] is None or profile["output_usd_per_million"] is None:
-            fail(key, "模型缺少输入或输出报价，无法计算预算", "PRICE_REQUIRED", field=field)
-    return profile
+    from .model_catalog import effective
+
+    try:
+        return effective(engine.store, profile, purpose=purpose)
+    except ServiceError as exc:
+        fail(key, exc.message, exc.code, field=field)
 
 
 def validate_node(item, engine, settings, dataflow):
@@ -207,14 +207,13 @@ def validate_node(item, engine, settings, dataflow):
             workflow_values.error(key, "模型须为已配置的模型 ID", field="model")
         main = settings["agents"]["main"]
         model = config.get("model") or config.get("shared_model") or main["model_id"] or settings["default_model_id"]
-        profile = workflow_profile(engine, model, key, "model")
+        profile = workflow_profile(engine, model, key, "model", purpose="analysis")
         workflow_agent.validate_profile(config, profile, settings, key)
     elif "model" in config:
         model = config["model"]
         if not isinstance(model, str) or not _IDENT.fullmatch(model):
             graph_error("模型须为已配置的模型 ID", key)
-        if not profile_for(engine, "models", model, key)["enabled"]:
-            raise ServiceError("PERMISSION_DENIED", f"{key} · 模型已停用")
+        workflow_profile(engine, model, key, "model", purpose="analysis")
     elif enabled and kind in ("analysis", "merge") and failure != "degrade":
         main = settings["agents"]["main"]
         model = main["model_id"] or settings["default_model_id"]
@@ -297,6 +296,8 @@ def check_system_analysis(engine, settings):
     selected = main["endpoint_id"] or main["model_id"] or settings["default_model_id"]
     if not selected or not profile_for(engine, category, selected, "main")["enabled"]:
         raise ServiceError("MODEL_REQUIRED", "main · 请配置启用的主分析模型或 Agent 服务")
+    if category == "models":
+        workflow_profile(engine, selected, "main", "model", purpose="analysis")
 
 
 def bindings(engine, graph, settings):
@@ -334,7 +335,7 @@ def bindings(engine, graph, settings):
     return groups
 
 
-def workflow_issues(value, engine, settings):
+def workflow_issues(value, engine, settings, *, owner=None):
     debug = value.get("debug") if isinstance(value, dict) else None
     if isinstance(value, dict) and value.get("mode") == "custom":
         try:
@@ -355,7 +356,7 @@ def workflow_issues(value, engine, settings):
     else:
         graph = None
     try:
-        spec = freeze(value, engine, settings)
+        spec = freeze(value, engine, settings, owner=owner)
     except workflow_wiring.WiringError as error:
         return error.issues
     except ServiceError as error:
@@ -372,7 +373,7 @@ def workflow_issues(value, engine, settings):
     return []
 
 
-def freeze(value, engine, settings):
+def freeze(value, engine, settings, *, owner=None):
     if not isinstance(value, dict) or set(value) - {"mode", "graph", "key", "debug"}:
         graph_error("运行参数包含未登记字段")
     mode, key, debug = value.get("mode"), value.get("key"), value.get("debug")
@@ -392,6 +393,15 @@ def freeze(value, engine, settings):
         name, separator, _ = error.message.partition(" · ")
         raise workflow_wiring.WiringError([workflow_wiring.issue(error.code, error.message,
                                                                  node=name if separator else None)], error.code) from error
+    from .prediction_catalog import validate_run
+
+    for node in graph["nodes"]:
+        if node["id"] in order and node["data"]["type"] == "trained_prediction":
+            try:
+                validate_run(engine.store, owner, node["data"]["config"])
+            except ServiceError as err:
+                raise workflow_wiring.WiringError([workflow_wiring.issue(
+                    err.code, err.message, node=node["id"], field="version")], err.code) from err
     selected = bindings(engine, graph, settings) if mode == "custom" else {}
     return {"mode": mode, "key": key, "debug": debug, "version": identity(graph), "graph": graph, "order": order,
             "configuration_version": identity([settings, selected]), "bindings": selected,

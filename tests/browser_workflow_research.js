@@ -144,6 +144,20 @@
       return from.left >= 0 && to.right <= innerWidth;
     }, 'Initial canvas does not fit both ends of the graph');
     await stage('canvas');
+    window.checkResearchCanvasNarrow = async () => {
+      const runButton = await wait(() => action($('desktop-focus'), '运行流程'), 'Run action missing on narrow canvas');
+      const toolbar = runButton.getBoundingClientRect();
+      if (innerWidth !== 390 || toolbar.width <= 0 || toolbar.right > innerWidth || document.documentElement.scrollWidth > innerWidth) {
+        throw Error('Run action or canvas exceeds the narrow viewport');
+      }
+      runButton.click();
+      const runForm = await wait(() => document.querySelector('[data-workflow-run-form][open]'), 'Missing narrow run dialog');
+      const bounds = runForm.getBoundingClientRect();
+      return {fits:bounds.left >= 0 && bounds.right <= innerWidth, hasMessage:!!runForm.querySelector('[name=message]'),
+        isolated:$('report-inspector').hidden && $('analysis-pane-input').hidden && !$('desktop-focus-data')};
+    };
+    await stage('canvas-narrow');
+    document.querySelector('[data-workflow-run-form][open]').close();
     tool.click();
     await wait(() => $('desktop-node-config').textContent.includes('沪深日线'), 'Market plugin not shown in Tool settings');
     $('workflow-canvas-nav').click();

@@ -562,14 +562,6 @@ pre {
 @media (min-width: 761px) {
   #record-list .task-row { row-gap:3px; }
   #record-list .task-row > :not(.subject):not(.record-mode-line) { grid-row:span 2; }
-  #models:not([hidden]) { display:grid; grid-template-columns:minmax(230px,.85fr) minmax(300px,1.2fr); gap:14px 20px; align-items:start; }
-  #models > .section-head { grid-column:1 / -1; }
-  #model-form { margin-top:0; border:1px solid var(--rule); border-radius:var(--radius); padding:14px; }
-  #model-list .record { grid-template-columns:1fr; }
-  #model-list .record-actions { grid-column:1; grid-row:auto; justify-content:start; }
-}
-@media (min-width: 761px) and (max-width: 1020px) {
-  #models:not([hidden]) { grid-template-columns:minmax(0,1fr); }
 }
 @media (max-width: 760px) {
   #record-list .task-row { margin:6px 0; padding:10px; border:1px solid var(--rule); border-radius:var(--radius-sm); background:var(--surface); }
@@ -1794,13 +1786,6 @@ body[data-view="analysis"].inspector-visible #analysis-composer { left: calc(var
   .desktop-config-summary > div { min-width: 0; }
   .desktop-config-summary dt { color: var(--ink-3); font-size: 11px; margin-bottom: 8px; }
   .desktop-config-summary dd { margin: 0; font-size: 12px; color: var(--ink-2); line-height: 1.8; overflow-wrap: anywhere; }
-  .desktop-model-basic, .desktop-model-remote { margin-block: 18px; }
-  .desktop-model-remote > .hint { grid-column: 1 / -1; }
-  .desktop-model-advanced { padding: 14px 0; margin: 18px 0; border-block: 1px solid var(--rule) !important; }
-  .desktop-model-advanced-fields { margin-top: 20px; }
-  .desktop-model-advanced-fields > .check { grid-column: 1 / -1; }
-  .desktop-config-feedback { margin: 12px 0 16px; padding: 12px 0; border-bottom: 1px solid var(--rule) !important; }
-  .desktop-model-test-state { color: var(--ink-2); margin-top: 12px; }
   .desktop-settings-draft { padding: 16px 0 22px; border-bottom: 1px solid var(--rule-strong) !important; margin-bottom: 18px; }
   .desktop-settings-draft h3 { font-size: 14px; margin-bottom: 7px; }
   #desktop-settings-draft-values { font-size: 12px; color: var(--ink-2); line-height: 1.8; margin-top: 12px; }
@@ -1915,7 +1900,6 @@ body[data-view="analysis"].inspector-visible #analysis-composer { left: calc(var
   .workflow-file-actions button:hover, .workflow-canvas-rail button:hover { background: var(--surface-3); }
   .desktop-flow-toolbar-actions > .workflow-run-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-on); }
   .desktop-flow-toolbar-actions > .workflow-run-primary:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); color: var(--accent-on); }
-  body.desktop-focus-view .desktop-flow-toolbar > #desktop-focus-data { min-height: 28px; padding: 4px 9px; font-size: 11px; white-space: nowrap; }
   body.desktop-focus-view .desktop-flow-layout { position: absolute; inset: 0; display: block; }
   body.desktop-focus-view .desktop-flow-canvas {
     position: absolute;
@@ -2233,6 +2217,12 @@ body.workflow-chat-view .workspace-bar { display: none !important; }
 .wfchat-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .wfchat-dialog-head h2 { margin: 0; font-size: 19px; }
 .wfchat-dialog-body > .btn { margin-top: 10px; }
+.wfchat-definition-field { display: grid; grid-template-columns: 1fr minmax(92px,1fr); align-items: center; }
+.wfcat-template-dialog input { width: 100%; margin-bottom: 10px; }
+.wfcat-template-dialog .wfchat-picker { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.wfcat-template-dialog .wfchat-choice { display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.wfcat-template-dialog .wfchat-choice p { margin: 0; }
+.wfcat-template-dialog .wfchat-choice .actions { flex-wrap: wrap; margin-block-start: auto; padding-top: 4px; }
 .wfchat-definition-field { display: grid; grid-template-columns: 1fr minmax(92px,1fr); align-items: center; }
 .wfchat-report { display: block; width: 100%; height: 64dvh; border: 1px solid var(--rule); background: var(--surface); }
 .workflow-catalog { position: fixed; inset: var(--navigation-height) 0 0 var(--rail-inset); overflow: auto; background: var(--void); color: var(--ink); z-index: 3; }

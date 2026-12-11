@@ -46,11 +46,13 @@
   assert(document.querySelector('.office-stage').inert && getComputedStyle(document.querySelector('.market-wall')).display === 'none', 'Hidden hall must not remain interactive');
   checks.push('view choice persists and hidden scene has no interactive targets');
 
-  $('desktop-focus-data').focus(); $('desktop-focus-data').click();
+  assert(!$('desktop-focus-data') && $('analysis-tab-input').hidden, 'Professional canvas exposed ordinary materials');
+  await window.DesktopWorkbench.setMode('hall');
+  $('desktop-data').focus(); $('desktop-data').click();
   assert($('prediction-editor').open && document.activeElement.id === 'p-subject', 'Data entry must open and focus required fields');
   assert(document.querySelector('.inspector-head h2').textContent === '分析资料', 'Incorrect input panel title');
   $('report-close').click();
-  assert(document.activeElement.id === 'desktop-focus-data', 'Close must return focus to visible data entry');
+  assert(document.activeElement.id === 'desktop-data', 'Close must return focus to visible data entry');
   checks.push('one-click required fields, contextual title and focus return');
 
   set('conversation-message', '桌面优化验收：核对风险，保留我的问题。');

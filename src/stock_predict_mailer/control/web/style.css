@@ -2218,6 +2218,12 @@ body.workflow-chat-view .workspace-bar { display: none !important; }
 .wfchat-dialog-head h2 { margin: 0; font-size: 19px; }
 .wfchat-dialog-body > .btn { margin-top: 10px; }
 .wfchat-definition-field { display: grid; grid-template-columns: 1fr minmax(92px,1fr); align-items: center; }
+.wfcat-template-dialog input { width: 100%; margin-bottom: 10px; }
+.wfcat-template-dialog .wfchat-picker { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.wfcat-template-dialog .wfchat-choice { display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.wfcat-template-dialog .wfchat-choice p { margin: 0; }
+.wfcat-template-dialog .wfchat-choice .actions { flex-wrap: wrap; margin-block-start: auto; padding-top: 4px; }
+.wfchat-definition-field { display: grid; grid-template-columns: 1fr minmax(92px,1fr); align-items: center; }
 .wfchat-report { display: block; width: 100%; height: 64dvh; border: 1px solid var(--rule); background: var(--surface); }
 .workflow-catalog { position: fixed; inset: var(--navigation-height) 0 0 var(--rail-inset); overflow: auto; background: var(--void); color: var(--ink); z-index: 3; }
 .wfcat-main { padding: 22px var(--workspace-gutter) 48px; }

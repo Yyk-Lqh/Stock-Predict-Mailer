@@ -390,6 +390,8 @@ def main():
             server.store.save_settings(settings)
 
             async def stock_model(_pid, _prompt, _format, _settings, _budget, step, *, messages=None, **_kwargs):
+                if step == "review":
+                    return {"text": "样例公告对照研读", "reasoning_content": "", "usage": response_usage({})}
                 if step == "route":
                     decision = {"selected": "combined"}
                 elif step == "parameters":
@@ -402,10 +404,13 @@ def main():
 
             if not args.stock_stream_fixture:
                 server.engine.models.workflow_generate = stock_model
-            stock_patch = patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value={
-                "status": "ok", "symbol": "600519.SH", "source": "样例市场", "as_of": "2025-11-26",
-                "closes": [("2025-11-25", 1480.5), ("2025-11-26", 1490.0)],
-            })
+            def stock_bars(_root, symbol, _timeout, **_kwargs):
+                close = (100.0, 100.0) if symbol == "sz000001" else (1480.5, 1490.0)
+                return {"status": "ok", "symbol": f"{symbol[2:]}.{symbol[:2].upper()}",
+                        "source": "样例市场", "as_of": "2025-11-26",
+                        "closes": [("2025-11-25", close[0]), ("2025-11-26", close[1])]}
+
+            stock_patch = patch("stock_predict_mailer.control.workflow_stock.daily_bars", side_effect=stock_bars)
             stock_patch.start()
         if args.forecast_fixtures:
             seed_forecasts(server)

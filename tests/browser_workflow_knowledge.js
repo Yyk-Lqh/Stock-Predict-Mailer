@@ -57,11 +57,20 @@
     assert(/"source_version":\s*"[^"]+"/.test(runtime().textContent),'Knowledge receipt lost the source version');
     if(multi)assert(runtime().textContent.includes('未启用语义向量索引'),'Lexical downgrade warning not shown');
   };
-  async function openCitation(filename) {
+  async function openCitation(filename, visit = false) {
     const source=await wait(()=>runtime().querySelector('[aria-label="查看来源定位 '+filename+'"]'),'Citation button unavailable');
     source.click();
     await wait(()=>source.parentElement.textContent.includes('版本 ') &&
       source.parentElement.textContent.includes('Retriever sample market inventory'),'Exact source version did not open');
+    if (!visit) return;
+    const version=source.parentElement.textContent.match(/版本 ([a-f0-9]{32})/)?.[1];
+    assert(version,'Citation version ID missing');
+    click(source.parentElement,'查看文档与版本');
+    await wait(()=>location.hash.startsWith('#knowledge/document/') && location.hash.endsWith('/'+version) &&
+      !$('knowledge-detail').hidden &&
+      $('knowledge-detail').textContent.includes(version),'Citation did not open the same document version in the library');
+    assert(AnalysisMode.active()==='professional','Opening the knowledge source changed the analysis mode');
+    return {hash:location.hash, version};
   }
   window.workflowKnowledgeQA={stage:'starting'};
   (async()=>{
@@ -69,6 +78,24 @@
     document.querySelector('.site-rail [data-desktop-mode="focus"]').click();
     await wait(()=>document.querySelector('.site-rail [data-desktop-mode="focus"][aria-pressed="true"]'),'Professional mode did not open');
     if(sessionStorage.getItem(marker)){
+      const opened=JSON.parse(sessionStorage.getItem(marker));
+      if(opened.hash){
+        const details=$('knowledge-detail');
+        const matches=()=>location.hash===opened.hash && !details.hidden && details.textContent.includes(opened.version);
+        await wait(matches,'Document address did not reopen the same version after reload');
+        const wrongScope=opened.hash.replace('/local/','/private/');
+        assert(wrongScope!==opened.hash,'Expected a local-only seeded document');
+        location.hash=wrongScope;
+        await wait(()=>details.hidden && $('notice').textContent.includes('当前身份无法查看此文档'),
+          'A document opened from an inaccessible scope');
+        assert(AnalysisMode.active()==='professional','Document address changed the analysis mode');
+        history.back();
+        await wait(matches,'Back did not restore the accessible source');
+        await stage('citation-document');
+        history.back();
+        await wait(()=>location.hash==='#workflow-canvas' && runtime().textContent.includes('research-notes.txt'),
+          'Back did not restore the workflow run and source node');
+      }
       $('workflow-canvas-nav').click();
       (await wait(inDirectory,'Saved workflow missing')).click();
       const knowledge=await wait(()=>node(kind),'Knowledge node did not reopen');
@@ -215,9 +242,15 @@
       [...runtime().querySelectorAll('h4')].find(item=>item.textContent==='知识上下文')?.scrollIntoView({block:'start'});
       await stage('model-context');
     }
-    document.querySelector('[data-workflow-surface=edit]').click();
-    $('workflow-canvas-nav').click();
-    sessionStorage.setItem(marker,'1');
+    let link={};
+    if(multi){
+      card(knowledge).click();
+      link=await openCitation('research-notes.txt',true);
+    }else{
+      document.querySelector('[data-workflow-surface=edit]').click();
+      $('workflow-canvas-nav').click();
+    }
+    sessionStorage.setItem(marker,JSON.stringify(link));
     window.workflowKnowledgeQA={stage:'reload'};
   })().catch(error=>{window.workflowKnowledgeQA={stage:'failed',message:error.message,stack:error.stack,
     status:$('desktop-workflow-message')?.textContent,inspector:config()?.innerText.slice(0,850),runtime:runtime()?.innerText.slice(0,650)};});

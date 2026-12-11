@@ -125,6 +125,18 @@
     assert(panel().querySelector('form h4').textContent==='模型','Model section is not at the top');
     assert(panel().textContent.includes('暂无启用的模型'),'Empty workspace did not explain model setup');
 
+    set(field('messages'),'模型配置往返草稿');
+    click(panel(),'管理模型');
+    await wait(()=>location.hash==='#settings/models' && $('models').checkVisibility(),'Model shortcut did not open a shareable section');
+    $('settings-nav').querySelector('[data-panel=roles]').click();
+    assert(location.hash==='#settings/roles' && $('role-settings').checkVisibility(),'Role settings did not get a stable address');
+    history.back();
+    await wait(()=>location.hash==='#settings/models' && $('models').checkVisibility(),'Back did not restore model services');
+    history.back();
+    await wait(()=>location.hash==='#workflow-canvas' && field('messages')?.value==='模型配置往返草稿',
+      'Returning from settings lost the node draft');
+    assert(AnalysisMode.active()==='professional','Managing the workflow model changed the analysis mode');
+
     const a=await api('models','POST',{name:'浏览器模型 A',model:'mock-a',provider:'mock',supported_parameters:['max_tokens']});
     const b=await api('models','POST',{name:'浏览器模型 B',model:'mock-b',provider:'mock',
       supported_parameters:['temperature','top_p','max_tokens','response_format']});

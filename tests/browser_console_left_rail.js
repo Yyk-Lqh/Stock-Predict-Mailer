@@ -87,11 +87,11 @@
       memoryTab.click();
       await wait(onMemory, 'Memory did not open within settings');
       history.back();
-      await wait(() => location.hash === '#settings' && visible(byId('models')) && !visible(byId('memory')), 'Back did not restore the model settings');
+      await wait(() => location.hash === '#settings/models' && visible(byId('models')) && !visible(byId('memory')), 'Back did not restore the model settings');
       history.forward();
       await wait(onMemory, 'Forward did not restore memory within settings');
       history.back();
-      await wait(() => location.hash === '#settings' && visible(byId('models')), 'Settings did not restore before leaving');
+      await wait(() => location.hash === '#settings/models' && visible(byId('models')), 'Settings did not restore before leaving');
       const previous = byId('conversation-id').value;
       byId('new-analysis').click();
       await wait(() => byId('conversation-id').value && byId('conversation-id').value !== previous && current(page('analysis')), 'New analysis did not open a fresh conversation and workbench');

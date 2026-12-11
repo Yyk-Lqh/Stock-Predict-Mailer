@@ -91,7 +91,7 @@
     await wait(()=>location.hash==='#tools'&&document.body.dataset.view==='tools','tool settings shortcut');
     assert(document.querySelector('[data-tools-tab="' + link.dataset.toolsSection + '"]').getAttribute('aria-selected')==='true','Shortcut did not select the requested tool directory tab');
     history.back();
-    await wait(()=>location.hash==='#settings','return from tools');
+    await wait(()=>location.hash==='#settings/roles','return from tools');
     checks.push('Settings opens the tool center and the browser can return to settings');
 
     document.querySelector('[data-panel="models"]').click();editModel(profiles.find(p=>p.id===id));set('model-provider','openai_compatible','change');

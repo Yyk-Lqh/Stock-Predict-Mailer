@@ -81,6 +81,7 @@ GROUPS = {
         Scenario("mode-isolation", "browser_mode_isolation.js", 18768, "modeIsolation", signal="state"),
     ),
     "templates": (
+        Scenario("default-templates", "default_templates", 20196, "workflowTemplateQA", options=STOCK, query="#workflow-catalog"),
         Scenario("stock-research", "research", 20188, "researchWorkflowQA", options=STOCK),
         Scenario("stock-qa", "stock", 20188, "stockWorkflowQA", options=STOCK),
         Scenario("stock-stream", "stock", 20192, "stockWorkflowQA", options=("--stock-stream-fixture",), query="?stock-stream#analysis"),
@@ -345,6 +346,34 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     if browser("js", "document.documentElement.scrollWidth <= innerWidth") != "true":
                         raise RuntimeError("The model directory exceeds the narrow viewport")
                     browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "template-picker":
+                    browser("screenshot", str(folder / "template-picker.png"))
+                    browser("viewport", "390x844")
+                    fits = browser("js", """(() => {
+                        const box = document.querySelector('dialog[aria-label="默认流程模板"][open]').getBoundingClientRect();
+                        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+                    })()""")
+                    if fits.strip() != "true":
+                        raise RuntimeError("The workflow template picker exceeds the narrow viewport")
+                    browser("press", "Tab")
+                    focused = browser("js", "Boolean(document.activeElement.closest('[data-template]'))")
+                    if focused.strip() != "true":
+                        raise RuntimeError("Keyboard focus did not move from search to a template action")
+                    browser("press", "Shift+Tab")
+                    browser("screenshot", str(folder / "template-picker-narrow.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "template-run-input":
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "390x844")
+                    fits = browser("js", """(() => {
+                        const field = document.getElementById('workflow-chat-input-symbol').getBoundingClientRect();
+                        return field.width > 0 && field.left >= 0 && field.right <= innerWidth &&
+                            field.top >= 0 && field.bottom <= innerHeight;
+                    })()""")
+                    if fits.strip() != "true":
+                        raise RuntimeError("The required ticker field is outside the narrow viewport")
+                    browser("screenshot", str(folder / "template-run-input-narrow.png"))
                     browser("viewport", "1600x1000")
                 elif stage == "canvas-narrow":
                     browser("viewport", "390x844")

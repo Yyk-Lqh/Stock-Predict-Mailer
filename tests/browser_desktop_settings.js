@@ -13,7 +13,14 @@
     $('account-settings').click();
     await wait(()=>!document.querySelector('[data-view-pane="settings"]').hidden,'settings view');
     const defaultBefore=settings.default_model_id,modelsBefore=profiles.length;
-    $('model-new').click();set('model-name',prefix);set('model-provider','mock','change');set('model-url','not-an-endpoint');
+    $('model-new').click();
+    assert(document.activeElement === $('model-name'), 'Add should focus the first field');
+    set('settings-search','搜索模型');
+    assert(!document.querySelector('[data-setting-field="model-search"]'),'Catalog search should not appear as a configurable field');
+    set('settings-search','模型能力');
+    document.querySelector('[data-setting-field="model-workflow-capabilities"]').click();
+    assert(document.activeElement === $('model-provider') && !$('settings-search-location').hidden,'Mock capability search should locate the provider selector');
+    set('model-name',prefix);set('model-provider','mock','change');set('model-url','not-an-endpoint');
     set('model-params','[invalid');$('model-form').requestSubmit();
     assert($('model-params').closest('details').open&&document.activeElement===$('model-params'),'Invalid JSON must reveal advanced field');
     assert(profiles.length===modelsBefore&&$('model-params').value==='[invalid','Validation lost input or saved');
@@ -31,7 +38,26 @@
     assert(profiles.length===modelsBefore+1,'Repeated save created a duplicate');
     checks.push('Mock saves without remote fields; invalid JSON retains input; pending and repeated saves cannot create duplicate models');
 
-    const modelRecord=()=>record(prefix+'-更新');click(modelRecord(),'测试连接');
+    const modelRecord=()=>record(prefix+'-更新');
+    set('model-search', prefix);
+    assert(!modelRecord().hidden && [...$('model-list').children].filter(card => !card.hidden).length === 1,'Search should match the saved configuration');
+    set('model-filter','disabled','change');
+    assert(modelRecord().hidden && $('model-list-feedback').textContent.includes('没有匹配'),'Status filter should report no matches');
+    $('model-filter-clear').click();
+    assert(!modelRecord().hidden && document.activeElement === $('model-search'),'Clearing filters should return focus to search');
+    click(modelRecord(),'编辑');
+    assert(document.activeElement === $('model-name') && modelRecord().querySelector('[aria-current="true"]'),'Edit should focus the form and mark its model');
+    assert($('model-overview-total').textContent === String(profiles.length),'Model overview count is stale');
+    checks.push('Model search, enablement filter, clear and edit focus agree with the saved catalog');
+    window.fetch = (url, options) => String(url) === '/api/models'
+      ? Promise.reject(Error('Synthetic catalog error')) : realFetch(url, options);
+    await refresh().catch(() => {});
+    window.fetch = realFetch;
+    assert(!$('model-list-retry').hidden && !modelRecord().hidden,'Failed load should retain previously loaded cards');
+    $('model-list-retry').click();
+    await wait(() => $('model-list-retry').hidden && document.activeElement === $('model-search'),'Retry and restore search focus');
+    checks.push('Failed model catalog refresh keeps saved results and retry restores the catalog');
+    click(modelRecord(),'测试连接');
     await wait(()=>modelRecord()?.textContent.includes('本页测试通过'),'actual Mock test');
     assert(settings.default_model_id===defaultBefore,'Testing changed default model');
     click(modelRecord(),'设为默认');await wait(()=>settings.default_model_id===id,'explicit default');
@@ -63,7 +89,7 @@
     const link=$('settings-nav').querySelector('[data-console-link="tools"]');
     link.click();
     await wait(()=>location.hash==='#tools'&&document.body.dataset.view==='tools','tool settings shortcut');
-    assert(document.querySelector('[data-tools-tab="plugin"]').getAttribute('aria-selected')==='true','Shortcut did not select plugins');
+    assert(document.querySelector('[data-tools-tab="' + link.dataset.toolsSection + '"]').getAttribute('aria-selected')==='true','Shortcut did not select the requested tool directory tab');
     history.back();
     await wait(()=>location.hash==='#settings','return from tools');
     checks.push('Settings opens the tool center and the browser can return to settings');

@@ -1277,7 +1277,7 @@ window.SettingsNavigation = (() => {
     for (const panel of panels) {
       for (const field of panel.querySelectorAll('input:not([type="hidden"]), select, textarea')) {
         const wrapper = field.labels?.[0] || field.closest('label');
-        if (!wrapper) continue;
+        if (!wrapper || field.closest('.model-library-filters')) continue;
         const role = field.closest('.role-row')?.querySelector('h3').textContent;
         if (field.id === 'role-main-endpoint_id' || (field.id.endsWith('-tools') && field.disabled)) continue;
         const label = field.getAttribute('aria-label') || wrapper.querySelector(':scope > span')?.textContent || wrapper.textContent;
@@ -1315,7 +1315,7 @@ window.SettingsNavigation = (() => {
       if (transport) {
         target = $('mail-transport');
         message = `在投递方式中选择 ${transport === 'smtp' ? 'SMTP' : 'MCP 邮件工具'} 后可设置「${entry.title}」。`;
-      } else if (field.closest('.desktop-model-remote')) {
+      } else if (field.closest('.desktop-model-remote') || field.id === 'model-workflow-capabilities') {
         target = $('model-provider');
         message = `选择 OpenAI 兼容 API 服务后可设置「${entry.title}」。`;
       } else if (field.closest('.role-row')) {
@@ -15860,10 +15860,10 @@ window.DesktopLibrary = (() => {
 /* Configuration guidance and effective values over the existing settings form. */
 window.DesktopSettings = (() => {
   const tests = new Map();
+  const testing = new Set();
   const pending = new Set();
   const make = (tag, value, cls) => { const node=document.createElement(tag); if(value!=null)node.textContent=value; if(cls)node.className=cls; return node; };
   const status = (id,message,error=false) => { $(id).textContent=message; $(id).classList.toggle('error-text',error); };
-  const feedback = (id,parent) => { const node=make('p',null,'hint desktop-config-feedback'); node.id=id; node.setAttribute('role','status'); parent.prepend(node); return node; };
   const label = id => $(id).closest('label');
   const signature = p => p.config_revision || JSON.stringify(p);
   const overview=make('section',null,'desktop-settings-overview'); overview.setAttribute('aria-label','已保存配置');
@@ -15872,17 +15872,12 @@ window.DesktopSettings = (() => {
   for(const [id,title] of [['model','默认模型'],['mail','邮件通道']]) { const row=make('div'); row.append(make('dt',title)); const value=make('dd'); value.id='desktop-saved-'+id; row.append(value); summary.append(row); }
   overview.append(summary); $('settings').prepend(overview);
 
-  const form=$('model-form'), basic=make('div',null,'grid-3 desktop-model-basic'), remote=make('div',null,'grid-2 desktop-model-remote');
-  const advanced=make('details',null,'input-editor desktop-model-advanced'); advanced.append(make('summary','高级参数 · 超时、温度与生成设置'));
-  const advancedGrid=make('div',null,'grid-2 desktop-model-advanced-fields'); advanced.append(advancedGrid);
-  const prior=[...form.children];
-  for(const id of ['model-name','model-provider','model-model']) basic.append(label(id));
-  for(const id of ['model-url','model-key','model-price-in','model-priority-in']) remote.append(label(id));
-  for(const id of ['model-timeout','model-retries','model-temperature','model-temp-min','model-temp-max','model-supported','model-effort-map','model-params']) advancedGrid.append(label(id));
-  const submit=form.querySelector('.submit-bar'); submit.before(basic,remote,advanced);
-  for(const node of prior) if(node.tagName==='DIV' && !node.classList.contains('section-head') && !node.classList.contains('submit-bar') && !node.querySelector('input,select,textarea,button')) node.hidden=true;
-  const modelInfo=feedback('desktop-model-feedback',form);
-  const remoteHint=make('p','测试真实服务会发起推理请求并可能计费。密钥留空保留已保存值；保存不会自动测试。','hint'); remote.append(remoteHint);
+  const form = $('model-form');
+  const remote = form.querySelector('.desktop-model-remote');
+  const advanced = form.querySelector('.desktop-model-advanced');
+  const modelSearch = $('model-search');
+  const modelFilter = $('model-filter');
+  const modelCards = () => $('model-list').querySelectorAll('[data-model-id]');
   const priorityInputs=[$('model-priority-in'),$('model-priority-out')];
 
   function reveal(field,message) {
@@ -15910,30 +15905,132 @@ window.DesktopSettings = (() => {
     catch(error) { event.preventDefault();event.stopImmediatePropagation();reveal(error.field,error.message); }
   },true);
   form.addEventListener('invalid',event=>reveal(event.target,'请修正标记字段后保存。'),true);
-  form.addEventListener('input',event=>{event.target.removeAttribute('aria-invalid');status('desktop-model-feedback','表单有未保存的修改。');});
+  form.addEventListener('input', event => {
+    event.target.removeAttribute('aria-invalid');
+    status('desktop-model-feedback', '表单有未保存的修改。');
+  });
   $('model-provider').addEventListener('change',modelFields);
   function modelFields() {
-    const mock=$('model-provider').value==='mock'; remote.hidden=mock;
-    for(const id of ['model-url','model-key','model-price-in','model-price-out'])$(id).disabled=mock;
-    $('model-price-in').required=$('model-price-out').required=!mock;
-    const priorityUnavailable=mock||!window.ComposerControls.prioritySupported();
-    label('model-priority-in').hidden=priorityUnavailable;
-    for(const field of priorityInputs)field.disabled=priorityUnavailable;
-    const saved=profiles.find(profile=>profile.id===$('model-id').value);
-    $('model-key').placeholder=saved?.has_secret?'已配置，留空保留，输入可替换':'尚未配置';
-    status('desktop-model-feedback',mock?'Mock 离线模拟，无需远程地址、密钥或报价。保存后仍需单独设为默认。':'填写远程连接与手动报价；保存后可按需测试，再设为默认。');
+    const mock = $('model-provider').value === 'mock';
+    remote.hidden = mock;
+    for (const id of ['model-url', 'model-key', 'model-price-in', 'model-price-out', 'model-workflow-capabilities']) {
+      $(id).disabled = mock;
+    }
+    label('model-workflow-capabilities').hidden = mock;
+    $('model-price-in').required = $('model-price-out').required = !mock;
+    const priorityUnavailable = mock || !window.ComposerControls.prioritySupported();
+    $('model-priority-note').hidden = priorityUnavailable;
+    for (const field of priorityInputs) {
+      field.disabled = label(field.id).hidden = priorityUnavailable;
+    }
+    const saved = profiles.find(profile => profile.id === $('model-id').value);
+    $('model-key').placeholder = saved?.has_secret ? '已配置，留空保留' : '尚未配置';
   }
-  function paintTests() {
-    for(const [index,node] of [...$('model-list').querySelectorAll('.record')].entries()) {
-      node.querySelector('.desktop-model-test-state')?.remove();
-      const profile=profiles[index]; if(!profile)continue;
-      const cached=tests.get(profile.id), valid=cached?.signature===signature(profile);
-      node.append(make('p',valid?`${cached.error?'本页测试失败':'本页测试通过'} · ${cached.at} · ${cached.message}`:'本页尚未测试当前配置。','hint desktop-model-test-state'));
+
+  function markEditing() {
+    for (const card of modelCards()) {
+      const active = card.dataset.modelId === $('model-id').value;
+      card.toggleAttribute('data-editing', active);
+      card.querySelector('[data-model-edit]').setAttribute('aria-current', String(active));
     }
   }
+
+  function openModelEditor(profile, focus) {
+    advanced.open = false;
+    const name = $('model-editor-name');
+    name.textContent = profile?.name || '';
+    name.hidden = !profile;
+    for (const field of form.querySelectorAll('[aria-invalid]')) field.removeAttribute('aria-invalid');
+    modelFields();
+    markEditing();
+    status('desktop-model-feedback', profile ? '' : '保存后可在列表中测试连接或设为默认模型。');
+    if (focus) {
+      form.scrollIntoView({block: 'nearest'});
+      $('model-name').focus({preventScroll: true});
+    }
+  }
+
+  function modelListState() {
+    const query = modelSearch.value.trim().toLowerCase(), filter = modelFilter.value;
+    let count = 0;
+    for (const card of modelCards()) {
+      card.hidden = !card.dataset.search.includes(query) || filter !== 'all' && (filter === 'enabled') !== (card.dataset.enabled === 'true');
+      if (!card.hidden) count++;
+    }
+    $('model-list-retry').hidden = consoleConfigState !== 'failed';
+    $('model-filter-clear').hidden = !query && filter === 'all';
+    let message;
+    if (consoleConfigState === 'loading') message = '正在读取模型…';
+    else if (consoleConfigState === 'failed') message = profiles.length ? '读取失败，正在显示上次加载的模型。' : '读取失败，请重试。';
+    else if (!profiles.length) message = '尚未配置模型。可先添加 Mock 进行离线测试。';
+    else message = count ? '显示 ' + count + ' 个模型' : '没有匹配的模型。';
+    status('model-list-feedback', message, consoleConfigState === 'failed');
+  }
+  modelSearch.addEventListener('input', modelListState);
+  modelFilter.addEventListener('change', modelListState);
+  $('model-filter-clear').onclick = () => {
+    modelSearch.value = '';
+    modelFilter.value = 'all';
+    modelListState();
+    modelSearch.focus();
+  };
+  $('model-list-retry').onclick = async () => {
+    await globalThis.refreshConsole().catch(() => {});
+    const target = consoleConfigState === 'ready' ? modelSearch : $('model-list-retry');
+    target.focus();
+  };
+  $('model-back').onclick = () => $('model-library-heading').focus();
+
+  function paintTests() {
+    const models = new Map(profiles.map(profile => [profile.id, profile]));
+    for (const card of modelCards()) {
+      const profile = models.get(card.dataset.modelId);
+      if (!profile) continue;
+      const busy = testing.has(profile.id);
+      const cached = tests.get(profile.id);
+      const valid = cached?.signature === signature(profile);
+      const receipt = card.querySelector('.desktop-model-test-state');
+      card.querySelector('[data-model-test]').disabled = busy;
+      receipt.dataset.state = busy ? 'testing' : valid ? (cached.error ? 'failed' : 'passed') : 'unverified';
+      receipt.textContent = busy ? '正在测试连接…' : valid
+        ? (cached.error ? '本页测试失败' : '本页测试通过') + ' · ' + cached.at + ' · ' + cached.message
+        : '本页尚未测试当前配置。';
+    }
+  }
+
+  async function testModel(profile) {
+    if (testing.has(profile.id)) return;
+    testing.add(profile.id);
+    paintTests();
+    try {
+      const value = await api('models/' + profile.id + '/test', 'POST', {config_revision: profile.config_revision});
+      if (value.config_revision == null || value.config_revision === profile.config_revision) {
+        tests.set(profile.id, {signature: signature(profile), message: value.message || '测试完成', at: fmt(new Date())});
+      }
+      notice(value.message);
+    } catch (error) {
+      tests.set(profile.id, {signature: signature(profile), error: true, message: error.message, at: fmt(new Date())});
+      throw error;
+    } finally {
+      testing.delete(profile.id);
+      paintTests();
+    }
+  }
+
+  function refreshModels() {
+    const active = profiles.find(profile => profile.id === settings?.default_model_id);
+    $('model-overview-default').textContent = active ? active.name + (active.enabled ? '' : ' · 已停用') : '未选择默认模型';
+    $('model-overview-total').textContent = profiles.length;
+    $('model-overview-enabled').textContent = profiles.filter(profile => profile.enabled).length;
+    markEditing();
+    modelListState();
+    paintTests();
+  }
+
   function modelSaved(profile) {
-    tests.delete(profile.id); editModel(profile,true); advanced.open=false;
-    status('desktop-model-feedback','模型已保存；继续保存会更新同一配置。测试与设为默认可在模型列表单独操作。');
+    tests.delete(profile.id);
+    editModel(profile, true);
+    status('desktop-model-feedback', '模型已保存。可在列表中测试连接或设为默认。');
   }
 
   const edits=make('p',null,'hint'); edits.id='desktop-settings-edits'; edits.setAttribute('role','status');
@@ -15986,7 +16083,7 @@ window.DesktopSettings = (() => {
     const model=profiles.find(p=>p.id===settings.default_model_id);
     $('desktop-saved-model').textContent=model?`${model.name} · ${model.enabled?'已启用':'已停用'}${model.provider==='mock'?' · 离线模拟':''}`:'尚未选择默认模型';
     $('desktop-saved-mail').textContent=`${{file:'本地文件模拟，不代表邮箱收到',smtp:'SMTP，尚需按投递回执核对',mcp:'MCP 邮件工具，仍须逐轮授权'}[settings.mail.transport]} · ${settings.mail.recipient_allowlist.length} 个清单地址`;
-    paintTests(); preview();
+    preview();
   }
 
   function saveState(kind,active) {
@@ -15994,8 +16091,9 @@ window.DesktopSettings = (() => {
     editor.querySelector('button[type="submit"]').disabled=active;$(kind+'-new').disabled=active;
     if(active)pending.add(kind);else pending.delete(kind);
   }
-  modelFields();refresh();
-  return {refresh,modelFields,modelSaved,mockMode:()=>$('model-provider').value==='mock',modelError:message=>status('desktop-model-feedback','保存失败：'+message+'。当前输入已保留。',true),
+  openModelEditor(null, false);
+  refresh();
+  return {refresh,modelFields,openModelEditor,modelListState,refreshModels,testModel,modelSaved,mockMode:()=>$('model-provider').value==='mock',modelError:message=>status('desktop-model-feedback','保存失败：'+message+'。当前输入已保留。',true),
     fillPriorityPricing(value){
       priorityInputs[0].value=value?.input_usd_per_million??'';
       priorityInputs[1].value=value?.output_usd_per_million??'';
@@ -16004,10 +16102,6 @@ window.DesktopSettings = (() => {
       if(!window.ComposerControls.prioritySupported())return {};
       const [input,output]=priorityInputs;
       return {priority_pricing:input.disabled||input.value===''?null:{input_usd_per_million:Number(input.value),output_usd_per_million:Number(output.value)}};
-    },
-    modelTest(profile,value,error) {
-      if(value?.config_revision!=null&&value.config_revision!==profile.config_revision)return;
-      tests.set(profile.id,{signature:signature(profile),error:Boolean(error),message:error||value?.message||'测试完成',at:fmt(new Date())});paintTests();
     },
     settingsIssue(field,message){
       if(!field){status('settings-receipt',message,true);return;}

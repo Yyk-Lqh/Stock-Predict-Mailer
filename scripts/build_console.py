@@ -14,7 +14,7 @@ MODULES = (*MODULES[:records], "records-activity", *MODULES[records:], "personal
 # The analysis inspector adapts prediction and fact fields to the panel width.
 # Knowledge recall includes cited answers, index readiness and external Embedding setup.
 BUDGETS = {"memory.js": 3_252_000, "app.js": 109_500, "style.css": 332_000,
-           "experts.css": 3_600, "modules/tools-center.js": 49_500, "tools.css": 3_200, "modules/knowledge-import.js": 45_000, "knowledge-company-preview.mjs": 6_000}
+           "experts.css": 3_600, "models.css": 5_800, "modules/tools-center.js": 49_500, "tools.css": 3_200, "modules/knowledge-import.js": 45_000, "knowledge-company-preview.mjs": 6_000}
 
 
 def webp_data(name):

@@ -55,7 +55,7 @@ class WorkflowChatTests(unittest.TestCase):
         with patch.object(self.server.store, "settings", wraps=self.server.store.settings) as settings:
             response = self.client.get(BASE, headers=MODE)
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(len(response.json()["items"]), 8)
+        self.assertEqual(sum(flow["name"].startswith("目录测试 ") for flow in response.json()["items"]), 5)
         self.assertEqual(settings.call_count, 1)
 
     def test_standalone_professional_run_binds_supplied_owner(self):

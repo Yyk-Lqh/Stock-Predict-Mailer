@@ -6,7 +6,7 @@ from datetime import datetime
 
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
-from . import workflow_entry, workflow_research, workflow_stock
+from . import workflow_entry, workflow_research, workflow_stock, workflow_templates
 from .execution import PRESETS
 from .images import IMAGE_LIMIT, IMAGE_TYPES, image_value
 from .memory import LOCAL_KNOWLEDGE_OWNER
@@ -35,6 +35,7 @@ IDENT = re.compile(r"[A-Za-z0-9_-]{1,64}")
 BUILTIN_DEFINITIONS = {
     workflow_stock.FLOW_ID: workflow_stock.definition,
     workflow_research.FLOW_ID: workflow_research.definition,
+    **workflow_templates.DEFINITIONS,
 }
 
 

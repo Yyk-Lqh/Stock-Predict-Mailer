@@ -36,7 +36,7 @@ class ResearchWorkflowTests(unittest.TestCase):
         catalog = self.client.get(BASE, headers=MODE).json()["items"]
         self.flow = next(flow for flow in catalog if flow["id"] == FLOW_ID)
         self.assertTrue(self.flow["builtin"] and self.flow["runnable"], self.flow.get("issues"))
-        self.assertEqual({"system", "stock-qa", FLOW_ID}, {flow["id"] for flow in catalog})
+        self.assertLessEqual({"system", "stock-qa", FLOW_ID}, {flow["id"] for flow in catalog})
 
     def actions(self, *values):
         self.provider.actions = [value if isinstance(value, str) else json.dumps(value) for value in values]
@@ -51,6 +51,34 @@ class ResearchWorkflowTests(unittest.TestCase):
             "node": node, "request_id": waiting["request_id"], "action": action, "values": values or {},
         })
         self.assertEqual(response.status_code, status, response.text)
+
+    def run_default_template(self, flow_id, message="", **parameters):
+        catalog = self.client.get(BASE, headers=MODE).json()["items"]
+        flow = next(item for item in catalog if item["id"] == flow_id)
+        self.assertTrue(flow["builtin"] and flow["runnable"], flow.get("reason"))
+        return self.submit(flow, {"revision": flow["revision"], "key": uuid.uuid4().hex,
+                                  "message": message, "parameters": parameters})
+
+    @staticmethod
+    def reply(task):
+        return task["artifacts"][0]["parts"][0]["data"]["workflow_replies"][0]["value"]
+
+    def test_market_snapshot_uses_confirmed_code_and_handles_missing_data(self):
+        flow_id = "stock-market-snapshot"
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=BARS) as market:
+            task = self.terminal(self.run_default_template(flow_id, symbol="600519.SH", chart=True))
+            self.assertIn("样例市场 · 截至 2025-11-26", self.reply(task))
+            self.assertIn("1490.0 元", self.reply(task))
+            self.assertTrue(any(event["kind"] == "chart" for event in self.events(task)))
+            bad = self.terminal(self.run_default_template(flow_id, symbol="无交易所", chart=False))
+            self.assertIn("请提供有效的沪深股票代码", self.reply(bad))
+            market.assert_called_once()
+            self.assertEqual(market.call_args.args[1], "sh600519")
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars",
+                   return_value={"status": "unavailable", "reason": "来源未返回日线"}):
+            missing = self.terminal(self.run_default_template(flow_id, symbol="600519.SH"))
+        self.assertIn("来源未返回日线", self.reply(missing))
+        self.assertFalse(self.provider.requests)
 
     def test_full_research_resumes_merges_evidence_and_replays_chart(self):
         owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])

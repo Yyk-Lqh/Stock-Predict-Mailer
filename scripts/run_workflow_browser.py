@@ -346,6 +346,13 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("The model directory exceeds the narrow viewport")
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("viewport", "1600x1000")
+                elif stage == "canvas-narrow":
+                    browser("viewport", "390x844")
+                    narrow = read_object(browser("js", "window.checkResearchCanvasNarrow().then(JSON.stringify)"))
+                    if not all(narrow.get(check) is True for check in ("fits", "hasMessage", "isolated")):
+                        raise RuntimeError(f"Narrow canvas checks failed: {narrow}")
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "1600x1000")
                 elif stage == "finance-source-narrow":
                     browser("viewport", "390x844")
                     fitted = browser("js", "document.querySelector('.tools-dialog-finance-source').getBoundingClientRect().width < innerWidth")

@@ -80,6 +80,21 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertIn("来源未返回日线", self.reply(missing))
         self.assertFalse(self.provider.requests)
 
+    def test_filing_review_passes_selected_document_and_consumes_model_answer(self):
+        owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])
+        kb = self.server.engine.knowledge
+        kb.profile(owner, {**kb.profile(owner), "retrieval": "lexical"})
+        file = kb.upload(owner, "synthetic-filing.txt", b"Fixture ledger: cash flow 120, opening inventory 34.",
+                         {"document_date": "2025-11-25", "available_date": "2025-11-26"})
+        self.assertEqual(kb.process_one()["status"], "ready")
+        self.actions("本期经营现金流 120。")
+        task = self.terminal(self.run_default_template("stock-filing-review", "核对经营现金流", filing=file["id"]))
+        self.assertEqual(self.reply(task), "本期经营现金流 120。")
+        self.assertEqual(len(self.provider.requests), 1)
+        prompt = self.provider.requests[0]["messages"][-1]["content"]
+        for token in ("核对经营现金流", "synthetic-filing.txt", "cash flow 120"):
+            self.assertIn(token, prompt)
+
     def test_full_research_resumes_merges_evidence_and_replays_chart(self):
         owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])
         kb = self.server.engine.knowledge

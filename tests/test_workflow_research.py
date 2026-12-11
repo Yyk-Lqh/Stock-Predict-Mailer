@@ -113,11 +113,55 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertEqual(kb.process_one()["status"], "ready")
         self.actions("本期经营现金流 120。")
         task = self.terminal(self.run_default_template("stock-filing-review", "核对经营现金流", filing=file["id"]))
-        self.assertEqual(self.reply(task), "本期经营现金流 120。")
+        self.assertIn("本期经营现金流 120。", self.reply(task))
+        self.assertIn("[A] synthetic-filing.txt", self.reply(task))
+        self.assertNotIn("comparison", self.result(task))
+        self.assertEqual(self.result(task)["primary"]["id"], file["id"])
         self.assertEqual(len(self.provider.requests), 1)
         prompt = self.provider.requests[0]["messages"][-1]["content"]
         for token in ("核对经营现金流", "synthetic-filing.txt", "cash flow 120"):
             self.assertIn(token, prompt)
+
+    def test_filing_review_compares_two_versions_and_bounds_model_input(self):
+        owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])
+        kb = self.server.engine.knowledge
+        kb.profile(owner, {**kb.profile(owner), "retrieval": "lexical"})
+        first = kb.upload(owner, "current.txt", ("CURRENT 120. " + "本期" * 425 + " OMITTED_MIDDLE " +
+                                                 "数据" * 425 + " TAIL_MARKER").encode(), {})
+        prior = kb.upload(owner, "prior.txt", b"Prior period comparable cash flow 100.", {})
+        self.assertEqual(kb.process_one()["status"], "ready")
+        self.assertEqual(kb.process_one()["status"], "ready")
+        self.actions("本期 [A] 120，对照 [B] 100。")
+        task = self.terminal(self.run_default_template("stock-filing-review", "核对两期现金流",
+                                                       filing=first["id"], comparison=prior["id"], focus="逐项核对原文"))
+        self.assertEqual(len(self.provider.requests), 1)
+        prompt = self.provider.requests[0]["messages"][-1]["content"]
+        for token in ("[A] current.txt", "[B] prior.txt", "CURRENT 120", "TAIL_MARKER",
+                      "Prior period comparable cash flow 100", "逐项核对原文", "片段之间有省略"):
+            self.assertIn(token, prompt)
+        self.assertNotIn("OMITTED_MIDDLE", prompt)
+        receipt = self.result(task)
+        self.assertEqual(receipt["primary"]["id"], first["id"])
+        self.assertEqual(receipt["comparison"]["id"], prior["id"])
+        self.assertEqual(receipt["primary"]["hash"], kb.document(owner, first["id"])["hash"])
+        self.assertIn("实际研读材料\n[A] current.txt\n[B] prior.txt", self.reply(task))
+
+    def test_filing_review_with_no_text_skips_model(self):
+        owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])
+        kb = self.server.engine.knowledge
+        kb.profile(owner, {**kb.profile(owner), "retrieval": "lexical"})
+        file = kb.upload(owner, "filing.txt", b"The resolved document will have no visible text.", {})
+        self.assertEqual(kb.process_one()["status"], "ready")
+        read = kb.document
+
+        def without_text(owner, ref, detail=False):
+            document = read(owner, ref, detail)
+            return {**document, "chunks": []} if detail else document
+
+        with patch.object(kb, "document", side_effect=without_text):
+            task = self.terminal(self.run_default_template("stock-filing-review", filing=file["id"]))
+        self.assertIn("没有可研读的文本", self.reply(task))
+        self.assertFalse(self.provider.requests)
 
     def test_research_approval_waits_and_reject_does_not_deliver_draft(self):
         flow_id = "stock-research-approval"

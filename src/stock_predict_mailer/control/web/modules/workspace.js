@@ -34,10 +34,12 @@ window.Workbench = (() => {
   function restoreUI(ui) {
     if (!ui) return;
     details().forEach((item, index) => { item.open = Boolean(ui.details?.[index]); });
-    if (ui.panel) window.AnalysisInput?.open(ui.panel, false);
-    inspector(Boolean(ui.report));
-    document.body.classList.toggle('report-dismissed', Boolean(ui.dismissed) || !ui.report);
-    expandReport(Boolean(ui.expanded));
+    const permitted = !ui.panel || window.AnalysisInput?.availableTabs().includes(ui.panel);
+    const report = Boolean(ui.report && permitted);
+    if (ui.panel) window.AnalysisInput?.open(permitted ? ui.panel : 'progress', false);
+    inspector(report);
+    document.body.classList.toggle('report-dismissed', Boolean(ui.dismissed) || !report);
+    expandReport(Boolean(ui.expanded && permitted));
     window.DesktopWorkbench?.historyOpen(Boolean(ui.history));
   }
   function inspector(open) {
@@ -459,6 +461,7 @@ window.Workbench = (() => {
     window.DesktopPoll?.stop();
     clearTimeout(noticeTimer); $('notice').hidden = true;
     AnalysisMode.activate(mode);
+    window.AnalysisInput?.modeChanged();
     pendingReceipt = null;
     window.PonyMarketFeed?.view();
     window.DesktopRecords?.identityChanged();

@@ -94,7 +94,19 @@ window.AnalysisInput = (() => {
     window.ComposerControls?.update();
     autoSize();
   }
+  function availableTabs() {
+    return Object.keys(panes).filter(id => id !== 'input' || AnalysisMode.active() === 'standard');
+  }
+  function modeChanged() {
+    const allowsInput = availableTabs().includes('input');
+    data.hidden = $('analysis-tab-input').hidden = !allowsInput;
+    if (!allowsInput && mode === 'input') {
+      open('progress', false);
+      window.Workbench.inspector(false);
+    }
+  }
   function open(id = 'input', show = true) {
+    if (!availableTabs().includes(id)) return;
     mode = id;
     for (const [name, pane] of Object.entries(panes)) {
       pane.hidden = name !== id;
@@ -129,7 +141,10 @@ window.AnalysisInput = (() => {
   });
   tabs.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-    event.preventDefault(); const names = Object.keys(panes); open(names[(names.indexOf(mode) + (event.key === 'ArrowRight' ? 1 : 2)) % 3]); $('analysis-tab-' + mode).focus();
+    event.preventDefault();
+    const names = availableTabs(), step = event.key === 'ArrowRight' ? 1 : -1;
+    open(names[(names.indexOf(mode) + step + names.length) % names.length]);
+    $('analysis-tab-' + mode).focus();
   });
   $('report-open').onclick = () => open('report'); $('office-show-output').onclick = () => open('progress');
   $('inspector-content').querySelector('#analysis-pane-progress').hidden = false;
@@ -150,5 +165,5 @@ window.AnalysisInput = (() => {
   const currentPrediction = () => {
     try { return JSON.parse($('task-data').value).prediction || lastPrediction; } catch (_) { return null; }
   };
-  return {open, pane: () => mode, validate, observe, reset, restorePrediction, update, layout, currentPrediction,resize:autoSize};
+  return {open, availableTabs, modeChanged, pane: () => mode, validate, observe, reset, restorePrediction, update, layout, currentPrediction,resize:autoSize};
 })();

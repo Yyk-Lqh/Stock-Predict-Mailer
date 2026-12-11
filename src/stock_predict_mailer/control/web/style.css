@@ -1900,7 +1900,6 @@ body[data-view="analysis"].inspector-visible #analysis-composer { left: calc(var
   .workflow-file-actions button:hover, .workflow-canvas-rail button:hover { background: var(--surface-3); }
   .desktop-flow-toolbar-actions > .workflow-run-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-on); }
   .desktop-flow-toolbar-actions > .workflow-run-primary:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); color: var(--accent-on); }
-  body.desktop-focus-view .desktop-flow-toolbar > #desktop-focus-data { min-height: 28px; padding: 4px 9px; font-size: 11px; white-space: nowrap; }
   body.desktop-focus-view .desktop-flow-layout { position: absolute; inset: 0; display: block; }
   body.desktop-focus-view .desktop-flow-canvas {
     position: absolute;

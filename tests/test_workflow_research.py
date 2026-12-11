@@ -2,6 +2,7 @@
 import json
 import unittest
 import uuid
+from datetime import UTC, datetime
 from email import policy
 from email.parser import BytesParser
 from unittest.mock import patch
@@ -163,17 +164,46 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertIn("没有可研读的文本", self.reply(task))
         self.assertFalse(self.provider.requests)
 
-    def test_research_approval_waits_and_reject_does_not_deliver_draft(self):
+    def test_research_approval_records_outcome_and_delivers_only_after_checklist(self):
         flow_id = "stock-research-approval"
-        for action, expected in (("approve", "人工复核已通过。"), ("revise", "本轮已退回。")):
-            with self.subTest(action=action):
-                tid = self.run_default_template(flow_id, conclusion="待核对的合成原稿")
-                self.waiting(tid, "review")
+        for action, sources, inference, decision, expected in (
+            ("approve", True, True, "approved", "人工复核已通过。"),
+            ("approve", True, False, "incomplete", "复核未通过"),
+            ("revise", False, False, "revise", "本轮已退回。"),
+            ("more_evidence", False, False, "more_evidence", "本轮待补证。"),
+        ):
+            with self.subTest(decision=decision):
+                tid = self.run_default_template(flow_id, conclusion="待核对的合成原稿", symbol="600519.SH",
+                                                evidence="2025 年三季报", as_of="2025-11-26", risk="样例中缺少上期口径")
+                pending = self.waiting(tid, "review")
+                self.assertIn("2025 年三季报", pending["prompt"])
+                self.assertIn("样例中缺少上期口径", pending["prompt"])
                 self.assertFalse(any(event["kind"] == "workflow_reply" for event in self.events({"id": tid})))
-                self.resume(tid, "review", action)
-                result = self.reply(self.terminal(tid))
-                self.assertIn(expected, result)
-                self.assertEqual("待核对的合成原稿" in result, action == "approve")
+                self.resume(tid, "review", action, {"checked_sources": sources, "checked_inference": inference, "note": "请核对报告期"})
+                task = self.terminal(tid)
+                self.assertIn(expected, self.reply(task))
+                self.assertEqual("待核对的合成原稿" in self.reply(task), decision == "approved")
+                self.assertEqual(self.result(task)["decision"], decision)
+                self.assertEqual(self.result(task)["checks"]["note"], "请核对报告期")
+        tid = self.run_default_template(flow_id, conclusion="缺少来源的原稿")
+        self.resume(tid, "review", "approve", {"checked_sources": True, "checked_inference": True})
+        self.assertEqual(self.result(self.terminal(tid))["decision"], "incomplete")
+        self.assertFalse(self.provider.requests)
+
+    def test_research_approval_timeout_and_intake_limit(self):
+        flow_id = "stock-research-approval"
+        tid = self.run_default_template(flow_id, conclusion="不应在超时反馈中交付的草稿")
+        pending = self.waiting(tid, "review")
+        deadline = datetime.fromtimestamp(pending["expires_at"], UTC)
+        with patch("stock_predict_mailer.control.orchestrator.utcnow", return_value=deadline):
+            self.server.engine.expire_workflow_inputs()
+        timed_out = self.terminal(tid)
+        self.assertIn("本轮复核已超时", self.reply(timed_out))
+        self.assertNotIn("不应在超时反馈中交付的草稿", self.reply(timed_out))
+        self.assertEqual(self.result(timed_out)["decision"], "timeout")
+        too_long = self.terminal(self.run_default_template(flow_id, conclusion="长" * 901))
+        self.assertIn("复核材料超出填写上限", self.reply(too_long))
+        self.assertFalse(self.provider.requests)
         self.assertFalse(self.provider.requests)
 
     def test_full_research_resumes_merges_evidence_and_replays_chart(self):

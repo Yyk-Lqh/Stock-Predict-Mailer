@@ -210,22 +210,80 @@ def filing_review():
                        "选择主文件和可选对照文件，核对数字、报告期和风险，保留研读材料版本。", nodes, edges)
 
 
+REVIEW_DECISION = ("{% if action == 'approve' %}"
+                   "{% if complete and 'checked_sources' in checks and checks.checked_sources "
+                   "and 'checked_inference' in checks and checks.checked_inference %}approved"
+                   "{% else %}incomplete{% endif %}"
+                   "{% else %}{{ action }}{% endif %}")
+REVIEW_WITHHELD = """{% if decision == 'revise' %}本轮已退回。请按复核意见修改后重新提交。
+{% elif decision == 'more_evidence' %}本轮待补证。请补充资料来源、数据日期或支持结论的证据后重新提交。
+{% elif decision == 'incomplete' %}复核未通过。请填写资料来源与数据截止日，并将两项复核均选为「是」。
+{% else %}本轮复核已超时。请重新发起复核。{% endif %}
+{% if 'note' in checks and checks.note %}复核意见：{{ checks.note }}{% endif %}"""
+
+
 def research_approval():
-    return _definition("stock-research-approval", "研究结论人工复核",
-                       "提交研究草稿，由人工核对来源、数据日期和结论，确认后交付原稿。", [
+    nodes = [
         _node("draft", "input", "研究结论草稿", 0, fields=[
-            {"name": "conclusion", "type": "text", "label": "待复核结论", "required": True},
+            _field("conclusion", "text", "待复核结论", widget="long", description="最多 900 字，完整显示给复核者。"),
+            _field("symbol", "text", "证券或研究范围", required=False, widget="short", default="",
+                   description="例如 600519.SH 或本次研究涉及的板块，最多 60 字。"),
+            _field("as_of", "text", "数据截止日", required=False, widget="short", default="",
+                   description="填写报告和证据对应的截止日，通过复核时需要提供。最多 30 字。"),
+            _field("evidence", "text", "证据与来源", required=False, widget="long", default="",
+                   description="填写文件、数据源或记录标识，通过复核时需要提供。最多 300 字。"),
+            _field("risk", "text", "风险或反例", required=False, widget="long", default="",
+                   description="列出不成立的条件、相反证据或尚未解决的问题。最多 140 字。"),
         ]),
-        _node("review", "human", "核对证据与结论", 1, channel="webapp", wait_seconds=900, fields=[],
-              prompt="请核对证券代码、资料来源、数据日期，以及结论是否有证据支撑。\n\n{{draft.conclusion}}",
+        _node("intake", "code", "检查复核材料长度", 1,
+              bindings=_bindings(conclusion="draft.conclusion", symbol="draft.symbol", as_of="draft.as_of",
+                                 evidence="draft.evidence", risk="draft.risk"),
+              program="""def main(conclusion, symbol, as_of, evidence, risk):
+    fits = conclusion == conclusion[:900] and symbol == symbol[:60] and as_of == as_of[:30]
+    limits = fits and evidence == evidence[:300] and risk == risk[:140]
+    return {"fits": limits, "complete": as_of and evidence}
+""", fields=[_field("fits", "boolean"), _field("complete", "boolean")]),
+        _node("length", "branch", "材料能否完整显示", 2, fallback=True, cases=[
+            _case("fits", "进入复核", {"source": "intake.fits", "operation": "equals", "match": True}),
+        ]),
+        _node("too_long", "answer", "提示缩减复核材料", 3, y=460,
+              template="复核材料超出填写上限。请按参数说明缩减草稿或材料摘要，然后重新提交。"),
+        _node("review", "human", "核对证据和推断", 3, channel="webapp", wait_seconds=900, fields=[
+            _field("checked_sources", "boolean", "已核对来源、标的与数据日期", required=False, default=False),
+            _field("checked_inference", "boolean", "已核对结论依据、反例与表述边界", required=False, default=False),
+            _field("note", "text", "复核意见或补证要求", required=False, default=""),
+        ], prompt=("通过前请填写证据来源和数据截止日，并将两项复核均选为「是」。资料不足时可要求补证。\n\n"
+                   "证券或研究范围：{{draft.symbol}}\n数据截止日：{{draft.as_of}}\n"
+                   "证据与来源：{{draft.evidence}}\n风险或反例：{{draft.risk}}\n\n待复核结论\n{{draft.conclusion}}"),
               actions=[{"id": "approve", "label": "通过复核", "style": "primary"},
-                       {"id": "revise", "label": "退回修改", "style": "outline"}]),
-        _node("approved", "answer", "交付已复核结论", 2, y=24,
-              template="人工复核已通过。\n\n{{draft.conclusion}}"),
-        _node("revise", "answer", "退回修改", 2, template="本轮已退回。请核对证据后重新提交。"),
-        _node("expired", "answer", "复核超时", 2, y=296, template="本轮复核已超时。请重新发起复核。"),
-    ], [_edge("draft", "review"), _edge("review", "approved", "approve"),
-        _edge("review", "revise", "revise"), _edge("review", "expired", "timeout")])
+                       {"id": "revise", "label": "退回修改", "style": "outline"},
+                       {"id": "more_evidence", "label": "要求补证", "style": "outline"}]),
+        _node("decision", "template", "记录实际复核结论", 4, mode="jinja2", template=REVIEW_DECISION,
+              bindings=_bindings(action="review.__action_id", checks="review.value", complete="intake.complete")),
+        _node("delivery", "branch", "是否达到交付条件", 5, fallback=True, cases=[
+            _case("approved", "复核通过", {"source": "decision.output", "operation": "equals", "match": "approved"}),
+        ]),
+        _node("approved", "answer", "交付已复核结论", 6, y=70,
+              template="人工复核已通过。\n数据截止日：{{draft.as_of}}\n证据与来源：{{draft.evidence}}\n\n{{draft.conclusion}}"),
+        _node("status", "template", "整理退回、补证或超时反馈", 6, y=365, mode="jinja2",
+              bindings=_bindings(decision="decision.output", checks="review.value"), template=REVIEW_WITHHELD),
+        _node("withheld", "answer", "交付复核反馈", 7, y=365, template="{{status.output}}"),
+        _node("receipt", "output", "留存复核决定与意见", 8, format="json", fields=[
+            _field("decision", "text", source="decision.output"),
+            _field("action", "text", source="review.__action_id"), _field("checks", "object", source="review.value"),
+            _field("symbol", "text", required=False, source="draft.symbol"),
+            _field("as_of", "text", required=False, source="draft.as_of"),
+        ]),
+    ]
+    edges = [
+        _edge("draft", "intake"), _edge("intake", "length"),
+        _edge("length", "review", "fits"), _edge("length", "too_long", "default"),
+        *(_edge("review", "decision", action) for action in ("approve", "revise", "more_evidence", "timeout")),
+        _edge("decision", "delivery"), _edge("delivery", "approved", "approved"), _edge("delivery", "status", "default"),
+        _edge("status", "withheld"), _edge("approved", "receipt"), _edge("withheld", "receipt"),
+    ]
+    return _definition("stock-research-approval", "研究结论人工复核",
+                       "核对待复核结论、证据与数据日期，支持通过、退回、要求补证，并保存复核意见。", nodes, edges)
 
 
 DEFINITIONS = {

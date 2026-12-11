@@ -7,7 +7,7 @@ import re
 from ..core import digest
 from .adapters import http_json
 from .charts import build_charts, chart_data
-from .contracts import ServiceError, context, fail, keys, prediction
+from .contracts import ServiceError, context, fail, keys, prediction, string
 from .forecast_contracts import binding as forecast_binding
 from .input_evidence import validate as validate_input_evidence
 
@@ -154,7 +154,7 @@ def validate_analysis(value, settings=None):
     settings = settings or {}
     keys(value, ("schema_version", "analysis_id", "generated_at", "status", "mode", "prediction", "facts", "inferences",
                  "recommendations", "limitations", "risks"), ("charts", "report_format", "user_constraints", "knowledge_evidence",
-                 "input_evidence", "forecast_evidence", "report_renderer", "expert", "expert_review", "expert_tools", "tool_receipts"))
+                 "input_evidence", "forecast_evidence", "report_renderer", "expert", "expert_review", "expert_tools", "tool_receipts", "prediction_run", "analysis_model"))
     if "report_renderer" in value:
         _validate_renderer(value["report_renderer"], "report")
     if "knowledge_evidence" in value:
@@ -221,6 +221,24 @@ def validate_analysis(value, settings=None):
                 tool_ids.add(receipt["id"])
                 if receipt.get("binding") == "stock:daily_bars":
                     market_ids.add(receipt["id"])
+    if "analysis_model" in value:
+        model = value["analysis_model"]
+        keys(model, ("id", "name", "provider"), ("model", "config_revision"))
+        for field in ("id", "name", "provider"):
+            string(model[field])
+        for field in ("model", "config_revision"):
+            if model.get(field) is not None:
+                string(model[field])
+    if "prediction_run" in value:
+        origin = value["prediction_run"]
+        keys(origin, ("model_version", "snapshot", "cutoff", "data_date", "channel", "contract_id",
+                      "synthetic", "training_performed", "algorithm", "horizon"))
+        for field in ("model_version", "snapshot", "cutoff", "data_date", "channel", "contract_id", "algorithm"):
+            string(origin[field])
+        if (origin["model_version"] != value["prediction"]["model_version"]
+                or origin["horizon"] != value["prediction"]["horizon"]
+                or origin["synthetic"] is not value["prediction"]["synthetic"] or origin["training_performed"] is not False):
+            fail("训练预测版本或来源与报告不一致")
     if "tool_receipts" in value:
         receipts = value["tool_receipts"]
         if not isinstance(receipts, list) or len(receipts) > 12:

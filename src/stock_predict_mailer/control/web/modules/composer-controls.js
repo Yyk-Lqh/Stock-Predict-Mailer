@@ -83,9 +83,33 @@ window.ComposerControls = (() => {
     const query = $('task-knowledge-query'); query.closest('details').open = true; query.focus();
   }
   function modelChoices(host,actions=host,select=pickModel) {
-    const enabled=profiles.filter(profile=>profile.enabled);
-    for (const profile of enabled) row(profile.name,()=>select(profile.id),profile.id===AnalysisMode.model(),host);
-    if (!enabled.length) text(host,'p','尚无已启用模型。','hint');
+    const directory = window.ModelDirectory;
+    const query = document.createElement('input');
+    query.type = 'search'; query.placeholder = '名称或模型 ID'; query.setAttribute('aria-label', '搜索分析模型');
+    host.append(query);
+    const results = text(host, 'div', '', 'model-choice-results');
+    const draw = () => {
+      results.replaceChildren();
+      const term = query.value.trim().toLowerCase();
+      let found = false;
+      for (const [source, label] of Object.entries(directory?.sources || {})) {
+        const items = profiles.filter(profile => profile.provider === source &&
+          [profile.name, profile.model, label].join(' ').toLowerCase().includes(term));
+        if (!items.length) continue;
+        found = true;
+        text(results, 'p', label, 'hint model-choice-source');
+        for (const profile of items) {
+          const reason = directory.readiness(profile, AnalysisMode.active() === 'standard' ? 'analysis' : 'chat');
+          const button = row(profile.name, () => select(profile.id), profile.id === AnalysisMode.model(), results);
+          button.disabled = Boolean(reason);
+          if (reason) text(results, 'p', reason, 'hint model-choice-reason');
+        }
+      }
+      if (!found) text(results, 'p', term ? '没有匹配的分析模型。' : '尚无模型。', 'hint');
+    };
+    query.oninput = draw;
+    draw();
+    directory?.refresh().then(() => { if (host.isConnected && !results.contains(document.activeElement)) draw(); });
     if (AnalysisMode.read('model')) row('使用全局默认模型',()=>select(null),false,actions);
     row('管理模型…',()=>settingsPage('models'),false,actions);
   }
@@ -100,12 +124,12 @@ window.ComposerControls = (() => {
   }
   function expertRuntime() {
     if (consoleConfigState !== 'ready') return {reason:'工具配置暂不可确认，请稍后重新打开。'};
-    if (settings?.agents?.main?.endpoint_id) return {reason:'当前使用外部主 Agent。请配置本机主 Agent，或切回通用分析。'};
+    if (settings?.agents?.main?.endpoint_id && !AnalysisMode.read('model')) return {reason:'当前使用外部主 Agent。请配置本机主 Agent，或切回通用分析。'};
     const model = profiles.find(item => item.enabled && item.id === AnalysisMode.model());
     if (!model) return {reason:'当前没有可用模型，请先选择模型。'};
     if (model.provider === 'mock') return {reason:'Mock 模型仅模拟分析，无法按需调用工具。'};
-    if (model.has_secret === false) return {reason:'当前模型缺少 API 密钥，请到模型服务检查配置。'};
-    if (!model.workflow_capabilities?.includes('tool_calls')) return {reason:'当前模型未声明工具调用能力，将使用已有资料。'};
+    if (model.provider === 'openai_compatible' && model.has_secret === false) return {reason:'当前模型缺少 API 密钥，请到模型服务检查配置。'};
+    if (!(model.provider === 'ollama' ? window.ModelDirectory?.entry(model.id)?.capabilities : model.workflow_capabilities)?.includes('tool_calls')) return {reason:'当前模型未声明工具调用能力，将使用已有资料。'};
     const catalog = window.ToolsCenter?.installedCatalog() || [];
     return {model, toolCount: catalog.filter(item => item.id !== marketId && !item.general_only &&
       item.available && selectedTools.includes(item.id)).length};
@@ -690,7 +714,10 @@ window.ComposerControls = (() => {
     expertButton.setAttribute('aria-label','选择专家，当前：'+expertLabel);
     expertButton.title=expertLabel;
     const selected=profiles.find(p=>p.enabled&&p.id===AnalysisMode.model());
-    modelName.textContent=selected?.name||'选择模型';
+    const issue = selected && window.ModelDirectory?.readiness(selected, 'analysis');
+    modelName.textContent=selected ? selected.name + (issue ? ' · 待配置' : '') : '选择模型';
+    if (issue) modelName.title = issue;
+    else modelName.removeAttribute('title');
     effort.dataset.effort=effective();
     effortLabel.textContent=labels[levels.indexOf(effort.dataset.effort)]||'默认';
     priorityBadge.hidden=!prioritySelection();

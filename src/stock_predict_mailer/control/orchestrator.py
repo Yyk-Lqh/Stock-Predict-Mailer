@@ -136,6 +136,8 @@ def task_brief(request):
             "recipient": request.get("recipient"), "recipients": request.get("recipients", []), "goal": request.get("goal"),
             "conversation_id": request.get("conversation_id"), "model_id": request.get("model_id"),
             **({"expert": request["_expert"]} if "_expert" in request else {}),
+            **({"prediction_run": request["_prediction_run"]} if "_prediction_run" in request else {}),
+            **({"analysis_model_selection": request["_model_admission"]} if "_model_admission" in request else {}),
             **({"tools": [{"id": key, "name": item["name"], "source": item["source"]}
                           for key, item in request["_installed_tools"].items()],
                 "tool_dispatch_tracking": True} if "_installed_tools" in request else {}),
@@ -210,6 +212,10 @@ class Orchestrator:
         if request["prediction"] is None:
             raise ServiceError("INVALID_INPUT", "请先提供该会话的预测结果")
         request["prediction"] = prediction(request["prediction"])
+        from .prediction_catalog import verify
+
+        if receipt := verify(self.store, owner, request["prediction"]):
+            request["_prediction_run"] = receipt
         if request["evaluation_definition"] is not None:
             request["evaluation_definition"] = forecast_definition(request["evaluation_definition"], request["prediction"], utcnow())
         if any(not item or len(item) > 240 for item in request["constraints"]):
@@ -345,8 +351,17 @@ class Orchestrator:
             installed_selection = raw.get("tool_selection") == "installed"
             settings = self.execution_settings(self.store.settings(), raw.get("model_id"),
                                                [] if installed_selection else raw.get("tools"), priority_processing=priority)
+            if graph is None:
+                main = settings["agents"]["main"]
+                if raw.get("model_id") is not None:
+                    main["endpoint_id"] = None
+                model = main["model_id"] or settings["default_model_id"]
+                if model and not main["endpoint_id"]:
+                    profile = (self.models.profile(model, settings, "analysis") if raw.get("model_id") is not None
+                               else self.store.get("models", model))
+                    settings["_model_admission"] = {key: profile.get(key) for key in ("id", "name", "provider", "model", "config_revision")}
             if graph is not None:
-                workflow = freeze(graph, self, settings)
+                workflow = freeze(graph, self, settings, owner=owner)
                 if workflow["mode"] == "system":
                     check_system_analysis(self, settings)
                 workflow.update(submission=scope, fingerprint=fingerprint, started_at=utcnow().isoformat())
@@ -381,6 +396,8 @@ class Orchestrator:
                 settings["agents"]["main"]["tools"] = [key for key in selection if key not in analysis_tools.BUILTINS]
             if request.get("market_subject") is not None and market_context.TOOL not in request.get("_installed_tools", {}):
                 raise ServiceError("INVALID_INPUT", "行情授权需要选择本轮沪深收盘行情工具")
+            if admission := settings.get("_model_admission"):
+                request["_model_admission"] = admission
             if submission:
                 request["_submission"] = submission
             brief = task_brief(request)
@@ -624,8 +641,10 @@ class Orchestrator:
     async def role(self, role, data, settings, budget, *, local_only=False, workflow_step=None, expert_context=None):
         budget.check()
         conf = settings["agents"][role]
+        binding = None
         if conf["endpoint_id"] and not local_only:
             endpoint = self.store.get("agents", conf["endpoint_id"])
+            binding = {"id": endpoint["id"], "name": endpoint["name"], "provider": "a2a"}
             if workflow_step and budget.progress:
                 budget.progress.emit("agent_endpoint", step=workflow_step, label="调用主分析 Agent 服务",
                                      agent_id=endpoint["id"], agent_name=endpoint["name"])
@@ -638,16 +657,18 @@ class Orchestrator:
                 if role == "main" and budget.memory_context:
                     budget.recalled = budget.memory_context(0)["recalled"]
                 raise ServiceError("MODEL_REQUIRED", "请先配置默认模型或此角色模型")
-            if workflow_step and budget.progress:
-                profile = self.store.get("models", mid)
-                budget.progress.emit("model", step=workflow_step, label="调用预测分析模型", model_id=mid,
+            profile = self.models.profile(mid, settings, "analysis")
+            binding = {key: profile.get(key) for key in ("id", "name", "provider", "model", "config_revision")}
+            if budget.progress:
+                budget.progress.emit("model" if workflow_step else "model_binding",
+                                     step=workflow_step or "analysis", label="解析预测分析模型", model_id=mid,
                                      model_name=profile["name"], provider=profile["provider"], model=profile["model"],
                                      model_source="node" if local_only else "main" if conf["model_id"] else "workspace")
             if expert_context:
                 from .expert_tools import analyze as analyze_expert
 
                 request, notes, receipts = expert_context
-                raw = await analyze_expert(self, self.store.get("models", mid), request, data, settings, budget, notes, receipts)
+                raw = await analyze_expert(self, profile, request, data, settings, budget, notes, receipts)
             else:
                 raw = await self.models.generate(mid, role, data, settings, budget)
         budget.check()
@@ -656,8 +677,11 @@ class Orchestrator:
             knowledge_ids.extend(item["id"] for item in data.get("tool_evidence", []) if item["status"] == "returned")
         specialist = role == "main" and bool(settings.get("expert_instruction"))
         sections = settings.get("expert_sections", ()) if specialist else ()
-        return validate_result(raw, role, data["prediction"], data.get("facts", []), knowledge_ids,
-                               expert=specialist, section_ids=tuple(section["id"] for section in sections))
+        result = validate_result(raw, role, data["prediction"], data.get("facts", []), knowledge_ids,
+                                 expert=specialist, section_ids=tuple(section["id"] for section in sections))
+        if binding and role == "main":
+            result["model_binding"] = binding
+        return result
 
     async def peer(self, role, data, inline=None):
         if role not in ("prediction", "risk", "advice"):
@@ -1056,6 +1080,10 @@ class Orchestrator:
             except ServiceError as exc:
                 notes.append(exc.code + "：汇总调用失败，采用经过校验的已有结论。")
         analysis, conflicts = self.integrate_analysis(p, c, forecast, results, notes, progress)
+        if request.get("_prediction_run"):
+            analysis["prediction_run"] = request["_prediction_run"]
+        if binding := next((item.get("model_binding") for item in results if item["role"] == "main"), None):
+            analysis["analysis_model"] = binding
         progress.emit("analysis", label="已有分析可预览", preview={"inferences": analysis["inferences"], "risks": analysis["risks"]})
         with progress.step("charts", "根据已校验数据生成图表"):
             figures, chart_notes = build_charts(series)

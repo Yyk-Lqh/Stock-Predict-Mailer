@@ -147,23 +147,29 @@ def workflow_response(content, native_reasoning, usage, separate):
     return {name: "".join(pieces) for name, pieces in parts.items()} | {"usage": usage}
 
 
-def check_response_status(status):
+def check_response_status(status, *, local=False):
     if status in (401, 403):
         raise ServiceError("AUTH_FAILED", "凭据无效或权限不足")
-    if status in (400, 404, 422):
-        raise ServiceError("PARAMETER_UNSUPPORTED", "服务拒绝模型名称、接口或生成参数，请检查配置")
+    if status == 404:
+        raise ServiceError("MODEL_NOT_FOUND", "服务未找到模型或聊天接口，请核对模型名和地址")
+    if status in (400, 422):
+        raise ServiceError("PARAMETER_UNSUPPORTED", "服务拒绝生成参数或当前模型能力")
+    if status == 429:
+        raise ServiceError("RATE_LIMITED", "模型服务请求被限流", True)
+    if status >= 500 and local:
+        raise ServiceError("OLLAMA_MODEL_FAILED", "Ollama 未能加载或运行所选模型，请检查模型日志", True)
     if status != 200:
-        raise ServiceError("SERVICE_UNAVAILABLE", "服务不可用或请求被限流", status == 429 or status >= 500)
+        raise ServiceError("SERVICE_UNAVAILABLE", "模型服务不可用", status >= 500)
 
 
-async def request_json(url, payload, *, token="", timeout=20):
+async def request_json(url, payload, *, token="", timeout=20, local=False):
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as client:
             async with client.stream("POST", url, json=payload, headers=headers) as response:
-                check_response_status(response.status_code)
+                check_response_status(response.status_code, local=local)
                 raw = bytearray()
                 async for chunk in response.aiter_bytes():
                     raw.extend(chunk)
@@ -176,16 +182,17 @@ async def request_json(url, payload, *, token="", timeout=20):
         raise ServiceError("SERVICE_UNAVAILABLE", "无法连接服务", True) from None
 
 
-async def request_stream(url, payload, *, token, timeout, budget, on_delta, inspect_truncation=False):
+async def request_stream(url, payload, *, token, timeout, budget, on_delta, inspect_truncation=False, local=False):
     parts, reasoning, usage = [], [], None
+    headers = {"Accept": "text/event-stream"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
     size, pending, data = 0, b"", []
     done, finish = False, None
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as client:
-            async with client.stream("POST", url, json=payload, headers={
-                "Authorization": "Bearer " + token, "Accept": "text/event-stream",
-            }) as response:
-                check_response_status(response.status_code)
+            async with client.stream("POST", url, json=payload, headers=headers) as response:
+                check_response_status(response.status_code, local=local)
                 async for chunk in response.aiter_bytes():
                     budget.check()
                     size += len(chunk)
@@ -279,10 +286,17 @@ class ModelAdapter:
     def __init__(self, store):
         self.store = store
 
-    async def generate(self, pid, role, data, settings, budget):
+    def profile(self, pid, settings, purpose="chat"):
+        from .model_catalog import effective
+
         profile = self.store.get("models", pid)
-        if not profile["enabled"]:
-            raise ServiceError("SERVICE_DISABLED", "模型配置已停用")
+        admission = settings.get("_model_admission")
+        if admission and admission["id"] == pid and admission["config_revision"] != profile.get("config_revision"):
+            raise ServiceError("MODEL_PROFILE_CHANGED", "模型配置在提交后已更改，请核对并重新提交")
+        return effective(self.store, profile, purpose=purpose, testing=settings.get("_model_probe") == pid)
+
+    async def generate(self, pid, role, data, settings, budget):
+        profile = self.profile(pid, settings, "analysis")
         temp = effective_temperature(profile, settings, role)
         expert = settings.get("expert_instruction") if role == "main" else None
         system = f"{SYSTEM}\n{expert}" if expert else SYSTEM
@@ -306,9 +320,7 @@ class ModelAdapter:
         return await self._completion(profile, messages, temp, settings, budget, role, "json")
 
     async def expert_decision(self, profile, data, settings, budget, definitions):
-        profile = self.store.get("models", profile["id"])
-        if not profile["enabled"]:
-            raise ServiceError("SERVICE_DISABLED", "模型配置已停用")
+        profile = self.profile(profile["id"], settings, "analysis")
         if "tool_calls" not in profile["workflow_capabilities"]:
             raise ServiceError("PARAMETER_UNSUPPORTED", "当前模型未启用工具调用")
         system = FINANCIAL_ANALYSIS_SYSTEM + "\n" + settings["expert_instruction"] + (
@@ -332,9 +344,7 @@ class ModelAdapter:
                                 messages=None, schema=None, rich=False, separate=False, stream=False, retry=None,
                                 attachments=(), tool_definitions=None, tool_choice=None, reply_preview=None,
                                 recover_truncated_json=False):
-        profile = self.store.get("models", pid)
-        if not profile["enabled"]:
-            raise ServiceError("SERVICE_DISABLED", "模型配置已停用")
+        profile = self.profile(pid, settings)
         context_text = json.dumps(context, ensure_ascii=False) if context else ""
         if sum(len(part.encode()) for part in (prompt, system, assistant, context_text)) > 12_000:
             raise ServiceError("INPUT_TOO_LARGE", "提示词超过 12 KB")
@@ -406,8 +416,9 @@ class ModelAdapter:
                           step=None, params=None, details=None, rich=False, separate=False, stream=False, retry=None,
                           has_attachments=False, tool_definitions=None, tool_choice=None, reply_preview=None,
                           diagnostic_stream=True, recover_truncated_json=False):
-        secret = self.store.secret("models", profile["id"]).get("api_key", "")
-        if not secret:
+        local = profile["provider"] == "ollama"
+        secret = "" if local else self.store.secret("models", profile["id"]).get("api_key", "")
+        if not local and not secret:
             raise ServiceError("AUTH_FAILED", "未配置模型 API Key")
         params = dict(profile["parameters"] if params is None else params)
         if not step:
@@ -464,7 +475,7 @@ class ModelAdapter:
                                      role=role, temperature=temp, native_reasoning_effort=native_effort, attempt=number,
                                      reserved_usd=reserve, **(details or {}))
             try:
-                url = profile["base_url"].rstrip("/") + "/chat/completions"
+                url = profile["base_url"].rstrip("/") + ("/v1" if local else "") + "/chat/completions"
                 timeout = min(profile["timeout_seconds"], max(0.1, budget.deadline - time.monotonic()))
                 if stream:
                     splitter = ReasoningSplitter()
@@ -499,12 +510,12 @@ class ModelAdapter:
                                 split_content(piece)
 
                     response = await request_stream(url, payload, token=secret, timeout=timeout, budget=budget,
-                                                    on_delta=on_delta, inspect_truncation=recover_truncated_json)
+                                                    on_delta=on_delta, inspect_truncation=recover_truncated_json, local=local)
                     split_content("", flush=True)
                     for channel in preview:
                         publish(channel, "", flush=True)
                 else:
-                    response = await request_json(url, payload, token=secret, timeout=timeout)
+                    response = await request_json(url, payload, token=secret, timeout=timeout, local=local)
                 try:
                     choice = response["choices"][0]
                     usage = response_usage(response)
@@ -591,7 +602,15 @@ class ModelAdapter:
         level = settings.get("default_reasoning_effort", DEFAULT_EFFORT)
         settings = {**settings, "reasoning_effort": level, "limits": envelope(level, settings["limits"])}
         budget = Budget(settings["limits"])
+        profile = self.store.get("models", pid)
+        if not profile["enabled"]:
+            raise ServiceError("SERVICE_DISABLED", "模型配置已停用")
+        settings["_model_probe"] = pid
         p = MockPredictionAdapter().fetch()
+        if profile["provider"] == "ollama":
+            from .ollama_models import test_connection
+
+            return await test_connection(self, profile, settings, budget, p)
         result = await self.generate(pid, "main", {"prediction": p, "facts": []}, settings, budget)
         validate_result(result, "main", p, [])
         return {"status": "ok", "message": "推理连接及结构化输出测试通过", "usage": budget.snapshot()}

@@ -26,7 +26,7 @@ from ..plugins.errors import PluginError
 from ..private_knowledge.companies import preview_company_labels
 from ..private_knowledge.parsing import FORMATS as KNOWLEDGE_FORMATS
 from ..private_knowledge.sources import MAX_CONTENT, KnowledgeSources, segment_preview
-from . import account_profile, analysis_tools, mcp_presets
+from . import account_profile, analysis_tools, mcp_presets, model_catalog, ollama_models, prediction_catalog
 from .a2a import SESSION_COOKIE, A2AService, card
 from .analysis_experts import CATALOG as ANALYSIS_EXPERTS
 from .analysis_experts import installations as expert_installations
@@ -62,6 +62,7 @@ CONSOLE_ASSETS = {
     "/knowledge-company-preview.mjs": ("knowledge-company-preview.mjs", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/models.css": ("models.css", "text/css; charset=utf-8"),
+    "/model-directory.js": ("modules/model-directory.js", "text/javascript; charset=utf-8"),
     "/experts.css": ("experts.css", "text/css; charset=utf-8"),
     **{f"/theme-{name}.png": (f"theme-{name}.png", "image/png")
        for name in ("blue-gradient", "lavender-grid", "yellow-glow", "purple-grid", "candy-stripes", "mist-type",
@@ -405,7 +406,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         body = self.body()
                         try:
                             settings = engine.execution_settings(store.settings(), body.get("model_id"), body.get("tools"))
-                            issues = workflow_issues(body.get("workflow"), engine, settings)
+                            owner = self.validated_memory_owner(self.headers.get("X-Memory-Key", ""))
+                            issues = workflow_issues(body.get("workflow"), engine, settings, owner=owner)
                         except ServiceError as error:
                             issues = [issue(error.code, error.message)]
                         self.output({"issues": issues, "runnable": not any(item["severity"] == "error" for item in issues)})
@@ -414,9 +416,9 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         raw = body.get("request")
                         choices = raw if isinstance(raw, dict) else {}
                         settings = engine.execution_settings(store.settings(), choices.get("model_id"), choices.get("tools"))
-                        spec = freeze(body.get("workflow"), engine, settings)
+                        owner = self.validated_memory_owner(self.headers.get("X-Memory-Key", ""))
+                        spec = freeze(body.get("workflow"), engine, settings, owner=owner)
                         if isinstance(raw, dict) and not spec.get("variables"):
-                            owner = engine.memory.owner(self.headers.get("X-Memory-Key", "")) if raw.get("conversation_id") is not None else None
                             request = engine.prepare(raw, owner, mode=PROFESSIONAL,
                                                      knowledge_owner=self.knowledge_owner() if raw.get("knowledge_query") else None)
                         else:
@@ -851,6 +853,32 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     else:
                         raise ServiceError("NOT_FOUND", "任务接口不存在")
                     return
+                if kind == "model-directory":
+                    route = parts[2:]
+                    if method == "GET" and not route:
+                        owner = self.validated_memory_owner(self.headers.get("X-Memory-Key", ""))
+                        self.output({"analysis": asyncio.run(model_catalog.analysis_entries(store)),
+                                     "predictions": prediction_catalog.entries(store, owner)})
+                    elif method == "POST" and route == ["ollama", "discover"]:
+                        body = self.body()
+                        if set(body) != {"base_url"}:
+                            raise ServiceError("INVALID_INPUT", "请提供 Ollama 服务地址")
+                        self.output(asyncio.run(ollama_models.discover(body["base_url"])))
+                    elif method == "POST" and route == ["ollama", "import"]:
+                        self.output(asyncio.run(ollama_models.install(store, self.body())))
+                    elif route and route[0] == "predictions":
+                        owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        if method == "GET" and route[1:] == ["snapshots"]:
+                            self.output({"items": prediction_catalog.snapshots(store, owner)})
+                        elif method == "POST" and route[1:] == ["run"]:
+                            self.output(prediction_catalog.run(store, owner, self.body()), 201)
+                        elif method == "PUT" and len(route) == 2:
+                            self.output(prediction_catalog.enable(store, owner, route[1], self.body()))
+                        else:
+                            raise ServiceError("NOT_FOUND", "训练模型目录接口不存在")
+                    else:
+                        raise ServiceError("NOT_FOUND", "模型目录接口不存在")
+                    return
                 if kind == "registry":
                     if method == "GET" and len(parts) == 2:
                         try:
@@ -858,7 +886,10 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             from ..model_registry import describe_models
                         except ImportError as exc:
                             raise ServiceError("NOT_READY", f"模型注册表需要 research 额外依赖（缺少 {exc.name}）") from None
-                        self.output({"models": describe_models(Config(store.root))})
+                        owner = self.validated_memory_owner(self.headers.get("X-Memory-Key", ""))
+                        models = describe_models(Config(store.root, principal=owner or ""))
+                        self.output({"models": models if owner else [row for row in models
+                                     if row["scope"] == "platform" and row["status"] in ("published", "broken")]})
                     else:
                         raise ServiceError("NOT_FOUND", "模型注册表接口不存在")
                     return
@@ -927,14 +958,18 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         profile, created = mcp_presets.create_local_finance(store, self.body())
                         self.output({"profile": profile, "created": created}, 201 if created else 200)
                     elif kind == "models" and action == "test":
-                        revision = store.get("models", pid).get("config_revision")
+                        profile = store.get("models", pid)
+                        revision = profile.get("config_revision")
                         body = self.body() if self.headers.get("Content-Length") not in (None, "0") else {}
                         if set(body) - {"config_revision"} or body.get("config_revision", revision) != revision:
                             raise ServiceError("CONFIG_CONFLICT", "模型配置已有更新，请刷新后再测试")
-                        result = asyncio.run(engine.models.test(pid, store.settings()))
-                        if store.get("models", pid).get("config_revision") != revision:
-                            raise ServiceError("CONFIG_CONFLICT", "测试期间模型配置已有更新，请刷新后重试")
-                        self.output({**result, "config_revision": revision})
+                        try:
+                            result = asyncio.run(engine.models.test(pid, store.settings()))
+                        except ServiceError as exc:
+                            model_catalog.save_receipt(store, profile, error=exc)
+                            raise
+                        test = model_catalog.save_receipt(store, profile, result=result)
+                        self.output({**result, "config_revision": revision, "receipt": test})
                     elif kind == "mcp" and action == "test":
                         profile = store.get("mcp", pid)
                         try:

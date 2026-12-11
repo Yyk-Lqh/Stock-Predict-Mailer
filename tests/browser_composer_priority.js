@@ -37,7 +37,8 @@
     ConsoleNavigation.navigate('analysis');
     const mock = await api('models', 'POST', {name: 'Mock 极速验收', provider: 'mock'});
     const unsupported = await api('models', 'POST', {name: '无优先档的验收模型', provider: 'openai_compatible',
-      base_url: 'http://127.0.0.1:1/v1', model: 'offline-placeholder'});
+      base_url: 'http://127.0.0.1:1/v1', model: 'offline-placeholder', api_key: 'fixture-only',
+      input_usd_per_million: 0, output_usd_per_million: 0});
     await refresh();
     await pick(unsupported);
     let lightning = open();

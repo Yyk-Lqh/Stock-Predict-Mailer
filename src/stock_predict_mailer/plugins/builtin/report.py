@@ -48,6 +48,10 @@ def lines(analysis, timezone):
     result += [f"[{f['id']}] {f['name']}：{f['value']} {f['unit']}；来源：{f['source']}；观测：{f['observed_at']}；"
                f"可用：{f['available_at']}" for f in analysis["facts"]] or ["无可用上下文。"]
     result += ["Agent 推断"] + [f"{i['text']}（依据：{', '.join(i['evidence_ids'])}）" for i in analysis["inferences"]]
+    if source := analysis.get("prediction_run"):
+        result.append(f"训练预测资料：{source['algorithm']} · 快照 {source['snapshot']} · 特征日期 {source['data_date']} · 截止 {source['cutoff']}")
+    if model := analysis.get("analysis_model"):
+        result.append(f"分析模型：{model['name']} · {model['provider']} · {model.get('model') or 'Agent'}")
     if expert := analysis.get("expert"):
         result.append(f"分析专家：{expert['name']} · v{expert['version']}")
         if review := analysis.get("expert_review"):

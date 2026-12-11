@@ -50,22 +50,32 @@ window.DesktopSettings = (() => {
     event.target.removeAttribute('aria-invalid');
     status('desktop-model-feedback', '表单有未保存的修改。');
   });
-  $('model-provider').addEventListener('change',modelFields);
-  function modelFields() {
+  $('model-provider').addEventListener('change', () => {
+    const local = $('model-provider').value === 'ollama', endpoint = $('model-url');
+    if (local && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/.test(endpoint.value)) endpoint.value = 'http://127.0.0.1:11434';
+    if (!local && endpoint.value === 'http://127.0.0.1:11434') endpoint.value = 'https://api.openai.com/v1';
+    modelFields();
+  });
+  function modelFields(profile) {
     const mock = $('model-provider').value === 'mock';
+    const local = $('model-provider').value === 'ollama';
     remote.hidden = mock;
+    $('model-endpoint-note').textContent = local ? '填写本机 Ollama 服务根地址。' : '包含 /v1，不含 /chat/completions。';
     for (const id of ['model-url', 'model-key', 'model-price-in', 'model-price-out', 'model-workflow-capabilities']) {
       $(id).disabled = mock;
     }
     label('model-workflow-capabilities').hidden = mock;
-    $('model-price-in').required = $('model-price-out').required = !mock;
-    const priorityUnavailable = mock || !window.ComposerControls.prioritySupported();
+    $('model-key').disabled = mock || local;
+    label('model-key').hidden = local;
+    $('model-price-in').required = $('model-price-out').required = !mock && !local;
+    const priorityUnavailable = mock || local || !window.ComposerControls.prioritySupported();
     $('model-priority-note').hidden = priorityUnavailable;
     for (const field of priorityInputs) {
       field.disabled = label(field.id).hidden = priorityUnavailable;
     }
-    const saved = profiles.find(profile => profile.id === $('model-id').value);
-    $('model-key').placeholder = saved?.has_secret ? '已配置，留空保留' : '尚未配置';
+    const saved = profile || profiles.find(item => item.id === $('model-id').value);
+    $('model-key').placeholder = saved?.has_secret ? '•••••••• 已保存，留空保留' : '尚未配置';
+    window.ModelDirectory?.modelProvider();
   }
 
   function markEditing() {
@@ -82,7 +92,7 @@ window.DesktopSettings = (() => {
     name.textContent = profile?.name || '';
     name.hidden = !profile;
     for (const field of form.querySelectorAll('[aria-invalid]')) field.removeAttribute('aria-invalid');
-    modelFields();
+    modelFields(profile);
     markEditing();
     status('desktop-model-feedback', profile ? '' : '保存后可在列表中测试连接或设为默认模型。');
     if (focus) {
@@ -93,17 +103,17 @@ window.DesktopSettings = (() => {
 
   function modelListState() {
     const query = modelSearch.value.trim().toLowerCase(), filter = modelFilter.value;
-    let count = 0;
     for (const card of modelCards()) {
       card.hidden = !card.dataset.search.includes(query) || filter !== 'all' && (filter === 'enabled') !== (card.dataset.enabled === 'true');
-      if (!card.hidden) count++;
     }
+    const trained = window.ModelDirectory?.filter(query, filter) || 0;
+    const count = [...modelCards()].filter(card => !card.hidden).length + trained;
     $('model-list-retry').hidden = consoleConfigState !== 'failed';
-    $('model-filter-clear').hidden = !query && filter === 'all';
+    $('model-filter-clear').hidden = !query && filter === 'all' && !window.ModelDirectory?.activeFilters();
     let message;
     if (consoleConfigState === 'loading') message = '正在读取模型…';
     else if (consoleConfigState === 'failed') message = profiles.length ? '读取失败，正在显示上次加载的模型。' : '读取失败，请重试。';
-    else if (!profiles.length) message = '尚未配置模型。可先添加 Mock 进行离线测试。';
+    else if (!profiles.length && !window.ModelDirectory?.count()) message = '尚未配置模型。可先添加 Mock 进行离线测试。';
     else message = count ? '显示 ' + count + ' 个模型' : '没有匹配的模型。';
     status('model-list-feedback', message, consoleConfigState === 'failed');
   }
@@ -112,6 +122,7 @@ window.DesktopSettings = (() => {
   $('model-filter-clear').onclick = () => {
     modelSearch.value = '';
     modelFilter.value = 'all';
+    window.ModelDirectory?.clearFilters();
     modelListState();
     modelSearch.focus();
   };
@@ -128,13 +139,20 @@ window.DesktopSettings = (() => {
       const profile = models.get(card.dataset.modelId);
       if (!profile) continue;
       const busy = testing.has(profile.id);
-      const cached = tests.get(profile.id);
-      const valid = cached?.signature === signature(profile);
+      const saved = window.ModelDirectory?.entry(profile.id)?.test;
+      const current = tests.get(profile.id);
+      const cached = current?.signature === signature(profile) ? current :
+        saved?.config_revision === profile.config_revision && saved ? {
+          signature: signature(profile), error: saved.status === 'failed', partial: saved.status === 'partial',
+          message: saved.message, at: fmt(new Date(saved.tested_at)), persisted: true
+        } : null;
+      const valid = Boolean(cached);
       const receipt = card.querySelector('.desktop-model-test-state');
       card.querySelector('[data-model-test]').disabled = busy;
       receipt.dataset.state = busy ? 'testing' : valid ? (cached.error ? 'failed' : 'passed') : 'unverified';
       receipt.textContent = busy ? '正在测试连接…' : valid
-        ? (cached.error ? '本页测试失败' : '本页测试通过') + ' · ' + cached.at + ' · ' + cached.message
+        ? (cached.persisted ? '最近测试' : '本页测试') + (cached.error ? '失败' : cached.partial ? '部分通过' : '通过')
+          + ' · ' + cached.at + ' · ' + cached.message
         : '本页尚未测试当前配置。';
     }
   }
@@ -146,7 +164,8 @@ window.DesktopSettings = (() => {
     try {
       const value = await api('models/' + profile.id + '/test', 'POST', {config_revision: profile.config_revision});
       if (value.config_revision == null || value.config_revision === profile.config_revision) {
-        tests.set(profile.id, {signature: signature(profile), message: value.message || '测试完成', at: fmt(new Date())});
+        tests.set(profile.id, {signature: signature(profile), partial: value.status === 'partial',
+          message: value.message || '测试完成', at: fmt(new Date())});
       }
       notice(value.message);
     } catch (error) {
@@ -155,14 +174,15 @@ window.DesktopSettings = (() => {
     } finally {
       testing.delete(profile.id);
       paintTests();
+      window.ModelDirectory?.refresh();
     }
   }
 
   function refreshModels() {
     const active = profiles.find(profile => profile.id === settings?.default_model_id);
     $('model-overview-default').textContent = active ? active.name + (active.enabled ? '' : ' · 已停用') : '未选择默认模型';
-    $('model-overview-total').textContent = profiles.length;
-    $('model-overview-enabled').textContent = profiles.filter(profile => profile.enabled).length;
+    $('model-overview-total').textContent = profiles.length + (window.ModelDirectory?.count() || 0);
+    $('model-overview-enabled').textContent = profiles.filter(profile => profile.enabled).length + (window.ModelDirectory?.enabledCount() || 0);
     markEditing();
     modelListState();
     paintTests();

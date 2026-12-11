@@ -335,6 +335,8 @@ def market_context_fixture(server):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8768)
+    parser.add_argument("--model-service-port", type=int)
+    parser.add_argument("--model-service-evidence", type=Path)
     parser.add_argument("--forecast-fixtures", action="store_true")
     parser.add_argument("--stock-fixture", action="store_true", help="Use synthetic market days and a deterministic stock Agent decision.")
     parser.add_argument("--stock-stream-fixture", action="store_true", help="Use synthetic stock data with a delayed SSE model provider.")
@@ -462,6 +464,20 @@ def main():
                 "market_state": {"type": "string", "enum": ["open", "closed"]}}, "required": ["market_state"]}),
                 "检查需求并给出可验证的步骤。"]
             threading.Thread(target=schema_provider.serve_forever, daemon=True).start()
+        model_provider = None
+        if args.model_service_port:
+            from model_service_fixture import grant_fixture_snapshot, provider, train_fixture
+
+            trained = train_fixture(server.store.root)
+            create_owner = server.engine.memory.create_owner
+
+            def create_model_fixture_owner():
+                identity = create_owner()
+                grant_fixture_snapshot(server.store.root, identity["owner"], trained["snapshot"])
+                return identity
+
+            server.engine.memory.create_owner = create_model_fixture_owner
+            model_provider = provider(args.model_service_port)
         tool_timeline = [] if args.tool_http_port else None
         agent_provider = (start_agent_provider(server, args.agent_provider_port or 0, args.agent_prediction, expert=args.expert_fixture,
                                                tool_timeline=tool_timeline)
@@ -498,6 +514,12 @@ def main():
                 stock_patch.stop()
             for market_patch in reversed(market_patches):
                 market_patch.stop()
+            if model_provider:
+                model_provider.shutdown()
+                model_provider.server_close()
+                if args.model_service_evidence:
+                    args.model_service_evidence.write_text(json.dumps(
+                        {"trained": trained, "model_requests": model_provider.requests}, ensure_ascii=False, indent=2), encoding="utf-8")
             if stock_provider:
                 stock_provider.shutdown()
                 stock_provider.server_close()

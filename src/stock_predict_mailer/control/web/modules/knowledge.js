@@ -1249,7 +1249,8 @@ window.KnowledgeUI = (() => {
   }
   const ragButton = $('knowledge-rag-answer'), ragModel = $('knowledge-rag-model');
   function populateRagModels() {
-    const previous = ragModel.value, enabled = profiles.filter(item => item.enabled);
+    const previous = ragModel.value;
+    const enabled = profiles.filter(item => item.enabled && !window.ModelDirectory?.readiness(item, 'analysis'));
     ragModel.replaceChildren(...enabled.map(item => new Option(item.name, item.id)));
     const preferred = enabled.find(item => item.id === previous) || enabled.find(item => item.id === settings?.default_model_id);
     if (preferred) ragModel.value = preferred.id;

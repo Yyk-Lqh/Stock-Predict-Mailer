@@ -51,6 +51,7 @@ KINDS = {
     workflow_knowledge.KIND: ("多库知识检索", "合并同一授权范围内的多个知识库的文本命中"),
     "list": ("列表操作", "筛选、排序或选择上游列表，输出完整结果和首尾记录"),
     "llm": ("LLM", "调用已配置模型并返回文本或 JSON 对象"),
+    "trained_prediction": ("训练模型预测", "用已启用的训练版本和行情快照生成标的评分"),
     "answer": ("直接回复", "向流程对话交付文本，可继续连接下游节点"),
     "output": ("输出", "返回选定的文本或结构化数据"),
     "human": ("人工介入", "等待运行所有者确认或填写字段，再继续同一次运行"),
@@ -74,6 +75,7 @@ CONFIG = {
     "analysis": {"model", "template", "format", "fields", "tools", "source", *workflow_agent.CONFIG}, "tool": {"binding", "source"},
     "output": {"source", "format", "fields", "template", "continue_flow"},
     "answer": {"template"},
+    "trained_prediction": {"version", "snapshot", "subject", "cutoff", "horizon"},
     "human": {"prompt", "fields", "wait_seconds", "actions", "channel", "dialog"},
     "delivery": {"source", "recipient"},
     "iteration": {"source", "expression", "body", "result_field", "limit", "on_error", "parallel", "flatten"},
@@ -430,6 +432,12 @@ def validate_aggregate_groups(config, key):
 def validate_config(kind, config, key):
     if not isinstance(config, dict) or kind not in CONFIG or set(config) - CONFIG[kind]:
         error(key, "变量流程节点包含未登记的配置")
+    if kind == "trained_prediction" and (
+        set(config) != CONFIG[kind]
+        or any(not isinstance(config.get(field), str) or not config[field] for field in CONFIG[kind] - {"horizon"})
+        or type(config.get("horizon")) is not int
+    ):
+        error(key, "请选择训练版本、快照、标的、截止日及周期", field="version")
     if kind in ("input", "extract"):
         fields({**config, "_input": kind == "input"}, key)
     if kind == "input":
@@ -728,6 +736,8 @@ def outputs(node):
             {"class_name": "text", "class_label": "text", "class_id": "text", "usage": "object"} if kind == "classifier" else {})}
     if kind == "assign":
         return {row["name"]: row["value_type"] for row in workflow_session.assignments(config)}
+    if kind == "trained_prediction":
+        return {"value": "object", "prediction": "object", "source": "object", "score": "number"}
     if kind == "template":
         return {"value": "text", "output": "text"}
     if kind in KNOWLEDGE_KINDS:
@@ -1269,6 +1279,16 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         if "integration" in cfg:
             output["event"] = spec["flow"]["trigger"]["event"]
         return output
+    if kind == "trained_prediction":
+        import asyncio
+
+        from .prediction_catalog import run
+
+        budget.reserve()
+        result = await asyncio.to_thread(run, engine.store, request.get("_owner"), cfg)
+        budget.check()
+        progress.emit("trained_prediction", step=key, label="训练模型已生成评分", **result["source"])
+        return {"value": result["prediction"], "score": result["prediction"]["value"], **result}
     if kind in ("classifier", "branch"):
         scoped = {**values, ".source": bound["source"]} if "source" in bound else values
         effective = {**cfg, "source": ".source"} if "source" in bound else cfg

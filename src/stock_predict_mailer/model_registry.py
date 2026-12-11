@@ -290,7 +290,8 @@ def selected_model(cfg: Config) -> str | None:
 
 
 def predict_snapshot(cfg: Config, snapshot: str, cutoff: str, model_version: str | None = None, *,
-                     allow_demo: bool = False, allow_personal: bool = False) -> dict:
+                     allow_demo: bool = False, allow_personal: bool = False, persist: bool = True) -> dict:
+    """Score a snapshot; console callers persist their own owner-scoped receipt."""
     if model_version is None:
         model_version = selected_model(cfg)
         if model_version is None:
@@ -325,6 +326,7 @@ def predict_snapshot(cfg: Config, snapshot: str, cutoff: str, model_version: str
               "feature_complete_securities": len(rows), "predictions": rankings[:cfg.top_k],
               "stale_calendar_days": (datetime.now(timezone.utc).date() - datetime.fromisoformat(latest).date()).days,
               "training_performed": False, "limitations": manifest["limitations"]}
-    owner_key = digest(cfg.principal.encode())
-    write_json(cfg.workspace / "registry" / "predictions" / owner_key / f"{prediction_id}.json", result)
+    if persist:
+        owner = owner_key(cfg.principal)
+        write_json(cfg.workspace / "registry" / "predictions" / owner / f"{prediction_id}.json", result)
     return result

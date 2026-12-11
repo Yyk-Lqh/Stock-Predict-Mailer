@@ -697,9 +697,10 @@ function renderModels() {
   const root = $('model-list');
   root.replaceChildren();
   for (const p of profiles) {
-    const provider = p.provider === 'mock' ? 'Mock · 离线测试' : 'OpenAI 兼容 API';
+    const provider = window.ModelDirectory?.sources[p.provider] || p.provider;
     const card = text(root, 'article', '', 'record model-card');
     card.dataset.modelId = p.id;
+    card.dataset.source = p.provider;
     card.dataset.enabled = String(p.enabled);
     card.dataset.search = [p.name, p.model, provider, p.provider].join(' ').toLowerCase();
 
@@ -712,7 +713,7 @@ function renderModels() {
 
     const identifier = text(card, 'p', provider + ' / ', 'model-identifier');
     text(identifier, 'code', p.model);
-    if (p.provider !== 'mock') {
+    if (p.provider === 'openai_compatible') {
       const connection = text(card, 'div', '', 'model-pills');
       text(connection, 'span', p.has_secret ? '密钥已设置' : '待配置密钥', p.has_secret ? 'model-pill' : 'model-pill is-warning');
       if (!modelConfigured(p)) text(connection, 'span', '待填写报价', 'model-pill is-warning');
@@ -759,6 +760,7 @@ function renderModels() {
     receipt.setAttribute('role', 'status');
   }
   window.DesktopSettings?.refreshModels();
+  window.ModelDirectory?.refresh();
 }
 function editModel(p, saved = false) {
   if (!saved && window.DesktopSettings?.saving('model')) return;
@@ -1984,6 +1986,7 @@ $('task-form').onsubmit = async event => {
   let extension, canvasReceipt, pendingRun, receiptScope = start;
   try {
     window.AnalysisInput?.validate();
+    if (start.mode === 'standard') window.ModelDirectory?.checkSelection();
     window.ForecastUI?.validate();
     window.KnowledgeUI?.validateTaskSelection();
     const input = JSON.parse($('task-data').value);

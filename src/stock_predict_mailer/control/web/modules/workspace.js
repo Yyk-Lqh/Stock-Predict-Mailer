@@ -555,6 +555,7 @@ window.Workbench = (() => {
   async function identityChanged() {
     if (!ready) return;
     window.ToolsCenter?.identityChanged();
+    window.ModelDirectory?.identityChanged();
     window.KnowledgeUI?.identityReset();
     pendingSubmissions.clear();
     submitErrors.clear();

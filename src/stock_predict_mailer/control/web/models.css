@@ -39,7 +39,7 @@
 .model-library-feedback p { margin: 0; }
 
 #model-list, #model-form, .desktop-model-remote { display: grid; gap: 12px; }
-#model-list .model-card {
+:is(#model-list, .model-trained-list) .model-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 9px;
@@ -112,3 +112,19 @@
   .model-editor-footer p { flex-basis: 100%; }
   .model-editor-footer .btn { flex: 1; }
 }
+
+.model-trained-list { display:grid; gap:12px; margin-block-start:12px; }
+.model-trained-list:empty { margin:0; }
+.model-trained-list details p, .model-directory-state { overflow-wrap:anywhere; }
+.model-trained-list .btn { justify-self:start; }
+.model-discover, .model-prediction-source { padding:10px; border:1px solid var(--rule); border-radius:8px; }
+:is(.model-discover,.model-prediction-source) summary { cursor:pointer; font-weight:650; }
+:is(.model-discover,.model-prediction-source)[open] summary { margin-block-end:10px; }
+.model-discovery-choices { max-height:180px; overflow:auto; display:grid; gap:6px; margin-block:7px; }
+.model-discovery-choices span { overflow-wrap:anywhere; }
+.model-discover > .btn { margin-inline-end:8px; }
+.model-choice-source { margin:10px 6px 4px; }
+.model-choice-reason { margin:0 8px 6px; overflow-wrap:anywhere; }
+.composer-model-list input[type="search"] { width:100%; }
+
+.model-report-sources p { margin:4px 0; overflow-wrap:anywhere; }

@@ -1640,7 +1640,7 @@ window.DesktopWorkbench = (() => {
   }
   function workflowModels(prediction=false) {
     const selectedModel=AnalysisMode.read('model',professional), mainModel=settings?.agents?.main?.model_id;
-    return {items:safeProfiles(),state:consoleConfigState,inherited:selectedModel || mainModel || settings?.default_model_id,
+    return {items:window.ModelDirectory?.workflowItems() || safeProfiles(),state:consoleConfigState,inherited:selectedModel || mainModel || settings?.default_model_id,
       externalAgent:prediction?forecastAgentService():null,
       source:selectedModel?'运行入口选择':mainModel?'主角色模型':'工作区默认模型',
       schemaDraft:(model,description)=>modelDraft(model,description,'json'),

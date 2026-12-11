@@ -923,6 +923,7 @@
               <label class="field"><span>服务类型</span>
                 <select id="model-provider">
                   <option value="mock">Mock · 离线测试</option>
+                  <option value="ollama">本机 Ollama</option>
                   <option value="openai_compatible">OpenAI 兼容 API</option>
                 </select>
               </label>
@@ -935,7 +936,7 @@
               <legend>连接与密钥</legend>
               <div class="model-fields">
                 <label class="field model-field-wide"><span>API 基础地址</span><input id="model-url" type="url" value="https://api.openai.com/v1" required>
-                  <small>包含 /v1，不含 /chat/completions。</small></label>
+                  <small id="model-endpoint-note">包含 /v1，不含 /chat/completions。</small></label>
                 <label class="field model-field-wide"><span>API Key</span><input id="model-key" type="password" autocomplete="new-password">
                   <small>密钥加密存储，保存后不会回显。</small></label>
               </div>
@@ -1363,5 +1364,6 @@
 <script src="/knowledge-import.js" defer></script>
 <script src="/tools-center.js" defer></script>
 <script src="/memory.js?v=company-labels" defer></script>
+<script src="/model-directory.js" defer></script>
 </body>
 </html>

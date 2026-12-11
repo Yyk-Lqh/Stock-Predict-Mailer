@@ -72,6 +72,8 @@ GROUPS = {
         Scenario("validation", "validation", 18799, "validationQA"),
     ),
     "entries": (
+        Scenario("model-services", "browser_model_services.js", 19871, "modelServicesQA", query="#settings",
+                 options=("--model-service-port", "19872")),
         Scenario("schedule", "schedule", 18808, "workflowScheduleQA"),
         Scenario("webhook", "webhook", 18809, "workflowWebhookQA"),
         Scenario("github-push", "github", 18810, "workflowGitHubQA"),
@@ -338,6 +340,12 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     raise RuntimeError(f"Invalid screenshot stage: {stage!r}")
                 if scenario.name == TOOL_DIRECTORY:
                     capture_tool_stage(browser, stage, folder)
+                elif stage == "model-services-mobile":
+                    browser("viewport", "390x844")
+                    if browser("js", "document.documentElement.scrollWidth <= innerWidth") != "true":
+                        raise RuntimeError("The model directory exceeds the narrow viewport")
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "1600x1000")
                 elif stage == "finance-source-narrow":
                     browser("viewport", "390x844")
                     fitted = browser("js", "document.querySelector('.tools-dialog-finance-source').getBoundingClientRect().width < innerWidth")
@@ -360,6 +368,8 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
     trace_path = folder / ("model-and-market.json" if scenario.name == "market-context" else "model-and-mcp.json")
     traced = scenario.name in (TOOL_DIRECTORY, "finance-context-mcp", "market-context", "tool-input-preview")
     options = scenario.options + (("--tool-evidence", str(trace_path)) if traced else ())
+    if scenario.name == "model-services":
+        options += ("--model-service-evidence", str(folder / "model-requests.json"))
     with log.open("wb") as output:
         fixture = subprocess.Popen([sys.executable, "-u", "tests/" + scenario.fixture, "--port", str(scenario.port),
                                     "--stop-on-stdin-eof", *options], cwd=ROOT, env=env, stdin=subprocess.PIPE,

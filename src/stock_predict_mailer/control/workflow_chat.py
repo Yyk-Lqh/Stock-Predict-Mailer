@@ -137,7 +137,7 @@ class WorkflowChat:
                 if flow["mode"] == "system":
                     check_system_analysis(self.engine, settings)
                 else:
-                    freeze(self.submission(flow, "validate"), self.engine, settings)
+                    freeze(self.submission(flow, "validate"), self.engine, settings, owner=owner)
             except ServiceError as error:
                 flow.update(runnable=False, reason=error.message)
                 if isinstance(error, WiringError):
@@ -241,12 +241,12 @@ class WorkflowChat:
                 settings = self.engine.execution_settings(settings, raw.get("model_id"), raw.get("tools"))
                 if pending:
                     raise WiringError([issue("NODE_DRAFT", "请先保存节点参数", node=node) for node, _ in pending])
-                spec = freeze(submission, self.engine, settings)
+                spec = freeze(submission, self.engine, settings, owner=owner)
                 saved, version = spec["graph"], spec["version"]
             except ServiceError as error:
                 if not draft:
                     raise
-                problems = workflow_issues(submission, self.engine, settings)
+                problems = workflow_issues(submission, self.engine, settings, owner=owner)
                 if hasattr(error, "issues") and pending:
                     problems.extend(error.issues)
                 if not any(item["severity"] == "error" for item in problems):
@@ -283,7 +283,7 @@ class WorkflowChat:
         config = workflow_entry.config(flow["graph"], kind)
         if config is None or flow.get("draft") or flow.get("draft_edits"):
             raise ServiceError("INVALID_WORKFLOW", "请先保存可运行的触发流程版本")
-        spec = freeze(self.submission(flow, "trigger-check"), self.engine, self.store.settings())
+        spec = freeze(self.submission(flow, "trigger-check"), self.engine, self.store.settings(), owner=owner)
         if kind == "schedule":
             request = {"message": config.get("message", "")}
         if kind == "integration" and request is None:
@@ -314,7 +314,7 @@ class WorkflowChat:
             raise WiringError([issue("NODE_DRAFT", "请先保存节点参数", node=node) for node, _ in flow["draft_edits"]])
         if flow.get("draft"):
             settings = self.engine.execution_settings(self.store.settings(), raw.get("model_id"), raw.get("tools"))
-            freeze(self.submission(flow, key), self.engine, settings)
+            freeze(self.submission(flow, key), self.engine, settings, owner=owner)
         variables = "fields" in flow
         if not variables and not message.strip():
             raise ServiceError("INVALID_INPUT", "请填写分析需求")

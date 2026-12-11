@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .execution import DEFAULT_EFFORT, PRESETS, Effort
 from .models import WORKFLOW_CAPABILITIES, WORKFLOW_PARAMETERS, valid_workflow_parameter
+from .ollama_models import PROBE_CAPABILITIES, loopback_url
 
 ROLES = ("main", "prediction", "risk", "advice")
 PARAMETERS = {*WORKFLOW_PARAMETERS, "response_format", "seed"}
@@ -39,7 +40,7 @@ class PriorityPricing(Closed):
 class ModelProfile(Closed):
     reasoning_effort_map: dict[Effort, str] = Field(default_factory=dict)
     name: str = Field(min_length=1, max_length=100)
-    provider: Literal["mock", "openai_compatible"] = "mock"
+    provider: Literal["mock", "openai_compatible", "ollama"] = "mock"
     base_url: str = "https://api.openai.com/v1"
     model: str = Field(default="mock-analysis", min_length=1, max_length=200)
     timeout_seconds: int = Field(default=20, ge=1, le=120)
@@ -56,7 +57,14 @@ class ModelProfile(Closed):
 
     @model_validator(mode="after")
     def compatible(self):
-        self.base_url = endpoint(self.base_url)
+        self.base_url = loopback_url(self.base_url) if self.provider == "ollama" else endpoint(self.base_url)
+        if self.provider == "ollama":
+            if set(self.workflow_capabilities) - PROBE_CAPABILITIES:
+                raise ValueError("当前 Ollama 路径无法验证声明的模型能力")
+            if self.input_usd_per_million is None:
+                self.input_usd_per_million = 0.0
+            if self.output_usd_per_million is None:
+                self.output_usd_per_million = 0.0
         if self.priority_pricing and (
                 self.provider != "openai_compatible" or self.input_usd_per_million is None or self.output_usd_per_million is None
                 or self.priority_pricing.input_usd_per_million < self.input_usd_per_million

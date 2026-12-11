@@ -65,7 +65,26 @@ def filing_review():
     ], [_edge("request", "document"), _edge("document", "review"), _edge("review", "reply")])
 
 
+def research_approval():
+    return _definition("stock-research-approval", "研究结论人工复核",
+                       "提交研究草稿，由人工核对来源、数据日期和结论，确认后交付原稿。", [
+        _node("draft", "input", "研究结论草稿", 0, fields=[
+            {"name": "conclusion", "type": "text", "label": "待复核结论", "required": True},
+        ]),
+        _node("review", "human", "核对证据与结论", 1, channel="webapp", wait_seconds=900, fields=[],
+              prompt="请核对证券代码、资料来源、数据日期，以及结论是否有证据支撑。\n\n{{draft.conclusion}}",
+              actions=[{"id": "approve", "label": "通过复核", "style": "primary"},
+                       {"id": "revise", "label": "退回修改", "style": "outline"}]),
+        _node("approved", "answer", "交付已复核结论", 2, y=24,
+              template="人工复核已通过。\n\n{{draft.conclusion}}"),
+        _node("revise", "answer", "退回修改", 2, template="本轮已退回。请核对证据后重新提交。"),
+        _node("expired", "answer", "复核超时", 2, y=296, template="本轮复核已超时。请重新发起复核。"),
+    ], [_edge("draft", "review"), _edge("review", "approved", "approve"),
+        _edge("review", "revise", "revise"), _edge("review", "expired", "timeout")])
+
+
 DEFINITIONS = {
     "stock-market-snapshot": market_snapshot,
     "stock-filing-review": filing_review,
+    "stock-research-approval": research_approval,
 }

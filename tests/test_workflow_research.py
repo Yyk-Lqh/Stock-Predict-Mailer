@@ -95,6 +95,19 @@ class ResearchWorkflowTests(unittest.TestCase):
         for token in ("核对经营现金流", "synthetic-filing.txt", "cash flow 120"):
             self.assertIn(token, prompt)
 
+    def test_research_approval_waits_and_reject_does_not_deliver_draft(self):
+        flow_id = "stock-research-approval"
+        for action, expected in (("approve", "人工复核已通过。"), ("revise", "本轮已退回。")):
+            with self.subTest(action=action):
+                tid = self.run_default_template(flow_id, conclusion="待核对的合成原稿")
+                self.waiting(tid, "review")
+                self.assertFalse(any(event["kind"] == "workflow_reply" for event in self.events({"id": tid})))
+                self.resume(tid, "review", action)
+                result = self.reply(self.terminal(tid))
+                self.assertIn(expected, result)
+                self.assertEqual("待核对的合成原稿" in result, action == "approve")
+        self.assertFalse(self.provider.requests)
+
     def test_full_research_resumes_merges_evidence_and_replays_chart(self):
         owner = self.server.engine.memory.owner(self.client.headers["X-Memory-Key"])
         kb = self.server.engine.knowledge

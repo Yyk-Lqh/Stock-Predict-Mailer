@@ -3,7 +3,9 @@ import json
 import time
 import unittest
 import uuid
-from unittest.mock import AsyncMock, patch
+from email.message import Message
+from io import BytesIO
+from unittest.mock import AsyncMock, Mock, patch
 
 import test_control
 from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
@@ -101,6 +103,42 @@ class ModeIsolationTests(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/memory/" + mid, headers=STANDARD).status_code, 403)
         self.assertEqual(self.client.delete("/api/memory/" + mid, headers=PROFESSIONAL).status_code, 200)
         self.assertEqual(self.client.get("/api/memory", headers=STANDARD).json(), normal_memory)
+
+    def test_mode_rejection_discards_only_bounded_authenticated_json_before_responding(self):
+        path = "/api/workflows/definitions/saved-flow/schedule"
+
+        def send(headers):
+            request = self.client.build_request(
+                "PUT", path, headers={**STANDARD, **headers}, json={"enabled": True, "revision": 1},
+            )
+            cls = self.server.RequestHandlerClass
+            handler = cls.__new__(cls)
+            handler.server = self.server
+            handler.path = path
+            handler.headers = Message()
+            for name, value in request.headers.multi_items():
+                handler.headers[name] = value
+            handler.rfile = BytesIO(request.content)
+            handler.connection = Mock()
+            responses = []
+
+            def output(body, status):
+                responses.append((status, body["error"]["code"], handler.rfile.tell()))
+
+            handler.output = output
+            handler.handle_request(request.method)
+            return responses, len(request.content)
+
+        cases = (
+            ({}, True),
+            ({"X-CSRF-Token": ""}, False),
+            ({"Content-Type": "text/plain"}, False),
+            ({"Content-Length": str(1024 * 1024 + 1)}, False),
+        )
+        for overrides, reads_body in cases:
+            with self.subTest(overrides=overrides):
+                responses, size = send(overrides)
+                self.assertEqual(responses, [(403, "FORBIDDEN", size if reads_body else 0)])
 
     def test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode(self):
         from test_workflow_chat import BASE

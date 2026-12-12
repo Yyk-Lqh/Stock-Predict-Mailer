@@ -10,9 +10,12 @@
   拖动时滑块连续移动，预览按动画帧合并刷新；松手或收起面板时才提交一次档位，避免每次移动触发表单重算和输入框布局。方向键、Home/End仍按实际档位选择。
 - 麦克风使用浏览器的 `SpeechRecognition` 或 `webkitSpeechRecognition`，由用户点击后启动，识别文本进入原输入框。不支持时按钮禁用并说明原因；麦克风授权、识别服务可用性由浏览器决定。语音识别不在本机后端实现。
 - 蓝色上箭头仍为原表单的提交按钮；Enter 发送、Shift+Enter 换行和中文输入法保护继续生效。任务进行时保留停止任务入口。
+- 窄屏下，资料、权限、专家和工具按钮按可用宽度换行。菜单从对话栏右侧对齐，长名称保留完整的无障碍标签。
 
 实现位于 `web/modules/composer-controls.js`，使用原有模型设置、推理控制、通知授权和任务 API。`scripts/build_console.py` 将其放在对话栏模块之后加载。启动等待 DOM 解析完成，避免本地 API 提前返回时漏掉工作台初始化。
 
 在 `tests/browser_console_fixture.py --port 8768` 隔离服务中，通过 gstack `/browse` 运行 `tests/browser_composer_controls.js` 和 `tests/browser_analysis_input.js`。前者覆盖模式模型选择与实际任务、角色配置、强度同步、邮件权限和资料菜单，后者完成 Mock 分析并检查消息和结构化参数。另检查 1440 px 桌面与 390 px 手机布局。未测试真实麦克风录音，未调用外部模型或真实 SMTP。
+
+使用 `python scripts/run_workflow_browser.py --case standard-composer-320 --case standard-composer-390` 复跑两种窄屏下的对话栏、菜单、回执和取消操作。
 
 控制台单元回归 `test_control.py` 共44项通过；JS语法、Ruff、bundle一致性与仓库卫生检查通过。

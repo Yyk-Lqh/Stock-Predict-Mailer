@@ -35,6 +35,7 @@ class Scenario:
     signal: str = "stage"
     success: tuple[str, ...] = SUCCESS
     reload_on_pass: bool = False
+    viewport: str = "1600x1000"
 
 
 HTTP_FIXTURE = "browser_workflow_http_fixture.py"
@@ -73,6 +74,10 @@ GROUPS = {
     ),
     "entries": (
         Scenario("console-not-found", "", 19907),
+        Scenario("standard-composer-320", "browser_standard_composer_narrow.js", 19918, "standardComposerNarrowQA",
+                 options=("--mock-delay", "2.4"), query="#analysis", viewport="320x844"),
+        Scenario("standard-composer-390", "browser_standard_composer_narrow.js", 19918, "standardComposerNarrowQA",
+                 options=("--mock-delay", "2.4"), query="#analysis", viewport="390x844"),
         Scenario("model-services", "browser_model_services.js", 19871, "modelServicesQA", query="#settings",
                  options=("--model-service-port", "19872")),
         Scenario("schedule", "schedule", 18808, "workflowScheduleQA"),
@@ -355,7 +360,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
         return browser_command(browse, env, *args)
 
     script = scenario.script if scenario.script.endswith(".js") else f"browser_workflow_{scenario.script}.js"
-    browser("viewport", "1600x1000")
+    browser("viewport", scenario.viewport)
     # Clear the preceding test's origin state on a static asset, before the console initializes.
     browser("goto", origin + "/style.css")
     browser("js", "localStorage.clear(); sessionStorage.clear();")

@@ -341,7 +341,7 @@ function notice(message, error = false) {
   noticeTimer = setTimeout(() => { el.hidden = true; }, error ? 12000 : 6000);
 }
 async function api(path, method = 'GET', body, signal, context) {
-  const response = await fetch('/api/' + path, {
+  const options = {
     method,
     signal,
     headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'X-Memory-Key': context?.key ?? memoryKey,
@@ -349,9 +349,22 @@ async function api(path, method = 'GET', body, signal, context) {
       ...(context?.knowledgeLibrary ? {'X-Knowledge-Library': context.knowledgeLibrary} : {}),
       ...(context?.mode ? {'X-Analysis-Mode': context.mode} : {})},
     body: body === undefined ? undefined : JSON.stringify(body)
-  });
-  const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(`${data.error?.code || response.status} · ${data.error?.message || '请求失败'}`), {status:response.status, issues:data.error?.issues});
+  };
+  let response;
+  try {
+    response = await fetch('/api/' + path, options);
+  } catch (error) {
+    if (signal?.aborted || error.name !== 'TypeError') throw error;
+    throw new Error('无法连接控制台。请确认服务正在运行后重试。');
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch (error) {
+    if (signal?.aborted || error.name === 'AbortError') throw error;
+    throw Object.assign(new Error(`无法读取控制台响应（HTTP ${response.status}）。`), {status: response.status});
+  }
+  if (!response.ok) throw Object.assign(new Error(`${data?.error?.code || response.status} · ${data?.error?.message || '请求失败'}`), {status:response.status, issues:data?.error?.issues});
   return data;
 }
 function action(label, fn) {

@@ -251,6 +251,7 @@ window.PonyOffice = (() => {
       screen.monitor.style.fill=actor.sleeping?'#080808':'';
       const joints=pose.joints;
       pony.dataset.operation=actor.pose==='seated'?joints.operation.label:actor.pose;
+      pony.dataset.gesture=pose.gesture||'';
       if(action) {pony.dataset.doorPhase=action.phase;pony.dataset.doorSide=action.side;}
       else {delete pony.dataset.doorPhase;delete pony.dataset.doorSide;}
       pony.dataset.mood=actor.sleeping?'打瞌睡':working?'专注工作':actor.pose==='seated'?'放松':'观察环境';

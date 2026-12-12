@@ -52,4 +52,32 @@ for(let i=0;i<47*60;i++) {
 }
 assert.ok(slept&&paused,'idle lifecycle includes observable sleep and input pause');
 assert.equal(rig.expression({seed:0,pose:'seated',state:'idle'},40,'贪吃蛇',true).nod,0,'reduced motion suppresses nodding');
+
+const standing={seed:0,pose:'idle',state:'idle',deskX:230,deskY:160};
+const sitting={...standing,pose:'seated'};
+const origin={x:230,y:230};
+const sample=(actor,time,gesture)=>rig.arms(actor,origin,Number(actor.pose==='seated'),time,'扫雷',false,gesture);
+for(const [actor,time,name,left,right] of [
+  [standing,2,'wave',true,false], [standing,14,'look',false,false],
+  [sitting,2,'stretch',true,true], [sitting,14,'think',false,true],
+]) {
+  const gesture=rig.idleGesture(actor,time);
+  assert.equal(gesture.name,name);
+  const animated=sample(actor,time,gesture), normal=sample(actor,time,null);
+  for(const [side,moved] of [['left',left],['right',right]]) {
+    assert.equal(dist(animated[side].hoof,normal[side].hoof)>4,moved,`${name} expected ${side} hoof motion`);
+    assert.ok(Math.abs(dist(animated[side].shoulder,animated[side].elbow)-24)<1e-8);
+    assert.ok(Math.abs(dist(animated[side].elbow,animated[side].hoof)-25)<1e-8);
+  }
+  for(const phase of Array.from({length:169},(_,i)=>time-1+i/60)) {
+    const joints=sample(actor,phase,rig.idleGesture(actor,phase));
+    assert.ok(joints.left.reachable&&joints.right.reachable,`${name} stays reachable throughout`);
+  }
+  assert.equal(rig.idleGesture(actor,time,true),null,'reduced motion has no idle gesture');
+  assert.equal(rig.idleGesture({...actor,state:'running'},time),null,'task preempts the gesture');
+  assert.equal(rig.idleGesture({...actor,pose:'walking'},time),null,'walking keeps the traced gait');
+  assert.equal(rig.idleGesture({...actor,doorAction:{}},time),null,'door keeps control of hoof contact');
+}
+assert.notEqual(rig.idleGesture(sitting,2)?.name,rig.idleGesture({...sitting,seed:1},2)?.name,'roles do not gesture in sync');
+
 console.log(`Foreleg geometry passed: 55,440 samples; ${contacts} mouse contacts, fixed lengths, alternating typing and continuous device transitions.`);

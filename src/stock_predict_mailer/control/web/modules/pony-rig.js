@@ -6,6 +6,32 @@ globalThis.PonyRig = (() => {
   const smooth = x => { x=clamp(x,0,1); return x*x*(3-2*x); };
   const mix = (a,b,t) => a+(b-a)*t;
   const point = (a,b,t) => ({x:mix(a.x,b.x,t),y:mix(a.y,b.y,t)});
+  const deskGestures = ['stretch', 'think'];
+  const standingGestures = ['wave', 'look'];
+  function idleGesture(actor, time, reduced=false) {
+    if (reduced || actor.doorAction || actor.state !== 'idle' || !['idle', 'seated'].includes(actor.pose)) return null;
+    const seed = actor.seed || 0;
+    const clock = time + seed * 3.17;
+    const age = clock % 12 - 1;
+    if (age <= 0 || age >= 2.8) return null;
+    const choices = actor.pose === 'seated' ? deskGestures : standingGestures;
+    const name = choices[(Math.floor(clock / 12) + seed) % choices.length];
+    const weight = smooth(age / .55) * smooth((2.8 - age) / .65);
+    return {name, age, weight};
+  }
+  function gestureHoof(target, side, gesture) {
+    if (!gesture) return target;
+    const {name, age, weight} = gesture;
+    if (name === 'stretch') return point(target, {x:side === 'left' ? -56 : 56, y:-85}, weight);
+    if (name === 'think' && side === 'right') return point(target, {x:25, y:-85}, weight);
+    if (name === 'wave' && side === 'left') {
+      const swing = Math.sin(age * Math.PI * 3.2);
+      const lifted = point(target, {x:-45 + swing * 6, y:-70 + swing * 5}, weight);
+      lifted.x -= Math.sin(weight * Math.PI) * 8;
+      return lifted;
+    }
+    return target;
+  }
   function solve(shoulder, target, bend = 1, upper = 24, lower = 25) {
     const dx=target.x-shoulder.x, dy=target.y-shoulder.y, raw=Math.hypot(dx,dy);
     // Keep a visible elbow bend at full reach and prevent folding back onto the shoulder.
@@ -34,7 +60,7 @@ globalThis.PonyRig = (() => {
       click:input && mouse>.98 && !reduced && Math.sin(clock*4)> .9,
       label:!input?'观察屏幕':mouse>.9?'操作鼠标':mouse>.1?'移动前蹄':'交替输入'};
   }
-  function arms(actor, origin, sit, time, mode, reduced=false) {
+  function arms(actor, origin, sit, time, mode, reduced=false, gesture=null) {
     const op=operation(actor,time,mode,reduced), amount=smooth(sit);
     const toLocal = p => ({x:(actor.deskX+p.x-origin.x)/scale,y:(actor.deskY+p.y-origin.y)/scale});
     const left=toLocal({...desk.keyboard.left,y:desk.keyboard.left.y-op.leftLift});
@@ -45,8 +71,10 @@ globalThis.PonyRig = (() => {
     const stride=actor.pose==='walking' && !reduced ? Math.sin(actor.phase)*3 : 0;
     const standingLeft={x:-17+stride*.35,y:-20+stride}, standingRight={x:17-stride*.35,y:-20-stride};
     const shoulderY=mix(-50,-55,amount);
-    return {left:solve({x:-mix(18,23,amount),y:shoulderY},point(standingLeft,left,amount),-1),
-      right:solve({x:mix(18,23,amount),y:shoulderY},point(standingRight,right,amount),1), operation:op,
+    const leftTarget=gestureHoof(point(standingLeft,left,amount),'left',gesture);
+    const rightTarget=gestureHoof(point(standingRight,right,amount),'right',gesture);
+    return {left:solve({x:-mix(18,23,amount),y:shoulderY},leftTarget,-1),
+      right:solve({x:mix(18,23,amount),y:shoulderY},rightTarget,1), operation:op,
       contacts:{left, right, mouse}, amount};
   }
   const path = arm => `M${arm.shoulder.x} ${arm.shoulder.y}L${arm.elbow.x.toFixed(3)} ${arm.elbow.y.toFixed(3)}L${arm.hoof.x.toFixed(3)} ${arm.hoof.y.toFixed(3)}`;
@@ -186,6 +214,7 @@ globalThis.PonyRig = (() => {
   function render(rig,actor,time,sit,origin,scaleX,mode,reduced=false) {
     const moving=actor.pose==='walking'&&!reduced,action=actor.doorAction;
     const face=expression(actor,time,mode,reduced),sample=moving?sampleWalk(actor.phase):PonyReference.still;
+    const gesture=idleGesture(actor,time,reduced || face.sleep>.01);
     paintPose(rig,sample);
     attr(rig['reference-body'],'display',moving?'inline':'none');
     attr(rig['rest-body'],'display',moving?'none':'inline');
@@ -209,8 +238,16 @@ globalThis.PonyRig = (() => {
       attr(rig['neck-backing'],'d',contour(head.collar));
       attr(rig['neck-anatomy'],'d',contour(head.head)+(moving?contour(sample.body)+compound(sample.bodyIslands):rig.torso.getAttribute('d')));
     }
-    const tilt=action?action.look*4:0;
+    const gaze=gesture?.name==='look' ? Math.sin(gesture.age*2.8)*gesture.weight : 0;
+    const tilt=action?action.look*4:gaze*10;
     attr(rig.head,'transform',`rotate(${tilt} 0 -65)`);
+    const blinkClock=(time+(actor.seed||0)*.73)%6.1;
+    const blink=!reduced && !action && actor.pose==='idle' && actor.state==='idle' ?
+      .88*smooth(blinkClock/.09)*smooth((.23-blinkClock)/.14) : 0;
+    const eyelids=blink ? `translate(0 ${-96*blink}) scale(1 ${1-blink})` : '';
+    attr(rig.eyes,'transform',eyelids);
+    attr(rig['eye-clip'],'transform',eyelids);
+    attr(rig.pupil,'transform',gaze ? `translate(${gaze*2.5} 0)` : '');
     const legPose=legs(actor,sit,reduced),lean=action?actor.heading*action.lean:0;
     // A sitting turn can pass through scaleX=0. With no door lean there is
     // no world-space offset to undo; avoid the undefined 0/0 at that instant.
@@ -221,7 +258,7 @@ globalThis.PonyRig = (() => {
     }
     attr(rig['rest-legs'],'opacity',1-sit);
     // Solid swept contours conceal the fixed-length contact skeleton.
-    const joints=arms(actor,origin,sit,time,mode,reduced);
+    const joints=arms(actor,origin,sit,time,mode,reduced,gesture);
     for(const side of ['left','right']) {
       let arm=joints[side];
       if(action&&side==='right') arm=doorArm(actor,origin,scaleX,arm,action.open);
@@ -231,10 +268,10 @@ globalThis.PonyRig = (() => {
       attr(nodes.hoof,'cx',arm.hoof.x);attr(nodes.hoof,'cy',arm.hoof.y);
       joints[side]=arm;
     }
-    const anchor=sit>.1||action?rig.head:rig.torso.parentNode;
+    const anchor=sit>.1||action||gesture?.name==='wave'?rig.head:rig.torso.parentNode;
     if(rig.armsLayer.nextSibling!==anchor) rig.rig.insertBefore(rig.armsLayer,anchor);
-    return {face,joints,moving,sourceFrame:moving?sample.frame:null};
+    return {face,joints,moving,gesture:gesture?.name,sourceFrame:moving?sample.frame:null};
   }
-  return {scale,desk,solve,arms,operation,path,smooth,expression,legs,doorArm,markup,
+  return {scale,desk,solve,arms,operation,path,smooth,expression,legs,doorArm,markup,idleGesture,
     contour,compound,sampleWalk,seated,solidArm,bind,paintPose,paintReference,render};
 })();

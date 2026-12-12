@@ -28,7 +28,6 @@
   const path = (mode, extras = {}) => ({...AnalysisMode.capture(), mode, ...extras});
   const record = id => $('record-list').querySelector(`[data-task-id="${id}"]`);
   const originalFetch = window.fetch, originalConfirm = window.confirm;
-  const report = () => [...document.querySelectorAll('dialog[open] iframe')].find(frame => frame.srcdoc.includes('DEMO.SZ'));
   function openGuide() {
     click($('account-toggle'), 'Avatar menu');
     click($('account-guide'), 'Usage guide');
@@ -48,9 +47,11 @@
     set(query, 'ＱＡ无匹配章节');
     assert($('guide-search-status').textContent.includes('没有匹配'), 'Lookup empty state missing');
     set(query, '模型密钥');
-    assert($('guide-search-links').firstElementChild.textContent === '设置与个人资料', 'Lookup did not prioritize the model settings alias');
-    set(query, '本轮准备 继续核对');
-    assert($('guide-search-links').firstElementChild.textContent === '专家模式', 'Lookup did not resolve multi-word query');
+    assert($('guide-search-links').querySelector('a').textContent === '设置与个人资料', 'Lookup did not prioritize the model settings alias');
+    set(query, 'ＡＰＩ 密钥');
+    assert($('guide-search-links').querySelector('.hint').textContent.includes('API 密钥'), 'Lookup did not include context');
+    set(query, '本轮准备，继续核对');
+    assert($('guide-search-links').querySelector('a').textContent === '专家模式', 'Lookup did not resolve punctuation-separated words');
     $('guide-search').requestSubmit();
     assert(location.hash === '#overview/experts' && document.activeElement === $('guide-experts-title'), 'Lookup did not focus the expert chapter');
     assert($('guide-search-results').hidden && chapter('experts').textContent.includes('尚缺资料'), 'Expert guide content or lookup reset missing');
@@ -71,6 +72,19 @@
     await ConsoleGuide.load();
     assert($('guide-readiness').textContent.includes('缺少 API 密钥'), 'Incomplete model was presented as ready');
     window.fetch = originalFetch;
+    const previousModel = AnalysisMode.read('model', 'standard');
+    AnalysisMode.write('model', 'deleted-guide-model', 'standard');
+    window.fetch = (url, options) => url === '/api/models' ? Promise.resolve(Response.json([
+      {id:'guide-ready-mock', name:'另一个可用模型', provider:'mock', enabled:true}
+    ])) : originalFetch(url, options);
+    await ConsoleGuide.load();
+    assert($('guide-readiness').textContent.includes('本轮所选模型已删除'), 'Missing explicit model was treated as no selection');
+    click($('guide-model'), 'Check deleted model');
+    await wait(() => location.hash === '#settings/models' && visible($('models')), 'Deleted model recovery destination');
+    AnalysisMode.write('model', previousModel ?? null, 'standard');
+    window.fetch = originalFetch;
+    history.back();
+    await wait(() => location.hash === '#overview', 'Return from model recovery');
     stages.push('guide-search-expert-destination-and-missing-model-key');
     window.fetch = (url, options) => url === '/api/settings'
       ? Promise.resolve(Response.json({error: {message: '合成配置读取失败'}}, {status: 503})) : originalFetch(url, options);
@@ -94,7 +108,30 @@
     click($('start-analysis'), 'Ordinary workbench');
     const draftId = await Workbench.newAnalysis();
     const draft = '原会话的草稿应保留';
+    set($('p-model-version'), 'partial-draft-fixture');
+    openGuide();
+    await wait(() => $('guide-draft').textContent.includes('有保留'), 'The guide did not recognize a partially filled forecast');
+    click($('start-analysis'), 'Back to ordinary workbench');
     set($('conversation-message'), draft);
+    openGuide();
+    let release, posted, returned = false;
+    const delayed = new Promise(resolve => { release = resolve; });
+    window.fetch = (url, options) => {
+      const reply = originalFetch(url, options);
+      if (url !== '/api/conversations' || options?.method !== 'POST') return reply;
+      posted = true;
+      return Promise.all([reply, delayed]).then(([response]) => { returned = true; return response; });
+    };
+    window.confirm = () => true;
+    click($('try-sample'), 'Delayed offline sample');
+    try {
+      await wait(() => posted, 'Sample did not reach conversation creation');
+      topic('knowledge');
+      press(chapter('knowledge'), '打开知识库');
+      release();
+      await wait(() => returned && !$('try-sample').disabled, 'Delayed sample response did not settle');
+      assert(location.hash === '#knowledge' && $('conversation-id').value === draftId, 'Delayed sample changed the chosen page or conversation');
+    } finally { release(); window.fetch = originalFetch; }
     openGuide();
     window.confirm = () => true;
     click($('try-sample'), 'Offline sample');
@@ -118,19 +155,24 @@
     click(await wait(() => record(accepted.id), 'Task records find the same analysis'), 'Open task');
     await wait(() => $('record-detail').querySelector('.record-events li'), 'Execution history');
     press($('record-detail'), '查看报告与证据');
-    (await wait(report, 'Persisted report')).closest('dialog').close();
-    press($('record-detail'), '返回任务列表');
-    assert($('record-query').value === 'DEMO.SZ' && document.activeElement === record(accepted.id), 'Report path lost the original search or focus');
+    await wait(() => Workbench.result()?.id === accepted.id && visible($('analysis-pane-report')) &&
+      $('report').textContent.includes('DEMO.SZ'), 'Persisted report');
+    click(await wait(() => document.querySelector('.desktop-report-back'), 'Report return action'), 'Return to task records');
+    await wait(() => visible(record(accepted.id)) && document.activeElement === record(accepted.id),
+      'Report path lost the original record focus');
+    assert($('record-query').value === 'DEMO.SZ', 'Report path lost the original search');
     stages.push('ordinary-isolated-example-progress-report-and-history');
 
     openGuide();
     selectMode('focus');
     await wait(() => visible($('guide-recent')) && $('guide-task').textContent.includes('报告可查看'), 'Ordinary report readiness in professional mode');
+    $('guide-recent').focus();
     click($('guide-recent'), 'Recent ordinary task');
     await wait(() => location.hash === '#records/task/' + accepted.id && AnalysisMode.active() === 'standard' &&
       $('record-detail').textContent.includes(accepted.id), 'Recent task route did not switch to its mode');
     history.back();
-    await wait(() => location.hash === '#overview', 'History returns to guide');
+    await wait(() => location.hash === '#overview' && AnalysisMode.active() === 'professional' &&
+      document.activeElement === $('guide-recent'), 'History returns to guide, original mode and recent-task focus');
 
     topic('workflows');
     press(chapter('workflows'), '打开专业模式流程目录');
@@ -185,7 +227,7 @@
     const links = [
       ['knowledge', '打开知识库', '#knowledge', () => visible($('knowledge-section')) || document.body.dataset.view === 'knowledge'],
       ['tools', '打开工具中心的 MCP 列表', '#tools', () => document.querySelector('[data-tools-tab=mcp]').getAttribute('aria-selected') === 'true'],
-      ['settings', '打开模型服务', '#settings', () => visible($('models'))],
+      ['settings', '打开模型服务', '#settings/models', () => visible($('models'))],
       ['settings', '打开个人资料', '#profile', () => visible($('profile-heading'))],
       ['mail', '打开邮件与授权', '#settings', () => visible($('mail-allowlist'))],
       ['memory', '打开记忆管理', '#settings/memory', () => visible($('memory-policy'))],

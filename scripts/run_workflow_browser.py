@@ -88,6 +88,8 @@ GROUPS = {
         Scenario("github-push", "github", 18810, "workflowGitHubQA"),
         Scenario("github-release", "github", 18810, "workflowGitHubQA", query="?event=release"),
         Scenario("mode-isolation", "browser_mode_isolation.js", 18768, "modeIsolation", signal="state"),
+        Scenario("record-recovery", "browser_record_recovery.js", 19869, "recordRecoveryQA",
+                 options=("--record-fixtures",), query="#records"),
     ),
     "templates": (
         Scenario("default-templates", "default_templates", 20196, "workflowTemplateQA", options=STOCK, query="#workflow-catalog"),

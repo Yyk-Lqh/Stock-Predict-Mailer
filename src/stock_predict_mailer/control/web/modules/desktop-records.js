@@ -185,14 +185,14 @@ window.DesktopRecords = (() => {
     clearDetail();
     window.ConsoleNavigation.recordChanged('',false,true);
     selectTab('tasks');
-    focus?.focus({preventScroll:true});
+    (focus?.isConnected && focus.checkVisibility() ? focus : $('records-heading')).focus({preventScroll:true});
   }
   function inspectRun(task){
     if(taskMode(task)!==AnalysisMode.active())return;
     useRange(AnalysisMode.active());
     openDetail(task,cache.get(task.id)?.node);
   }
-  function openDetail(task,row,{restore=false,y=0,replaceRoute=false}={}){
+  function openDetail(task,row,{restore=false,y=0,replaceRoute=false,freshTask=false}={}){
     if(taskMode(task)!==context().mode)return;
     if(!viewing())return window.ConsoleNavigation.recordChanged(task.id,context().mode==='legacy');
     if(!restore&&!selected&&tab==='tasks')scrolls.tasks=scrollY;
@@ -205,7 +205,7 @@ window.DesktopRecords = (() => {
     selected=entry;selectTab('tasks',false);
     drawDetail(entry,'正在读取任务详情…');
     if(!restore){detailHost.focus({preventScroll:true});scrollTo(0,0);}
-    loadDetail(entry).then(()=>{if(restore&&owns(entry))restoreScroll();});
+    loadDetail(entry,{freshTask}).then(()=>{if(restore&&owns(entry))restoreScroll();});
   }
   async function readLinkedTask(link){
     if(linkedRead?.id===link.id)return;
@@ -223,7 +223,7 @@ window.DesktopRecords = (() => {
       if(!current())return;
       if(taskMode(task)!==ctx.mode)throw Object.assign(Error('任务与当前模式不匹配'),{status:403});
       linkedRead=null;
-      openDetail(task,cache.get(task.id)?.node,{restore:true,y});
+      openDetail(task,cache.get(task.id)?.node,{restore:true,y,freshTask:true});
       detailHost.focus({preventScroll:true});
     }catch(error){
       if(!current())return;
@@ -235,14 +235,15 @@ window.DesktopRecords = (() => {
   }
   const owns=entry=>entry===selected&&AnalysisMode.current(entry.scope)&&entry.ctx.mode===context().mode;
   const request=(entry,suffix='',method='GET',body,signal)=>api('tasks/'+encodeURIComponent(entry.task.id)+suffix,method,body,signal,entry.ctx);
-  async function loadDetail(entry,append=false){
+  async function loadDetail(entry,{append=false,freshTask=false}={}){
     if(entry.loading||!owns(entry))return;
     const read=entry.loading=Symbol();
     const controller=entry.read=new AbortController(),signal=controller.signal;
     const current=()=>owns(entry)&&entry.loading===read;
     const after=entry.cursor||0;
     try{
-      const result=await Promise.allSettled([request(entry,'','GET',undefined,signal),request(entry,'/events?after='+after,'GET',undefined,signal)]);
+      const taskRead=freshTask ? Promise.resolve(entry.task) : request(entry,'','GET',undefined,signal);
+      const result=await Promise.allSettled([taskRead,request(entry,'/events?after='+after,'GET',undefined,signal)]);
       if(!current())return;
       const [value,history]=result;
       if(value.status==='fulfilled')entry.task=value.value;
@@ -343,7 +344,7 @@ window.DesktopRecords = (() => {
       if(details.length)text(item,'p',details.join(' · '),'hint');
     }
     if(!entry.events.size)text(detailHost,'p','暂无执行事件。','hint');
-    if(entry.more)detailHost.append(action('载入更多事件',()=>loadDetail(entry,true)));
+    if(entry.more)detailHost.append(action('载入更多事件',()=>loadDetail(entry,{append:true})));
     if(result?.workflow_outputs)for(const output of result.workflow_outputs){
       text(detailHost,'h3',output.label||'流程输出','mt-16');
       text(detailHost,'pre',typeof output.value==='string'?output.value:JSON.stringify(output.value,null,2),'record-output');

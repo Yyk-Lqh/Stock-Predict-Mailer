@@ -214,11 +214,12 @@ window.ConsoleNavigation = (() => {
     const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
     const value = linked ? base : personal ? 'personalization' : guide ? 'overview' : settingsSections.has(section) ? 'settings' :
       Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
-      pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial || 'analysis';
+      pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial;
+    if (hash && !value) return location.replace('/404');
     const panel = personal ? personal[1] : guide ? guide[1] : settingsSections.has(section) ? section :
       {models: 'models', collab: 'settings'}[hash] || state?.panel;
     ready = true;
-    navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, resource: linked ? suffix : '', replace: true});
+    navigate(value || 'analysis', {analysisMode: !hash ? undefined : state?.analysisMode, panel, resource: linked ? suffix : '', replace: true});
   }
   function historyChanged() {
     if (ready && (location.hash !== routeHash || history.state?.analysisMode !== AnalysisMode.active())) restore();

@@ -22,9 +22,11 @@ uv run stock-research-workbench --config config/agent-example.toml console --por
 
 ## 404 页面
 
-控制台启动后访问 `/404` 即可预览。浏览器直接打开未知页面路径时，服务端返回 HTTP 404 和同一界面。点击 **Return Home** 可回到 `/`，浏览器后退可回到上一条有效页面记录。API 和 A2A 按接口规则返回 JSON 错误。
+控制台启动后访问 `/404` 即可预览。浏览器直接打开未知页面路径时，服务端返回 HTTP 404 和同一界面。无法识别的控制台书签（如 `/#removed-workbench-page`）也会打开 `/404`。点击 **Return Home** 可回到 `/`，浏览器后退可回到上一条有效页面记录。API 和 A2A 按接口规则返回 JSON 错误。
 
 当前控制台的静态页面由 Python 服务提供。页面和样式分别在 [404.html](../src/stock_predict_mailer/control/web/404.html) 和 [404.css](../src/stock_predict_mailer/control/web/404.css)，均位于 `src/stock_predict_mailer/control/web/`。
+
+用 `uv run python scripts/run_workflow_browser.py --case console-not-found` 在一次性工作区复跑书签、浏览器后退和窄屏键盘验收。
 
 ### 在独立 React 项目中复用提示词组件
 

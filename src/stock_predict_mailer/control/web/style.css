@@ -993,6 +993,9 @@ html[data-theme-mode="system"] .theme-toggle .theme-sky { box-shadow: 0 0 0 2px 
 .pony-office { margin-bottom: 24px; }
 .office-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 0 18px; }
 .office-heading h2 { font-size: 22px; margin-top: 6px; }
+.office-greeting { position: absolute; z-index: 1; inset: 8px 12px auto auto; display: flex; flex-direction: row-reverse; align-items: center; gap: 6px; }
+.office-greeting button { min-height: 44px; flex: none; }
+.office-greeting p { margin: 0; background: var(--surface); }
 .office-heading .eyebrow { font: 10px var(--mono); letter-spacing: .16em; }
 .office-stage { border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; background: var(--surface-2); }
 .office-stage svg { width: 100%; display: block; height: auto; }

@@ -6109,6 +6109,13 @@ window.PonyOffice = (() => {
   const hallMode=PonyFloor.hall;let hall=null;
   if(hallMode){office.classList.add('securities-hall');document.body.classList.add('securities-hall-view');office.setAttribute('aria-label','小马证券分析大厅');}
   office.innerHTML = `<div class="office-heading"><div><span class="eyebrow">AGENT OFFICE</span><h2>小马办公室</h2></div><span id="office-live" class="hint">等待分析任务</span></div><div class="office-mobile-tabs"><button type="button" id="office-show-room" aria-pressed="true">办公室</button><button type="button" id="office-show-output" aria-pressed="false">进度与报告</button></div><div class="office-stage"></div><div class="office-legend" aria-label="角色选择"></div><p class="office-footnote">围巾区分职责 · 游戏为空闲活动 · 点击角色查看真实进度</p>`;
+  const greetingPanel = document.createElement('div');
+  greetingPanel.className = 'office-greeting';
+  greetingPanel.hidden = true;
+  greetingPanel.innerHTML = '<button id="office-greet" type="button" class="btn" aria-label="向分析助理打招呼">打招呼</button><p class="hint" role="status"></p>';
+  office.querySelector('.office-stage').before(greetingPanel);
+  const greetingStatus = greetingPanel.querySelector('[role="status"]');
+  greetingPanel.querySelector('button').onclick = () => greetAssistant({reveal: true});
   $('analysis-title').textContent = '分析工作台';
   $('analysis-title').closest('.page-head').after(office);
   $('workbench-intro').classList.add('office-welcome');
@@ -6130,11 +6137,18 @@ window.PonyOffice = (() => {
   svg.append(frontDoor);
   const desks = new Map(), chairs = new Map(), ponies = new Map(), avatars = new Map(), buttons = new Map(), rigs = new Map(), screens = new Map();
   let lastScreen = -1;
-  function greetAssistant() {
+  function greetAssistant({reveal = false} = {}) {
     const now = performance.now() / 1000;
-    if (now < greetAfter || !greetingAvailable()) return;
     const assistant = floor.actors.find(actor => actor.id === 'assistant');
-    if (!PonyRig.greetingGesture(assistant, 0, reduced.matches)) return;
+    if (!greetingAvailable() || !PonyRig.greetingGesture(assistant, 0)) {
+      if (reveal) greetingStatus.textContent = '助理暂时忙，请稍后再试。';
+      return;
+    }
+    if (reveal) {
+      ponies.get(assistant.id).scrollIntoView({block:'nearest', inline:'center', behavior:'instant'});
+      if (greetingStatus.textContent !== '助理向你问好。') greetingStatus.textContent = '助理向你问好。';
+    }
+    if (reduced.matches || now < greetAfter) return;
     greetingStart = now;
     greetAfter = now + 3;
   }
@@ -6256,6 +6270,7 @@ window.PonyOffice = (() => {
     taskId = id; replay = restoring; seen = new Set(); taskState = id ? 'submitted' : 'idle'; connected = true; floor.reset();
     awaitingCompletion = animateCompletion;
     greetingStart = null;
+    greetingStatus.textContent = '';
     for (const actor of floor.actors) actor.activity = PonyScreen.activityFor(actor);
     childProgress.reset(); taskProgress.reset();
     terminalFeedback='';hall?.reset();
@@ -6426,19 +6441,21 @@ window.PonyOffice = (() => {
   let layoutFrame=0;
   office.querySelector('.office-stage').addEventListener('scroll',()=>{if(!layoutFrame)layoutFrame=requestAnimationFrame(()=>{layoutFrame=0;layout();});},{passive:true});
   function visibility() {
+    greetingPanel.hidden = desktop.matches || !sceneVisible() || AnalysisMode.active() !== 'standard' || !$('report-inspector').hidden;
     if (!desktop.matches) return;
     const visible=sceneVisible();if(rendering===visible)return;rendering=visible;lastFrame=0;
     if(!visible){if(raf)cancelAnimationFrame(raf);raf=0;return;}
     queueMicrotask(layout);draw(true);hall?.tick(performance.now(),true);
     if(!raf)raf=requestAnimationFrame(frame);
   }
-  if(desktop.matches)new MutationObserver(visibility).observe(document.body,{attributes:true,attributeFilter:['class','data-view']});
-  function view(name) { active = name === 'analysis'; if(desktop.matches){visibility();return;} if(active){queueMicrotask(layout);lastFrame=0;draw(true);} if (active && !raf) raf = requestAnimationFrame(frame); }
-  document.addEventListener('visibilitychange', () => { if(desktop.matches)visibility(); if (!document.hidden && active) { lastFrame = 0; draw(true);if (taskId) poll(taskId); if ((!desktop.matches||sceneVisible())&&!raf) raf = requestAnimationFrame(frame); } });
+  new MutationObserver(visibility).observe(document.body,{attributes:true,attributeFilter:['class','data-view']});
+  desktop.addEventListener('change',visibility);
+  function view(name) { active = name === 'analysis'; visibility(); if(desktop.matches)return; if(active){queueMicrotask(layout);lastFrame=0;draw(true);} if (active && !raf) raf = requestAnimationFrame(frame); }
+  document.addEventListener('visibilitychange', () => { visibility(); if (!document.hidden && active) { lastFrame = 0; draw(true);if (taskId) poll(taskId); if ((!desktop.matches||sceneVisible())&&!raf) raf = requestAnimationFrame(frame); } });
   $('office-show-output').onclick = () => window.Workbench.inspector(true);
   $('office-show-room').onclick = () => window.Workbench.inspector(false);
   window.addEventListener('pagehide', () => { if (raf) cancelAnimationFrame(raf); raf = 0;rendering=false;suspended=true; });
-  window.addEventListener('pageshow', () => { suspended=false;if(desktop.matches){visibility();return;} lastFrame = 0;if(active)draw(true); if (active && !raf) raf = requestAnimationFrame(frame); });
+  window.addEventListener('pageshow', () => { suspended=false;visibility();if(desktop.matches)return; lastFrame = 0;if(active)draw(true); if (active && !raf) raf = requestAnimationFrame(frame); });
   window.addEventListener('focus',()=>{if(active&&!document.hidden)draw(true);});
   reset(); view(document.body.dataset.view || 'analysis');
   return {reset, sync, view, layout, hall, disconnected: () => { connected = false;hall?.disconnected(); renderUI(); draw(true); }, snapshot: () => ({taskId, taskState, door: floor.door, actors: floor.actors.map(a => ({id: a.id, present: a.present, pose: a.pose, state: a.state, x: a.x, y: a.y, screen: PonyScreen.state(a, floor.time, connected), taskId: a.taskId, childId:a.childId, activity:a.activity}))})};

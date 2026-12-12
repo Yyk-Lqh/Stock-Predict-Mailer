@@ -1,0 +1,83 @@
+:root {
+  color-scheme: light;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #1f2937;
+  background: #fff;
+}
+
+body {
+  margin: 0;
+}
+
+.not-found {
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1.5rem;
+  text-align: center;
+}
+
+.not-found-art {
+  display: block;
+  width: 50vw;
+  max-width: 36rem;
+  height: auto;
+  color: #2563eb;
+}
+
+h1 {
+  margin: 3rem 0 0;
+  font-size: 1.875rem;
+  font-weight: 400;
+  line-height: 1.15;
+}
+
+p {
+  margin: 2rem 0 0;
+  color: #4b5563;
+  line-height: 1.5;
+}
+
+.return-home {
+  box-sizing: border-box;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  margin-top: 3rem;
+  padding: .5rem 1rem;
+  border-radius: .25rem;
+  background: #2563eb;
+  color: #fff;
+  line-height: 1.5;
+  text-decoration: none;
+}
+
+.return-home:hover {
+  background: #1d4ed8;
+}
+
+.return-home:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 4px;
+}
+
+@media (min-width: 48rem) {
+  .not-found-art { width: 33.333vw; }
+  h1 { font-size: 2.25rem; }
+  p { font-size: 1.125rem; }
+}
+
+@media (min-width: 64rem) {
+  .not-found-art { width: 25vw; }
+  h1 { font-size: 3rem; }
+  p { font-size: 1.25rem; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .return-home { transition: background-color 150ms ease; }
+}

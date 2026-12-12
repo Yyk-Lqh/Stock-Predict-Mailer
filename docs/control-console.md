@@ -20,6 +20,24 @@ uv run stock-research-workbench --config config/agent-example.toml console --por
 
 控制台使用 `config/agent-example.toml` 的 workspace，配置数据库为 `<workspace>/control.sqlite3`，独立于原研究与邮件数据库。API Key/MCP token/stdio env 由服务端 Fernet 认证加密保存，GET 仅返回固定掩码和是否设置，界面保存后立即清空密钥输入。工作区已被 Git 忽略；主密钥不得写入代码、配置示例、日志或版本库。控制台 HTTP 仅本机，不对公网开放，可信本机账户可以访问控制台；多人部署需另建认证和 HTTPS。
 
+## 404 页面
+
+控制台启动后访问 `/404` 即可预览。浏览器直接打开未知页面路径时，服务端返回 HTTP 404 和同一界面。点击 **Return Home** 可回到 `/`，浏览器后退可回到上一条有效页面记录。API 和 A2A 按接口规则返回 JSON 错误。
+
+当前控制台的静态页面由 Python 服务提供。页面和样式分别在 [404.html](../src/stock_predict_mailer/control/web/404.html) 和 [404.css](../src/stock_predict_mailer/control/web/404.css)，均位于 `src/stock_predict_mailer/control/web/`。
+
+### 在独立 React 项目中复用提示词组件
+
+用 Next.js 脚手架同时初始化 TypeScript 和 Tailwind CSS，再初始化 shadcn。
+
+```sh
+npx create-next-app@latest workbench-ui --ts --tailwind --app --src-dir --import-alias "@/*"
+cd workbench-ui
+npx shadcn@latest init
+```
+
+将原组件放在 `src/components/ui/404-page-not-found.tsx`，全局样式入口为 `src/app/globals.css`。如果 `src/components/ui` 尚未生成，创建该目录以匹配 shadcn 的 UI 组件别名 `@/components/ui` 和提示词的导入路径。将组件接入 `src/app/not-found.tsx`，把返回链接改为 `href="/"`，把 SVG 属性 `fill-rule` 和 `clip-rule` 改为 JSX 的 `fillRule` 和 `clipRule`。
+
 ## 配置模型
 
 在“模型服务”添加 Mock 模型，即可离线测试；配置真实服务时选择 OpenAI 兼容 API，填写基础地址、模型名称、API Key、超时/重试和服务实际支持的生成参数。地址包含 /v1 时保留，不追加 /chat/completions。未支持的参数不要写进支持清单；支持清单是用户按提供方文档声明，不是系统对厂商能力的保证。可保存多个配置、测试、启停、编辑、清除密钥和删除未被引用的配置。

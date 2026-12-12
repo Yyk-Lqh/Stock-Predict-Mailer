@@ -1134,6 +1134,31 @@ class ConsoleAPITests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertNotIn("mock-api-marker", response.text)
 
+    def test_missing_console_pages_offer_a_home_link_without_creating_a_session(self):
+        headers = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Sec-Fetch-Dest": "document"}
+        with httpx.Client(base_url=str(self.client.base_url), trust_env=False) as visitor:
+            for path, request_headers in (("/no/such/page?from=bookmark", headers), ("/404", {})):
+                with self.subTest(path=path):
+                    response = visitor.get(path, headers=request_headers)
+                    self.assertEqual(response.status_code, 404)
+                    self.assertEqual(response.headers["Content-Type"], "text/html; charset=utf-8")
+                    self.assertNotIn("Set-Cookie", response.headers)
+                    self.assertIn("Page Not Found", response.text)
+                    self.assertIn('href="/"', response.text)
+            self.assertEqual(visitor.get("/404.css").headers["Content-Type"], "text/css; charset=utf-8")
+            self.assertEqual(visitor.get("/api/no-such-endpoint", headers=headers).status_code, 403)
+            self.assertEqual(visitor.get("/404", headers={"Origin": "https://elsewhere.example"}).status_code, 403)
+            self.assertEqual(visitor.get("/").status_code, 200)
+            self.assertEqual(visitor.get("/api/session").status_code, 200)
+
+        for path in ("/api/no-such-endpoint", "/a2a/no-such-endpoint", "/.well-known/no-such-endpoint"):
+            with self.subTest(path=path):
+                response = self.client.get(path, headers=headers)
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response.json()["error"]["code"], "NOT_FOUND")
+        response = self.client.get("/missing.js", headers={**headers, "Sec-Fetch-Dest": "script"})
+        self.assertEqual(response.json()["error"]["code"], "NOT_FOUND")
+
     def test_api_edit_test_disable_delete_and_reset(self):
         model = self.client.post("/api/models", json={"name": "API mock"}).json()
         self.assertEqual(self.client.post(f"/api/models/{model['id']}/test", json={}).status_code, 200)

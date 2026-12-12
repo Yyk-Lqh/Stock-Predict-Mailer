@@ -64,6 +64,7 @@ CONSOLE_ASSETS = {
     "/models.css": ("models.css", "text/css; charset=utf-8"),
     "/model-directory.js": ("modules/model-directory.js", "text/javascript; charset=utf-8"),
     "/experts.css": ("experts.css", "text/css; charset=utf-8"),
+    "/404.css": ("404.css", "text/css; charset=utf-8"),
     **{f"/theme-{name}.png": (f"theme-{name}.png", "image/png")
        for name in ("blue-gradient", "lavender-grid", "yellow-glow", "purple-grid", "candy-stripes", "mist-type",
                     "ocean-glow", "rose-glow", "lime-mint", "pastel-cloud", "blue-sky", "pool-drift")},
@@ -262,6 +263,16 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                 raise ServiceError("INVALID_INPUT", "分析模式无效")
             return (mode or STANDARD) if write else mode
 
+        def is_page_navigation(self, path):
+            if path == "/404":
+                return True
+            if path.strip("/").partition("/")[0] in {"api", "a2a", ".well-known"}:
+                return False
+            if self.headers.get("Sec-Fetch-Dest") not in (None, "document"):
+                return False
+            return any(value.partition(";")[0].strip().lower() == "text/html"
+                       for value in self.headers.get("Accept", "").split(","))
+
         def handle_request(self, method):
             try:
                 path = urlsplit(self.path).path
@@ -269,13 +280,15 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     if path.startswith(trigger.path):
                         self.webhook(method, path, trigger)
                         return
-                if method == "GET" and path in CONSOLE_ASSETS:
+                asset = CONSOLE_ASSETS.get(path)
+                if method == "GET" and (asset or self.is_page_navigation(path)):
                     # Check Host/Origin even before minting a local session.
                     allowed = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
                     if self.headers.get("Host") not in allowed or self.headers.get("Origin") not in (None, *("http://" + a for a in allowed)):
                         raise ServiceError("FORBIDDEN", "仅允许本机同源访问")
-                    filename, content_type = CONSOLE_ASSETS[path]
-                    self.output((STATIC / filename).read_bytes(), content_type=content_type, cookie=path == "/")
+                    filename, content_type = asset or ("404.html", "text/html; charset=utf-8")
+                    self.output((STATIC / filename).read_bytes(), status=200 if asset else 404,
+                                content_type=content_type, cookie=path == "/")
                     return
                 self.guard(method != "GET", a2a=path.startswith("/a2a/") or path == "/.well-known/agent-card.json")
                 if method == "GET" and path == "/api/session":

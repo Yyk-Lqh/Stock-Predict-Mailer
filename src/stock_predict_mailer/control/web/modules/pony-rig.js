@@ -26,6 +26,11 @@ globalThis.PonyRig = (() => {
     const weight = smooth(age / .24) * smooth((1.7 - age) / .33) * beat;
     return {name:'confirm', age, weight};
   }
+  function greetingGesture(actor, age, reduced=false) {
+    if (reduced || !actor.present || actor.doorAction || actor.state !== 'idle' || actor.pose !== 'idle' || !(age >= 0 && age < 1.45)) return null;
+    const weight = smooth(age / .22) * smooth((1.45 - age) / .28);
+    return {name:'wave', trigger:'greeting', age, weight};
+  }
   function gestureHoof(target, side, gesture) {
     if (!gesture) return target;
     const {name, age, weight} = gesture;
@@ -219,10 +224,10 @@ globalThis.PonyRig = (() => {
     attr(rig['reference-body'],'display','inline');
     return rig;
   }
-  function render(rig,actor,time,sit,origin,scaleX,mode,reduced=false) {
+  function render(rig,actor,time,sit,origin,scaleX,mode,reduced=false,greeting=null) {
     const moving=actor.pose==='walking'&&!reduced,action=actor.doorAction;
     const face=expression(actor,time,mode,reduced),sample=moving?sampleWalk(actor.phase):PonyReference.still;
-    const gesture=completionGesture(actor,time,reduced) || idleGesture(actor,time,reduced || face.sleep>.01);
+    const gesture=completionGesture(actor,time,reduced) || greeting || idleGesture(actor,time,reduced || face.sleep>.01);
     paintPose(rig,sample);
     attr(rig['reference-body'],'display',moving?'inline':'none');
     attr(rig['rest-body'],'display',moving?'none':'inline');
@@ -278,8 +283,8 @@ globalThis.PonyRig = (() => {
     }
     const anchor=sit>.1||action||gesture?.name==='wave'?rig.head:rig.torso.parentNode;
     if(rig.armsLayer.nextSibling!==anchor) rig.rig.insertBefore(rig.armsLayer,anchor);
-    return {face,joints,moving,gesture:gesture?.name,sourceFrame:moving?sample.frame:null};
+    return {face,joints,moving,gesture:gesture?.trigger||gesture?.name,sourceFrame:moving?sample.frame:null};
   }
-  return {scale,desk,solve,arms,operation,path,smooth,expression,legs,doorArm,markup,idleGesture,completionGesture,
+  return {scale,desk,solve,arms,operation,path,smooth,expression,legs,doorArm,markup,idleGesture,completionGesture,greetingGesture,
     contour,compound,sampleWalk,seated,solidArm,bind,paintPose,paintReference,render};
 })();

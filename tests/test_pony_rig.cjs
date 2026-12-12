@@ -97,4 +97,15 @@ assert.equal(rig.completionGesture({...finished,completionAt:undefined},4.36),nu
 assert.equal(rig.completionGesture(finished,4.36,true),null,'reduced motion skips confirmation');
 assert.equal(rig.completionGesture(finished,5.8),null,'confirmation does not repeat');
 
+const assistant={...standing,id:'assistant',present:true};
+const greeting=rig.greetingGesture(assistant,.6), waving=sample(assistant,.6,greeting);
+assert.equal(greeting.trigger,'greeting');
+assert.ok(waving.left.hoof.y<-60,'assistant raises a hoof using the existing wave');
+assert.deepEqual(waving.right.hoof,sample(assistant,.6,null).right.hoof,'greeting keeps the other hoof at rest');
+assert.equal(rig.greetingGesture(assistant,0).weight,0,'greeting starts from the current resting pose');
+assert.equal(rig.greetingGesture(assistant,1.45),null,'greeting finishes rather than repeating');
+assert.equal(rig.greetingGesture(assistant,.6,true),null,'reduced motion skips the greeting');
+for(const jointOwner of [{pose:'walking'}, {doorAction:{}}, {state:'running'}, {present:false}]) {
+  assert.equal(rig.greetingGesture({...assistant,...jointOwner},.6),null);
+}
 console.log(`Foreleg geometry passed: 55,440 samples; ${contacts} mouse contacts, fixed lengths, alternating typing and continuous device transitions.`);

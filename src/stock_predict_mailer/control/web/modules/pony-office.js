@@ -4,11 +4,13 @@ window.PonyOffice = (() => {
   const NS = 'http://www.w3.org/2000/svg';
   let taskId = null, replay = true, seen = new Set(), active = true, connected = true, taskState = 'idle', selected = 'main';
   let awaitingCompletion = false;
+  let greetingStart = null, greetAfter = 0;
   let lastFrame = 0, raf = 0, lastUI = 0, roleSignature = '', terminalFeedback = '';
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const desktop = matchMedia('(min-width: 761px)');
   let rendering = null, suspended = false;
   const sceneVisible = () => active && !suspended && !document.hidden && !document.body.classList.contains('desktop-focus-view') && !document.body.classList.contains('desktop-report-reading');
+  const greetingAvailable = () => connected && sceneVisible() && AnalysisMode.active() === 'standard' && !['submitted', 'working'].includes(taskState);
   const el = (name, attrs = {}, markup = '') => {
     const node = document.createElementNS(NS, name);
     for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
@@ -40,6 +42,20 @@ window.PonyOffice = (() => {
   svg.append(frontDoor);
   const desks = new Map(), chairs = new Map(), ponies = new Map(), avatars = new Map(), buttons = new Map(), rigs = new Map(), screens = new Map();
   let lastScreen = -1;
+  function greetAssistant() {
+    const now = performance.now() / 1000;
+    if (now < greetAfter || !greetingAvailable()) return;
+    const assistant = floor.actors.find(actor => actor.id === 'assistant');
+    if (!PonyRig.greetingGesture(assistant, 0, reduced.matches)) return;
+    greetingStart = now;
+    greetAfter = now + 3;
+  }
+  function assistantGreeting(actor, now) {
+    if (actor.id !== 'assistant' || greetingStart === null) return null;
+    const gesture = greetingAvailable() ? PonyRig.greetingGesture(actor, now - greetingStart, reduced.matches) : null;
+    if (!gesture) greetingStart = null;
+    return gesture;
+  }
   function choose(id) {
     selected = id;
     if(id==='mail'&&hallMode&&window.MailRecipients){window.MailRecipients.open();return;}
@@ -88,10 +104,15 @@ window.PonyOffice = (() => {
     chairs.set(role.id,chair);world.append(chair);
     if (!role.station) desk.setAttribute('display', 'none');
     if (!role.station) chair.setAttribute('display','none');
-    const pony = el('g', {role: 'button', tabindex: '0', 'aria-label': `${role.name}小马，查看工作状态`, 'data-pony': role.id});
+    const label = role.id === 'assistant' ? '分析助理小马，打开分析资料' : `${role.name}小马，查看工作状态`;
+    const pony = el('g', {role: 'button', tabindex: '0', 'aria-label': label, 'data-pony': role.id});
     pony.innerHTML = PonyRig.markup(role, roles.indexOf(role));
     pony.addEventListener('click', () => choose(role.id));
     pony.addEventListener('keydown', event => { if (['Enter', ' '].includes(event.key)) { event.preventDefault(); choose(role.id); } });
+    if (role.id === 'assistant') {
+      pony.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') greetAssistant(); });
+      pony.addEventListener('focus', () => { if (pony.matches(':focus-visible')) greetAssistant(); });
+    }
     const avatar=el('g',{'data-pony-portal':role.id});avatar.append(pony);
     ponies.set(role.id, pony);avatars.set(role.id,avatar);world.append(avatar);
     rigs.set(role.id,PonyRig.bind(pony));
@@ -146,6 +167,7 @@ window.PonyOffice = (() => {
   function reset(id = null, restoring = true, animateCompletion = false) {
     taskId = id; replay = restoring; seen = new Set(); taskState = id ? 'submitted' : 'idle'; connected = true; floor.reset();
     awaitingCompletion = animateCompletion;
+    greetingStart = null;
     for (const actor of floor.actors) actor.activity = PonyScreen.activityFor(actor);
     childProgress.reset(); taskProgress.reset();
     terminalFeedback='';hall?.reset();
@@ -212,6 +234,7 @@ window.PonyOffice = (() => {
     const refreshScreen = force || floor.time - lastScreen > .16 || lastScreen > floor.time;
     if (refreshScreen) lastScreen = floor.time;
     const nodes = [],screenNow=new Date();
+    const now = performance.now() / 1000;
     const market = refreshScreen ? {snapshot:screenFeed.market, status:screenFeed.status(), palette:office.dataset.marketPalette} : null;
     for (const actor of floor.actors) {
       if (actor.state === 'running' && actor.startedAt && Number.isFinite(Date.parse(actor.startedAt))) actor.elapsed = Math.max(0,(Date.now()-Date.parse(actor.startedAt))/1000);
@@ -249,7 +272,7 @@ window.PonyOffice = (() => {
       rig.rig.setAttribute('transform',`scale(${scaleX} 1)`);
       rig.ground.setAttribute('transform',`translate(${-lean/PonyRig.scale} 0)`);
       const mode=PonyScreen.state(actor,floor.time,connected);
-      const pose=PonyRig.render(rig,actor,floor.time,sit,origin,scaleX,mode,reduced.matches);
+      const pose=PonyRig.render(rig,actor,floor.time,sit,origin,scaleX,mode,reduced.matches,assistantGreeting(actor,now));
       actor.sleeping=pose.face.sleep>.5;
       if(actor.sleeping) {
         screen.node.setAttribute('visibility','hidden');screen.node.dataset.mode='sleep';

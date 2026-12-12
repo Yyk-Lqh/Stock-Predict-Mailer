@@ -305,16 +305,16 @@ class BackupTests(unittest.TestCase):
         def collide(source, target):
             Path(target).write_bytes(b"other operation")
             raise FileExistsError()
-        with patch("os.link", side_effect=collide):
+        with patch("os.rename" if os.name == "nt" else "os.link", side_effect=collide):
             self.code("BACKUP_EXISTS", self.create)
         self.assertEqual(self.archive.read_bytes(), b"other operation")
-        self.assertFalse(list(self.base.glob(".backup-*")))
+        self.assertFalse(list(self.base.glob(".pending-*")))
 
     def test_publish_failure_does_not_leave_partial_package(self):
-        with patch("os.link", side_effect=OSError("private filesystem details")):
+        with patch("os.rename" if os.name == "nt" else "os.link", side_effect=OSError("private filesystem details")):
             self.code("BACKUP_PUBLISH", self.create)
         self.assertFalse(self.archive.exists())
-        self.assertFalse(list(self.base.glob(".backup-*")))
+        self.assertFalse(list(self.base.glob(".pending-*")))
 
     def test_restore_existing_empty_or_populated_target_is_refused(self):
         self.create()

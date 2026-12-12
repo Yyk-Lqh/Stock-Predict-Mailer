@@ -52,6 +52,22 @@ def write_json(path: Path, value: object) -> None:
     atomic_write(path, json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8"))
 
 
+def atomic_create(path: Path, data: bytes) -> None:
+    """Publish a complete file in an existing directory, refusing to replace a destination."""
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".pending-")
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if os.name == "nt":
+            os.rename(name, path)  # Windows rename fails if the destination exists.
+        else:
+            os.link(name, path)  # POSIX rename would replace an existing destination.
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
 def timestamp(value: str) -> datetime:
     result = datetime.fromisoformat(value)
     if result.tzinfo is None or result.utcoffset() is None:

@@ -189,7 +189,7 @@ window.ConsoleNavigation = (() => {
     }
     $('account-toggle').classList.toggle('account-page-active', Object.hasOwn(accountPages, route));
   }
-  function commit(value, replace = false, panel = null, resource = '') {
+  function commit(value, replace = false, panel = null, resource = '', guideContext = null) {
     const hasSection = value === 'personalization' && panel !== defaultPersonalPanel ||
       value === 'settings' && settingsSections.has(panel) || value === 'overview' && panel !== 'start';
     const section = resource ? '/' + resource : hasSection && panel ? '/' + panel : '';
@@ -197,6 +197,7 @@ window.ConsoleNavigation = (() => {
     const prior = history.state;
     const changed = location.hash !== nextHash || prior?.analysisMode !== analysisMode;
     const state = {analysisMode, panel, workspace, owner};
+    if (guideContext) state.guide = guideContext;
     if (replace || !changed && panel !== history.state?.panel) history.replaceState(state, '', nextHash);
     else if (changed) history.pushState(state, '', nextHash);
     route = value;
@@ -222,7 +223,7 @@ window.ConsoleNavigation = (() => {
     }
     for (const [key, panel] of personalPanels) panel.hidden = key !== id;
   }
-  function navigate(value, {analysisMode, panel, resource = '', replace = false, focus = false} = {}) {
+  function navigate(value, {analysisMode, panel, resource = '', replace = false, focus = false, guideContext} = {}) {
     if (value === 'memory') { value = 'settings'; panel = 'memory'; }
     if (value === 'settings' && panel === 'appearance') value = 'personalization';
     if (!pages.has(value) && !Object.hasOwn(surfaces, value)) return;
@@ -233,6 +234,10 @@ window.ConsoleNavigation = (() => {
     if (value === 'settings') activePanel = window.SettingsNavigation.resolve(panel);
     if (value === 'personalization') activePanel = personalPanels.has(panel) ? panel : defaultPersonalPanel;
     if (value === 'overview') activePanel = window.ConsoleGuide.resolve(panel);
+    if (!replace && route === 'overview' && routeHash === location.hash &&
+        (value !== 'overview' || activePanel !== history.state?.panel || nextMode && nextMode !== AnalysisMode.active())) {
+      window.ConsoleGuide.saveReadingContext();
+    }
     const shouldFocus = focus || drawerOpen();
     applying = true;
     try {
@@ -241,9 +246,10 @@ window.ConsoleNavigation = (() => {
         window.DesktopWorkbench.setMode(modes[nextMode]);
       }
       if (value === 'analysis' || surface) window.WorkflowChat?.navigate(surface || 'canvas');
-      commit(value, replace, activePanel, task || source ? resource : '');
+      commit(value, replace, activePanel, task || source ? resource : '', guideContext);
       if (value === 'overview') window.ConsoleGuide.showChapter(activePanel);
       showView(surface ? 'analysis' : value);
+      if (value === 'overview' && guideContext !== undefined) window.ConsoleGuide.restoreReadingContext(guideContext);
       if (value === 'settings') showPanel(activePanel);
       if (value === 'personalization') showPersonalPanel(activePanel);
       window.WorkflowChat?.syncView();
@@ -286,7 +292,8 @@ window.ConsoleNavigation = (() => {
     const panel = personal ? personal[1] : guide ? guide[1] : settingsSections.has(section) ? section :
       {models: 'models', collab: 'settings'}[hash] || state?.panel;
     ready = true;
-    navigate(value || 'analysis', {analysisMode: !hash ? undefined : state?.analysisMode, panel, resource: linked ? suffix : '', replace: true});
+    navigate(value || 'analysis', {analysisMode: !hash ? undefined : state?.analysisMode, panel, resource: linked ? suffix : '',
+      replace: true, guideContext: value === 'overview' ? state?.guide ?? null : undefined});
   }
   function historyChanged() {
     if (ready && (location.hash !== routeHash || history.state?.analysisMode !== AnalysisMode.active())) restore();
@@ -18977,6 +18984,7 @@ window.ConsoleGuide = (() => {
     window.ConsoleNavigation.navigate(view, {panel, analysisMode, focus: true});
   const resolve = id => chapters.has(id) ? id : 'start';
   let active = 'start', visit = 0, scope, controller, retrying = false;
+  let returningFocus;
   let configuration = {}, recent = {};
   const chosenModel = () => AnalysisMode.read('model', 'standard');
   const model = () => {
@@ -19034,6 +19042,10 @@ window.ConsoleGuide = (() => {
     $('guide-task').textContent = taskLine;
     $('guide-retry').hidden = !current || !retrying && ![status, taskStatus].includes('failed');
     $('guide-recent').hidden = !task;
+    if (returningFocus && !returningFocus.hidden) {
+      if (document.activeElement === document.body) returningFocus.focus({preventScroll: true});
+      returningFocus = null;
+    }
   }
   async function load() {
     if (active !== 'start') return;
@@ -19075,7 +19087,30 @@ window.ConsoleGuide = (() => {
       if (guideVisible() && active === next) scrollTo({top, behavior: 'instant'});
     });
   }
-  function remember() { positions.set(active, scrollY); visit++; }
+  function remember() { positions.set(active, scrollY); visit++; returningFocus = null; }
+  function saveReadingContext() {
+    if (!guideVisible()) return;
+    const focused = document.activeElement;
+    const guide = {query: $('guide-query').value, top: scrollY, focus: root.contains(focused) ? focused.id : ''};
+    history.replaceState({...history.state, guide}, '');
+  }
+  function restoreReadingContext(context) {
+    returningFocus = null;
+    const query = $('guide-query');
+    query.value = context?.query || '';
+    query.dispatchEvent(new Event('input'));
+    if (!context) return;
+    const destination = location.hash;
+    requestAnimationFrame(() => {
+      if (!guideVisible() || location.hash !== destination) return;
+      const target = $(context.focus);
+      if (target && root.contains(target)) {
+        if (target.getClientRects().length) target.focus({preventScroll: true});
+        else if (target.id === 'guide-recent') returningFocus = target;
+      }
+      scrollTo({top: context.top, behavior: 'instant'});
+    });
+  }
   function choose(id) {
     positions.delete(resolve(id));
     window.ConsoleNavigation.navigate('overview', {panel: id});
@@ -19115,6 +19150,7 @@ window.ConsoleGuide = (() => {
         const start = Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
         const entry = document.createElement('div');
         const link = text(entry, 'a', title, 'btn tiny');
+        link.id = 'guide-match-' + id;
         link.href = id === 'start' ? '#overview' : '#overview/' + id;
         link.dataset.guideTopic = id;
         if (value) text(entry, 'p', (start ? '…' : '') + value.slice(start, start + 90) +
@@ -19134,7 +19170,13 @@ window.ConsoleGuide = (() => {
     return clear;
   }
   if (root) {
+    [...root.querySelectorAll('a[data-guide-topic]')].forEach((link, index) => { link.id ||= 'guide-topic-link-' + index; });
     const clearSearch = installSearch();
+    for (const button of root.querySelectorAll('[data-guide-route]')) {
+      const chapter = button.closest('[data-guide-chapter]').dataset.guideChapter;
+      const {guideRoute, guidePanel, guideMode} = button.dataset;
+      button.id = ['guide-open', chapter, guideRoute, guidePanel || guideMode].filter(Boolean).join('-');
+    }
     for (const group of root.querySelectorAll('[data-guide-group]')) {
       const options = document.createElement('optgroup');
       options.label = group.dataset.guideGroup;
@@ -19190,6 +19232,7 @@ window.ConsoleGuide = (() => {
     const origin = visit, stillInGuide = () => guideVisible() && visit === origin;
     if(!fromGuide&&document.body.dataset.view!=='analysis')return;
     if(fromGuide&&draftReady()&&!confirm('保留当前普通模式草稿，并另开一个示例会话？'))return;
+    if (fromGuide) saveReadingContext();
     const current=profiles.find(item=>item.enabled&&item.id===AnalysisMode.model());
     if(!fromGuide&&(window.AnalysisInput.currentPrediction()?.subject||current&&current.provider!=='mock')&&
       !confirm('准备示例会为当前模式选择 Mock 模型，并替换本轮预测与事实。当前问题会保留。继续？'))return;
@@ -19217,7 +19260,7 @@ window.ConsoleGuide = (() => {
     }catch(error){notice(error.message,true);}
     finally{button.disabled=false;}
   };
-  return {load, render, resolve, showChapter, remember, task(value) {
+  return {load, render, resolve, showChapter, remember, saveReadingContext, restoreReadingContext, task(value) {
     if (!AnalysisMode.sameOwner(scope) || !topLevel(value) || taskMode(value) !== 'standard') return;
     recent = {status: 'ready', data: value};
     render();

@@ -35,6 +35,7 @@ class Scenario:
     signal: str = "stage"
     success: tuple[str, ...] = SUCCESS
     reload_on_pass: bool = False
+    viewport: str = "1600x1000"
 
 
 HTTP_FIXTURE = "browser_workflow_http_fixture.py"
@@ -72,13 +73,23 @@ GROUPS = {
         Scenario("validation", "validation", 18799, "validationQA"),
     ),
     "entries": (
+        Scenario("console-not-found", "", 19907),
+        Scenario("standard-composer-320", "browser_standard_composer_narrow.js", 19918, "standardComposerNarrowQA",
+                 options=("--mock-delay", "2.4"), query="#analysis", viewport="320x844"),
+        Scenario("standard-composer-390", "browser_standard_composer_narrow.js", 19918, "standardComposerNarrowQA",
+                 options=("--mock-delay", "2.4"), query="#analysis", viewport="390x844"),
         Scenario("model-services", "browser_model_services.js", 19871, "modelServicesQA", query="#settings",
                  options=("--model-service-port", "19872")),
+        Scenario("usage-guide", "browser_usage_guide.js", 8965, "usageGuideQA", options=("--mock-delay", "1")),
+        Scenario("usage-guide-narrow", "browser_usage_guide_narrow.js", 19922, "usageGuideNarrowQA",
+                 query="#overview", viewport="390x844"),
         Scenario("schedule", "schedule", 18808, "workflowScheduleQA"),
         Scenario("webhook", "webhook", 18809, "workflowWebhookQA"),
         Scenario("github-push", "github", 18810, "workflowGitHubQA"),
         Scenario("github-release", "github", 18810, "workflowGitHubQA", query="?event=release"),
         Scenario("mode-isolation", "browser_mode_isolation.js", 18768, "modeIsolation", signal="state"),
+        Scenario("record-recovery", "browser_record_recovery.js", 19869, "recordRecoveryQA",
+                 options=("--record-fixtures",), query="#records"),
     ),
     "templates": (
         Scenario("default-templates", "default_templates", 20196, "workflowTemplateQA", options=STOCK, query="#workflow-catalog"),
@@ -275,15 +286,91 @@ def verify_tool_observations(result, trace):
     return {"model": models[0]["model"], "rounds": observations}
 
 
+def check_console_not_found(browser, origin: str, folder: Path) -> dict:
+    def wait_for_page(selector):
+        deadline = time.monotonic() + 10
+        last = "selector missing"
+        while time.monotonic() < deadline:
+            try:
+                if browser("js", f"Boolean(document.querySelector({json.dumps(selector)}))") == "true":
+                    return
+            except RuntimeError as exc:
+                # A top-level redirect can replace the execution context mid-command.
+                last = str(exc)
+            time.sleep(.1)
+        raise RuntimeError(f"Console page did not reach {selector}: {last}")
+
+    def missing_page():
+        wait_for_page("main.not-found")
+        result = read_object(browser("js", """JSON.stringify({
+          path: location.pathname,
+          status: performance.getEntriesByType('navigation')[0].responseStatus,
+          heading: document.querySelector('main h1').textContent,
+          home: document.querySelector('.return-home').getAttribute('href'),
+          fits: document.documentElement.scrollWidth === innerWidth
+        })"""))
+        if (result["status"], result["heading"], result["home"], result["fits"]) != (404, "Page Not Found", "/", True):
+            raise RuntimeError(f"Missing console page did not provide a usable recovery link: {result}")
+        return result
+
+    browser("viewport", "1440x900")
+    browser("goto", origin + "/#removed-workbench-page")
+    bookmark = missing_page()
+    if bookmark["path"] != "/404":
+        raise RuntimeError(f"Unknown console bookmark did not open /404: {bookmark}")
+    browser("screenshot", str(folder / "desktop.png"))
+    browser("goto", origin + "/removed/workbench-page")
+    missing_path = missing_page()
+
+    browser("goto", origin + "/#overview/retired-chapter")
+    wait_for_page('body[data-view="overview"]')
+    guide = browser("js", "location.hash")
+    if guide != "#overview":
+        raise RuntimeError(f"Retired guide chapter did not open the guide index: {guide}")
+    browser("goto", origin + "/#models")
+    wait_for_page('body[data-view="settings"]')
+    alias = browser("js", "location.hash")
+    if alias != "#settings/models":
+        raise RuntimeError(f"Legacy model bookmark did not reopen model settings: {alias}")
+
+    browser("viewport", "390x844")
+    browser("js", "location.hash = 'removed-workbench-page'")
+    missing_page()
+    browser("back")
+    wait_for_page('body[data-view="settings"]')
+    restored = browser("js", "location.hash")
+    if restored != alias:
+        raise RuntimeError(f"Browser Back did not restore model settings: {restored}")
+    browser("forward")
+    narrow = missing_page()
+    browser("press", "Tab")
+    focus = browser("js", "document.activeElement.matches('.return-home:focus-visible')")
+    if focus != "true":
+        raise RuntimeError("Tab did not focus the return link on the 404 page")
+    browser("screenshot", str(folder / "narrow-keyboard.png"))
+    browser("press", "Enter")
+    wait_for_page("#main-content")
+    home = read_object(browser("js", """JSON.stringify({
+      path: location.pathname,
+      status: performance.getEntriesByType('navigation')[0].responseStatus
+    })"""))
+    if home != {"path": "/", "status": 200}:
+        raise RuntimeError(f"Return Home did not reopen the console: {home}")
+    return {"bookmark": bookmark, "missing_path": missing_path, "guide": guide, "alias": alias,
+            "browser_back": restored, "narrow": narrow, "keyboard_focus": True, "home": home}
+
+
 def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env: dict) -> dict:
     def browser(*args):
         return browser_command(browse, env, *args)
 
     script = scenario.script if scenario.script.endswith(".js") else f"browser_workflow_{scenario.script}.js"
-    browser("viewport", "1600x1000")
+    browser("viewport", scenario.viewport)
     # Clear the preceding test's origin state on a static asset, before the console initializes.
     browser("goto", origin + "/style.css")
     browser("js", "localStorage.clear(); sessionStorage.clear();")
+    if scenario.name == "console-not-found":
+        return check_console_not_found(browser, origin, folder)
     if scenario.name == "finance-source-template":
         from mcp_server.finance_context import demo_data
 

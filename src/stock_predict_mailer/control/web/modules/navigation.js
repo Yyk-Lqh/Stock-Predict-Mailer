@@ -122,7 +122,7 @@ window.ConsoleNavigation = (() => {
     }
     $('account-toggle').classList.toggle('account-page-active', Object.hasOwn(accountPages, route));
   }
-  function commit(value, replace = false, panel = null, resource = '') {
+  function commit(value, replace = false, panel = null, resource = '', guideContext = null) {
     const hasSection = value === 'personalization' && panel !== defaultPersonalPanel ||
       value === 'settings' && settingsSections.has(panel) || value === 'overview' && panel !== 'start';
     const section = resource ? '/' + resource : hasSection && panel ? '/' + panel : '';
@@ -130,6 +130,7 @@ window.ConsoleNavigation = (() => {
     const prior = history.state;
     const changed = location.hash !== nextHash || prior?.analysisMode !== analysisMode;
     const state = {analysisMode, panel, workspace, owner};
+    if (guideContext) state.guide = guideContext;
     if (replace || !changed && panel !== history.state?.panel) history.replaceState(state, '', nextHash);
     else if (changed) history.pushState(state, '', nextHash);
     route = value;
@@ -155,7 +156,7 @@ window.ConsoleNavigation = (() => {
     }
     for (const [key, panel] of personalPanels) panel.hidden = key !== id;
   }
-  function navigate(value, {analysisMode, panel, resource = '', replace = false, focus = false} = {}) {
+  function navigate(value, {analysisMode, panel, resource = '', replace = false, focus = false, guideContext} = {}) {
     if (value === 'memory') { value = 'settings'; panel = 'memory'; }
     if (value === 'settings' && panel === 'appearance') value = 'personalization';
     if (!pages.has(value) && !Object.hasOwn(surfaces, value)) return;
@@ -166,6 +167,10 @@ window.ConsoleNavigation = (() => {
     if (value === 'settings') activePanel = window.SettingsNavigation.resolve(panel);
     if (value === 'personalization') activePanel = personalPanels.has(panel) ? panel : defaultPersonalPanel;
     if (value === 'overview') activePanel = window.ConsoleGuide.resolve(panel);
+    if (!replace && route === 'overview' && routeHash === location.hash &&
+        (value !== 'overview' || activePanel !== history.state?.panel || nextMode && nextMode !== AnalysisMode.active())) {
+      window.ConsoleGuide.saveReadingContext();
+    }
     const shouldFocus = focus || drawerOpen();
     applying = true;
     try {
@@ -174,9 +179,10 @@ window.ConsoleNavigation = (() => {
         window.DesktopWorkbench.setMode(modes[nextMode]);
       }
       if (value === 'analysis' || surface) window.WorkflowChat?.navigate(surface || 'canvas');
-      commit(value, replace, activePanel, task || source ? resource : '');
+      commit(value, replace, activePanel, task || source ? resource : '', guideContext);
       if (value === 'overview') window.ConsoleGuide.showChapter(activePanel);
       showView(surface ? 'analysis' : value);
+      if (value === 'overview' && guideContext !== undefined) window.ConsoleGuide.restoreReadingContext(guideContext);
       if (value === 'settings') showPanel(activePanel);
       if (value === 'personalization') showPersonalPanel(activePanel);
       window.WorkflowChat?.syncView();
@@ -214,11 +220,13 @@ window.ConsoleNavigation = (() => {
     const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
     const value = linked ? base : personal ? 'personalization' : guide ? 'overview' : settingsSections.has(section) ? 'settings' :
       Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
-      pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial || 'analysis';
+      pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial;
+    if (hash && !value) return location.replace('/404');
     const panel = personal ? personal[1] : guide ? guide[1] : settingsSections.has(section) ? section :
       {models: 'models', collab: 'settings'}[hash] || state?.panel;
     ready = true;
-    navigate(value, {analysisMode: !hash ? undefined : state?.analysisMode, panel, resource: linked ? suffix : '', replace: true});
+    navigate(value || 'analysis', {analysisMode: !hash ? undefined : state?.analysisMode, panel, resource: linked ? suffix : '',
+      replace: true, guideContext: value === 'overview' ? state?.guide ?? null : undefined});
   }
   function historyChanged() {
     if (ready && (location.hash !== routeHash || history.state?.analysisMode !== AnalysisMode.active())) restore();

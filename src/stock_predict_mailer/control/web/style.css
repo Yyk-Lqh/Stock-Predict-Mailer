@@ -203,6 +203,7 @@ button { font: inherit; }
 .guide-start p { color:var(--ink-2); }
 #guide-search > .field { max-width:48rem; }
 #guide-search-links a { text-decoration:none; }
+#guide-search-links p { margin:3px 0 0; overflow-wrap:anywhere; }
 .guide-layout { display:grid; grid-template-columns:minmax(168px, 220px) minmax(0,1fr); align-items:start; gap:22px; }
 .guide-index { display:grid; gap:16px; position:sticky; top:16px; }
 .guide-index p { color:var(--ink-3); font-size:12px; margin:0 0 5px; }
@@ -993,6 +994,9 @@ html[data-theme-mode="system"] .theme-toggle .theme-sky { box-shadow: 0 0 0 2px 
 .pony-office { margin-bottom: 24px; }
 .office-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 0 18px; }
 .office-heading h2 { font-size: 22px; margin-top: 6px; }
+.office-greeting { position: absolute; z-index: 1; inset: 8px 12px auto auto; display: flex; flex-direction: row-reverse; align-items: center; gap: 6px; }
+.office-greeting button { min-height: 44px; flex: none; }
+.office-greeting p { margin: 0; background: var(--surface); }
 .office-heading .eyebrow { font: 10px var(--mono); letter-spacing: .16em; }
 .office-stage { border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; background: var(--surface-2); }
 .office-stage svg { width: 100%; display: block; height: auto; }
@@ -1252,12 +1256,8 @@ body:not([data-view="analysis"]) #notice { bottom: 24px; }
   body[data-view="analysis"].inspector-visible #analysis-composer { right: 424px; }
 }
 @media (max-width: 760px) {
-  #analysis-composer, body[data-view="analysis"].inspector-visible #analysis-composer { left: calc(var(--rail-inset) + 12px); right: 12px; padding: 10px 12px max(10px, env(safe-area-inset-bottom)); }
   #report-inspector { bottom: calc(var(--composer-height, 170px) + 8px); }
   .analysis-tabs { top: 46px; }
-  .analysis-composer-controls { flex-wrap: wrap; gap: 7px; }
-  .analysis-composer-controls .hint { font-size: 10px; }
-  #analysis-data-open { max-width: 160px; font-size: 11px; }
   .office-stage svg { max-height: var(--office-height, 440px); min-width: 600px; }
 }
 body[data-view="analysis"].inspector-expanded .report-inspector { bottom: calc(var(--composer-height, 170px) + 8px); }
@@ -1371,7 +1371,6 @@ body[data-view="analysis"] #analysis-composer { padding: 14px 12px 10px; border-
 :is(#analysis-composer, .wfchat-form) .composer-send:hover { background: var(--accent-hover); }
 :is(#analysis-composer, .wfchat-form) .composer-send:disabled { opacity: .4; cursor: not-allowed; }
 :is(#analysis-composer, .wfchat-form) .composer-popover { position: absolute; bottom: calc(100% + 10px); right: 0; z-index: 45; width: min(300px, calc(100vw - 24px)); max-height: min(430px, calc(100dvh - var(--navigation-height) - var(--composer-height) - 36px)); overflow-y: auto; padding: 12px; border: 1px solid var(--rule-strong); border-radius: 16px; background: var(--surface-2); box-shadow: 0 12px 40px rgba(0, 0, 0, .22); }
-#analysis-composer .composer-popover-left { left: 0; right: auto; }
 .composer-popover h3 { margin: 2px 6px 10px; color: var(--ink-2); font-size: 12px; }
 .composer-popover .hint { margin: 8px 6px; font-size: 11px; }
 .composer-popover .field { margin: 12px 6px 4px; }
@@ -1395,7 +1394,6 @@ body[data-view="analysis"] #analysis-composer { padding: 14px 12px 10px; border-
 .composer-expert-list { max-height: 225px; overflow: auto; }
 .expert-catalog { display: grid; gap: 12px; }
 .composer-expert-list small { display: block; margin: 2px 0 0; }
-#analysis-composer .expert-popover { width: min(300px, 100%); }
 #composer-expert span { max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 760px) { #composer-expert span { max-width: 5em; } }
 .composer-connector-list { max-height: 170px; overflow-y: auto; }
@@ -1458,9 +1456,11 @@ body[data-view="analysis"] #analysis-composer { padding: 14px 12px 10px; border-
   @keyframes composer-effort-flow { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 }
 @media (max-width: 760px) {
-  #analysis-composer .analysis-composer-controls { gap: 2px; }
-  .composer-tools-left, .composer-tools-right { gap: 1px; }
-  #analysis-composer .composer-tool { padding-inline: 5px; font-size: 11px; }
+  .composer-tools-left, .composer-tools-right { max-width: 100%; gap: 1px; }
+  #analysis-composer .composer-tools-left { flex-wrap: wrap; }
+  #analysis-composer .composer-tool { max-width: 100%; padding-inline: 5px; font-size: 11px; }
+  #analysis-composer .composer-tool span { overflow: hidden; text-overflow: ellipsis; }
+  #analysis-composer .composer-tools-right :is(button:not(#composer-effort),.composer-effort-label) { flex: none; }
   #analysis-composer #composer-permission { gap: 3px; }
   .composer-effort-tip { left: auto; right: 0; transform: none; }
 }
@@ -1474,12 +1474,14 @@ body[data-view="analysis"].inspector-visible #analysis-composer { left: calc(var
   body[data-view="analysis"].inspector-visible #analysis-composer { left: calc(var(--rail-inset) + var(--door-gutter, 116px)); right: 12px; }
   #analysis-composer #composer-permission span { display: none; }
   .composer-model-name { max-width: 52px; }
-  #analysis-composer .analysis-composer-controls { flex-wrap: wrap; }
-  #analysis-composer .composer-tools-right { margin-left: auto; }
+  #analysis-composer .analysis-composer-controls { flex-wrap: wrap; gap: 2px; }
+  #analysis-composer .composer-tools-right { margin-left: auto; justify-content: flex-end; }
 }
 
 /* Desktop securities hall: a single panoramic terminal over ordered seats. */
 @media (min-width: 761px) {
+  #analysis-composer .composer-popover-left { left: 0; right: auto; }
+  #analysis-composer .expert-popover { width: min(300px, 100%); }
   .mail-recipients-dialog { width: min(560px, calc(100vw - 48px)); max-height: 80dvh; overflow: auto; padding: 28px; border: 0; border-radius: 18px; background: var(--surface-2); color: var(--ink); box-shadow: 0 18px 90px #0004; }
   .mail-recipients-dialog::backdrop { background: #14232f55; backdrop-filter: blur(3px); }
   .mail-recipients-dialog h2 { margin: 0 0 12px; font-size: 21px; }

@@ -202,10 +202,11 @@ def main():
     heads = {name: [] for name, _, _ in specifications}
     # Keep native frames through head turns. Unrelated contour vertex indices
     # are not anatomical correspondences and cannot safely be morphed.
+    # Seated frame indices are consecutive and restored from array positions.
     for frame in range(168):
         image = np.array(Image.open(FRAMES / f"video-a/frame-{frame + 1:04d}.png").convert("RGB"))
         for name, box, origin in specifications:
-            heads[name].append(dict(frame=frame, **office_head(image, box, origin, .72)))
+            heads[name].append(office_head(image, box, origin, .72))
     end_pose = trace_character(FRAMES / "video-b/frame-0031.png", scale=130 / 360)
     stride = (end_pose["origin"][0] - walk[0]["origin"][0]) * 130 / 360
     data = {"height": 130, "sourceFPS": 30, "walkStart": 12, "walkEnd": 30, "walkPeriod": .6, "strideDistance": round(stride, 4),
@@ -223,7 +224,8 @@ def main():
   for(let i=0;i<text.length;i+=3)points.push(((alphabet.indexOf(text[i])<<12|alphabet.indexOf(text[i+1])<<6|alphabet.indexOf(text[i+2]))-32768)/100);
   return points;
 };
-for(const frames of Object.values(data.seated))for(const pose of frames){
+for(const frames of Object.values(data.seated))for(const [frame,pose] of frames.entries()){
+  pose.frame=frame;
   pose.head=decode(pose.head);pose.collar=decode(pose.collar);pose.lids=pose.lids.map(decode);
 }
 return Object.freeze(data);

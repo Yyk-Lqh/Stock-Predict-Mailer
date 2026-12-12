@@ -2,6 +2,7 @@
 import copy
 import io
 import json
+import os
 import socket
 import tempfile
 import unittest
@@ -280,7 +281,7 @@ class ForecastTests(unittest.TestCase):
         self.assertEqual(self.files(), before)
 
     def test_failed_atomic_publish_does_not_leave_partial_record(self):
-        with patch("stock_predict_mailer.agent_service.forecast_archive.os.link", side_effect=OSError("PRIVATE")):
+        with patch("os.rename" if os.name == "nt" else "os.link", side_effect=OSError("PRIVATE")):
             self.code("FORECAST_PUBLISH", self.register)
         self.assertEqual(list((self.workspace / "forecasts/records").iterdir()), [])
 

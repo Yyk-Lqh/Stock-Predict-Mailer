@@ -341,7 +341,7 @@ function notice(message, error = false) {
   noticeTimer = setTimeout(() => { el.hidden = true; }, error ? 12000 : 6000);
 }
 async function api(path, method = 'GET', body, signal, context) {
-  const response = await fetch('/api/' + path, {
+  const options = {
     method,
     signal,
     headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'X-Memory-Key': context?.key ?? memoryKey,
@@ -349,9 +349,22 @@ async function api(path, method = 'GET', body, signal, context) {
       ...(context?.knowledgeLibrary ? {'X-Knowledge-Library': context.knowledgeLibrary} : {}),
       ...(context?.mode ? {'X-Analysis-Mode': context.mode} : {})},
     body: body === undefined ? undefined : JSON.stringify(body)
-  });
-  const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(`${data.error?.code || response.status} · ${data.error?.message || '请求失败'}`), {status:response.status, issues:data.error?.issues});
+  };
+  let response;
+  try {
+    response = await fetch('/api/' + path, options);
+  } catch (error) {
+    if (signal?.aborted || error.name !== 'TypeError') throw error;
+    throw new Error('无法连接控制台。请确认服务正在运行后重试。');
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch (error) {
+    if (signal?.aborted || error.name === 'AbortError') throw error;
+    throw Object.assign(new Error(`无法读取控制台响应（HTTP ${response.status}）。`), {status: response.status});
+  }
+  if (!response.ok) throw Object.assign(new Error(`${data?.error?.code || response.status} · ${data?.error?.message || '请求失败'}`), {status:response.status, issues:data?.error?.issues});
   return data;
 }
 function action(label, fn) {
@@ -1805,8 +1818,8 @@ const RUN_STATE_LABEL = {
 const runviz = {started: 0, lastAt: 0, watching: false, events: 0, order: [], status: new Map(), samples: [], lastCount: 0};
 const PULSE_SLOTS = 60;
 
-function runvizReset(watching = false) {
-  window.PonyOffice?.reset(currentTask, !watching);
+function runvizReset(watching = false, animateCompletion = false) {
+  window.PonyOffice?.reset(currentTask, !watching, animateCompletion);
   runviz.started = 0;
   runviz.lastAt = 0;
   runviz.watching = watching;
@@ -2071,7 +2084,7 @@ $('task-form').onsubmit = async event => {
     window.Workbench?.attachConversation(cid, true);
     draftWrite(live, cid, scope);
     document.body.classList.remove('report-dismissed');
-    displayTask(task);
+    displayTask(task, {animateCompletion: scope.mode === 'standard'});
     window.AnalysisInput?.open('progress');
     window.Workbench?.submitted(unchanged);
     window.DesktopWorkbench?.acceptWorkflow(task);
@@ -2246,7 +2259,7 @@ function openRecord(task) {
   if (task.metadata?.workflow?.flow?.id && window.WorkflowChat) return window.WorkflowChat.openTask(task);
   return window.Workbench?.record(task);
 }
-function displayTask(task) {
+function displayTask(task, {animateCompletion = false} = {}) {
   window.DesktopPoll?.stop();
   if (recordTimer) clearTimeout(recordTimer);
   currentTask = task.id;
@@ -2255,7 +2268,7 @@ function displayTask(task) {
   for (const id of ['execution-plan', 'execution-events', 'chart-preview', 'analysis-preview']) $(id).replaceChildren();
   $('task-progress').hidden = false;
   $('effective-effort').textContent = '正在读取执行过程';
-  runvizReset(true);
+  runvizReset(true, animateCompletion);
   showTask(task);
   poll(task.id);
 }

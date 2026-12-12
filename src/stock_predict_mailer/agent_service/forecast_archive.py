@@ -2,11 +2,10 @@
 import os
 import re
 import stat
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..core import Config
+from ..core import Config, atomic_create
 from ..delivery import process_lock
 from .contracts import ServiceError, decode, instant, keys, prediction, utcnow
 from .forecast_contracts import definition, forecast_id, observation, registration, score
@@ -112,18 +111,10 @@ class ForecastArchive:
         payload = canonical(value)
         if len(payload) > MAX_FILE:
             fail("FORECAST_LIMIT", "待保存记录超过 1 MiB")
-        fd, name = tempfile.mkstemp(prefix=".pending-", dir=path.parent)
         try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(payload)
-                stream.flush()
-                os.fsync(stream.fileno())
-            try:
-                os.link(name, path)
-            except OSError:
-                fail("FORECAST_PUBLISH", "无法安全发布不可覆盖的归档")
-        finally:
-            Path(name).unlink(missing_ok=True)
+            atomic_create(path, payload)
+        except OSError:
+            fail("FORECAST_PUBLISH", "无法安全发布不可覆盖的归档")
 
     def register(self, raw_prediction, raw_definition, *, now=None):
         self.read_bytes = 0

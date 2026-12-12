@@ -64,6 +64,7 @@ CONSOLE_ASSETS = {
     "/models.css": ("models.css", "text/css; charset=utf-8"),
     "/model-directory.js": ("modules/model-directory.js", "text/javascript; charset=utf-8"),
     "/experts.css": ("experts.css", "text/css; charset=utf-8"),
+    "/404.css": ("404.css", "text/css; charset=utf-8"),
     **{f"/theme-{name}.png": (f"theme-{name}.png", "image/png")
        for name in ("blue-gradient", "lavender-grid", "yellow-glow", "purple-grid", "candy-stripes", "mist-type",
                     "ocean-glow", "rose-glow", "lime-mint", "pastel-cloud", "blue-sky", "pool-drift")},
@@ -195,7 +196,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     return {"key": key, "owner": owner}, True
             return engine.memory.create_owner(), False
 
-        def body(self):
+        def json_body_size(self):
             try:
                 size = int(self.headers.get("Content-Length", "-1"))
             except ValueError:
@@ -203,10 +204,48 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
             maximum = 15 * 1024 * 1024 if urlsplit(self.path).path == "/api/knowledge/documents" else 1024 * 1024
             if not 0 <= size <= maximum or not self.headers.get("Content-Type", "").startswith("application/json"):
                 raise ServiceError("INVALID_INPUT", f"需要不超过 {maximum // (1024 * 1024)} MiB 的 JSON 请求体")
-            value = decode(self.rfile.read(size), max_bytes=maximum)
+            return size, maximum
+
+        def body(self):
+            size, maximum = self.json_body_size()
+            raw = self.rfile.read(size)
+            self.body_read = True
+            value = decode(raw, max_bytes=maximum)
             if not isinstance(value, dict):
                 raise ServiceError("INVALID_INPUT", "JSON 顶层须为对象")
             return value
+
+        def discard_rejected_body(self):
+            if (
+                self.body_read
+                or self.headers.get_all("Transfer-Encoding")
+                or len(self.headers.get_all("Content-Length", [])) != 1
+            ):
+                return
+            try:
+                size, _ = self.json_body_size()
+            except ServiceError:
+                return
+            if not size:
+                return
+
+            # Closing with unread data can reset the connection before the client receives the error.
+            timeout = self.connection.gettimeout()
+            deadline = time.monotonic() + 1
+            try:
+                while size:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    self.connection.settimeout(remaining)
+                    chunk = self.rfile.read1(min(size, 64 * 1024))
+                    if not chunk:
+                        break
+                    size -= len(chunk)
+            except OSError:
+                pass
+            finally:
+                self.connection.settimeout(timeout)
 
         def webhook(self, method, path, trigger):
             self.close_connection = True
@@ -262,22 +301,37 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                 raise ServiceError("INVALID_INPUT", "分析模式无效")
             return (mode or STANDARD) if write else mode
 
+        def is_page_navigation(self, path):
+            if path == "/404":
+                return True
+            if path.strip("/").partition("/")[0] in {"api", "a2a", ".well-known"}:
+                return False
+            if self.headers.get("Sec-Fetch-Dest") not in (None, "document"):
+                return False
+            return any(value.partition(";")[0].strip().lower() == "text/html"
+                       for value in self.headers.get("Accept", "").split(","))
+
         def handle_request(self, method):
+            self.body_read = False
+            guarded_console_mutation = False
             try:
                 path = urlsplit(self.path).path
                 for trigger in signed_triggers.values():
                     if path.startswith(trigger.path):
                         self.webhook(method, path, trigger)
                         return
-                if method == "GET" and path in CONSOLE_ASSETS:
+                asset = CONSOLE_ASSETS.get(path)
+                if method == "GET" and (asset or self.is_page_navigation(path)):
                     # Check Host/Origin even before minting a local session.
                     allowed = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
                     if self.headers.get("Host") not in allowed or self.headers.get("Origin") not in (None, *("http://" + a for a in allowed)):
                         raise ServiceError("FORBIDDEN", "仅允许本机同源访问")
-                    filename, content_type = CONSOLE_ASSETS[path]
-                    self.output((STATIC / filename).read_bytes(), content_type=content_type, cookie=path == "/")
+                    filename, content_type = asset or ("404.html", "text/html; charset=utf-8")
+                    self.output((STATIC / filename).read_bytes(), status=200 if asset else 404,
+                                content_type=content_type, cookie=path == "/")
                     return
                 self.guard(method != "GET", a2a=path.startswith("/a2a/") or path == "/.well-known/agent-card.json")
+                guarded_console_mutation = method != "GET" and path.startswith("/api/")
                 if method == "GET" and path == "/api/session":
                     self.output({"csrf_token": csrf, "browser_memory_access": True, "task_records_activity": True,
                                  "priority_model_calls": True,
@@ -994,7 +1048,10 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                 statuses = {"FORBIDDEN": 403, "PERMISSION_DENIED": 403, "NOT_FOUND": 404,
                             "TASK_CONFLICT": 409, "MEMORY_CONFLICT": 409,
                             "LABEL_SOURCE_CHANGED": 409, "LABEL_VERSION_PENDING": 409}
-                self.output(exc.as_dict(), statuses.get(exc.code, 400))
+                status = statuses.get(exc.code, 400)
+                if guarded_console_mutation and status in (403, 404):
+                    self.discard_rejected_body()
+                self.output(exc.as_dict(), status)
             except PluginError as exc:
                 self.output(exc.as_dict(), 404 if exc.code == "PLUGIN_NOT_FOUND" else 400)
             except Exception:

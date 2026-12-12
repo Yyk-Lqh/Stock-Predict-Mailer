@@ -16,7 +16,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet, InvalidToken
 
 from ..agent_service.contracts import ServiceError, decode, instant, utcnow
-from ..core import digest
+from ..core import atomic_create, digest
 from ..naming import env_key, version
 from . import backup_inventory as inv
 from .backup_quarantine import quarantine, validate_databases
@@ -81,21 +81,12 @@ def _output(output, source):
 
 
 def _publish_file(path, payload):
-    fd, temporary = tempfile.mkstemp(prefix=".backup-", suffix=".pending", dir=path.parent)
-    temporary = Path(temporary)
     try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        try:
-            os.link(temporary, path)
-        except FileExistsError:
-            inv.fail("BACKUP_EXISTS", "发布时输出已存在，不覆盖")
-        except OSError:
-            inv.fail("BACKUP_PUBLISH", "文件系统不能安全发布不可覆盖的备份")
-    finally:
-        temporary.unlink(missing_ok=True)
+        atomic_create(path, payload)
+    except FileExistsError:
+        inv.fail("BACKUP_EXISTS", "发布时输出已存在，不覆盖")
+    except OSError:
+        inv.fail("BACKUP_PUBLISH", "文件系统不能安全发布不可覆盖的备份")
 
 
 def create(cfg, config_path, output, expected_plan, *, crawler_workspace=None, port=8767, key_env=None):

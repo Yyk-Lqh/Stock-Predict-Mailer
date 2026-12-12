@@ -3,11 +3,14 @@ window.PonyOffice = (() => {
   const {Floor, roles} = PonyFloor, floor = new Floor(), childProgress = new PonyChildren.Tracker(), taskProgress = new PonyTaskProgress.Tracker();
   const NS = 'http://www.w3.org/2000/svg';
   let taskId = null, replay = true, seen = new Set(), active = true, connected = true, taskState = 'idle', selected = 'main';
+  let awaitingCompletion = false;
+  let greetingStart = null, greetAfter = 0;
   let lastFrame = 0, raf = 0, lastUI = 0, roleSignature = '', terminalFeedback = '';
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const desktop = matchMedia('(min-width: 761px)');
   let rendering = null, suspended = false;
   const sceneVisible = () => active && !suspended && !document.hidden && !document.body.classList.contains('desktop-focus-view') && !document.body.classList.contains('desktop-report-reading');
+  const greetingAvailable = () => connected && sceneVisible() && AnalysisMode.active() === 'standard' && !['submitted', 'working'].includes(taskState);
   const el = (name, attrs = {}, markup = '') => {
     const node = document.createElementNS(NS, name);
     for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
@@ -18,6 +21,13 @@ window.PonyOffice = (() => {
   const hallMode=PonyFloor.hall;let hall=null;
   if(hallMode){office.classList.add('securities-hall');document.body.classList.add('securities-hall-view');office.setAttribute('aria-label','小马证券分析大厅');}
   office.innerHTML = `<div class="office-heading"><div><span class="eyebrow">AGENT OFFICE</span><h2>小马办公室</h2></div><span id="office-live" class="hint">等待分析任务</span></div><div class="office-mobile-tabs"><button type="button" id="office-show-room" aria-pressed="true">办公室</button><button type="button" id="office-show-output" aria-pressed="false">进度与报告</button></div><div class="office-stage"></div><div class="office-legend" aria-label="角色选择"></div><p class="office-footnote">围巾区分职责 · 游戏为空闲活动 · 点击角色查看真实进度</p>`;
+  const greetingPanel = document.createElement('div');
+  greetingPanel.className = 'office-greeting';
+  greetingPanel.hidden = true;
+  greetingPanel.innerHTML = '<button id="office-greet" type="button" class="btn" aria-label="向分析助理打招呼">打招呼</button><p class="hint" role="status"></p>';
+  office.querySelector('.office-stage').before(greetingPanel);
+  const greetingStatus = greetingPanel.querySelector('[role="status"]');
+  greetingPanel.querySelector('button').onclick = () => greetAssistant({reveal: true});
   $('analysis-title').textContent = '分析工作台';
   $('analysis-title').closest('.page-head').after(office);
   $('workbench-intro').classList.add('office-welcome');
@@ -39,6 +49,27 @@ window.PonyOffice = (() => {
   svg.append(frontDoor);
   const desks = new Map(), chairs = new Map(), ponies = new Map(), avatars = new Map(), buttons = new Map(), rigs = new Map(), screens = new Map();
   let lastScreen = -1;
+  function greetAssistant({reveal = false} = {}) {
+    const now = performance.now() / 1000;
+    const assistant = floor.actors.find(actor => actor.id === 'assistant');
+    if (!greetingAvailable() || !PonyRig.greetingGesture(assistant, 0)) {
+      if (reveal) greetingStatus.textContent = '助理暂时忙，请稍后再试。';
+      return;
+    }
+    if (reveal) {
+      ponies.get(assistant.id).scrollIntoView({block:'nearest', inline:'center', behavior:'instant'});
+      if (greetingStatus.textContent !== '助理向你问好。') greetingStatus.textContent = '助理向你问好。';
+    }
+    if (reduced.matches || now < greetAfter) return;
+    greetingStart = now;
+    greetAfter = now + 3;
+  }
+  function assistantGreeting(actor, now) {
+    if (actor.id !== 'assistant' || greetingStart === null) return null;
+    const gesture = greetingAvailable() ? PonyRig.greetingGesture(actor, now - greetingStart, reduced.matches) : null;
+    if (!gesture) greetingStart = null;
+    return gesture;
+  }
   function choose(id) {
     selected = id;
     if(id==='mail'&&hallMode&&window.MailRecipients){window.MailRecipients.open();return;}
@@ -87,10 +118,15 @@ window.PonyOffice = (() => {
     chairs.set(role.id,chair);world.append(chair);
     if (!role.station) desk.setAttribute('display', 'none');
     if (!role.station) chair.setAttribute('display','none');
-    const pony = el('g', {role: 'button', tabindex: '0', 'aria-label': `${role.name}小马，查看工作状态`, 'data-pony': role.id});
+    const label = role.id === 'assistant' ? '分析助理小马，打开分析资料' : `${role.name}小马，查看工作状态`;
+    const pony = el('g', {role: 'button', tabindex: '0', 'aria-label': label, 'data-pony': role.id});
     pony.innerHTML = PonyRig.markup(role, roles.indexOf(role));
     pony.addEventListener('click', () => choose(role.id));
     pony.addEventListener('keydown', event => { if (['Enter', ' '].includes(event.key)) { event.preventDefault(); choose(role.id); } });
+    if (role.id === 'assistant') {
+      pony.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') greetAssistant(); });
+      pony.addEventListener('focus', () => { if (pony.matches(':focus-visible')) greetAssistant(); });
+    }
     const avatar=el('g',{'data-pony-portal':role.id});avatar.append(pony);
     ponies.set(role.id, pony);avatars.set(role.id,avatar);world.append(avatar);
     rigs.set(role.id,PonyRig.bind(pony));
@@ -142,8 +178,11 @@ window.PonyOffice = (() => {
       row.append(name, state, note); row.onclick = () => { if (actor.id === 'assistant') window.AnalysisInput?.open('input'); selected = actor.id; renderUI(); }; host.append(row);
     }
   }
-  function reset(id = null, restoring = true) {
+  function reset(id = null, restoring = true, animateCompletion = false) {
     taskId = id; replay = restoring; seen = new Set(); taskState = id ? 'submitted' : 'idle'; connected = true; floor.reset();
+    awaitingCompletion = animateCompletion;
+    greetingStart = null;
+    greetingStatus.textContent = '';
     for (const actor of floor.actors) actor.activity = PonyScreen.activityFor(actor);
     childProgress.reset(); taskProgress.reset();
     terminalFeedback='';hall?.reset();
@@ -193,6 +232,11 @@ window.PonyOffice = (() => {
     if (['completed', 'failed', 'canceled'].includes(taskState) && terminalFeedback!==task.id+taskState) {
       floor.finish(taskState);
       floor.set('main',taskState,taskState==='completed'?'分析任务已完成':taskState==='failed'?'分析任务失败':'分析任务已取消');
+      if (awaitingCompletion && taskState === 'completed' && !reduced.matches && sceneVisible()) {
+        const main = floor.actors.find(actor => actor.id === 'main');
+        if (main.present && main.pose === 'seated') main.completionAt = floor.time;
+      }
+      awaitingCompletion = false;
       terminalFeedback=task.id+taskState;
     }
     if (replay) for (const actor of floor.actors) if (!actor.resident && actor.state !== 'running') { actor.present = false; actor.pose = 'absent'; }
@@ -205,6 +249,7 @@ window.PonyOffice = (() => {
     const refreshScreen = force || floor.time - lastScreen > .16 || lastScreen > floor.time;
     if (refreshScreen) lastScreen = floor.time;
     const nodes = [],screenNow=new Date();
+    const now = performance.now() / 1000;
     const market = refreshScreen ? {snapshot:screenFeed.market, status:screenFeed.status(), palette:office.dataset.marketPalette} : null;
     for (const actor of floor.actors) {
       if (actor.state === 'running' && actor.startedAt && Number.isFinite(Date.parse(actor.startedAt))) actor.elapsed = Math.max(0,(Date.now()-Date.parse(actor.startedAt))/1000);
@@ -242,7 +287,7 @@ window.PonyOffice = (() => {
       rig.rig.setAttribute('transform',`scale(${scaleX} 1)`);
       rig.ground.setAttribute('transform',`translate(${-lean/PonyRig.scale} 0)`);
       const mode=PonyScreen.state(actor,floor.time,connected);
-      const pose=PonyRig.render(rig,actor,floor.time,sit,origin,scaleX,mode,reduced.matches);
+      const pose=PonyRig.render(rig,actor,floor.time,sit,origin,scaleX,mode,reduced.matches,assistantGreeting(actor,now));
       actor.sleeping=pose.face.sleep>.5;
       if(actor.sleeping) {
         screen.node.setAttribute('visibility','hidden');screen.node.dataset.mode='sleep';
@@ -251,6 +296,7 @@ window.PonyOffice = (() => {
       screen.monitor.style.fill=actor.sleeping?'#080808':'';
       const joints=pose.joints;
       pony.dataset.operation=actor.pose==='seated'?joints.operation.label:actor.pose;
+      pony.dataset.gesture=pose.gesture||'';
       if(action) {pony.dataset.doorPhase=action.phase;pony.dataset.doorSide=action.side;}
       else {delete pony.dataset.doorPhase;delete pony.dataset.doorSide;}
       pony.dataset.mood=actor.sleeping?'打瞌睡':working?'专注工作':actor.pose==='seated'?'放松':'观察环境';
@@ -307,19 +353,21 @@ window.PonyOffice = (() => {
   let layoutFrame=0;
   office.querySelector('.office-stage').addEventListener('scroll',()=>{if(!layoutFrame)layoutFrame=requestAnimationFrame(()=>{layoutFrame=0;layout();});},{passive:true});
   function visibility() {
+    greetingPanel.hidden = desktop.matches || !sceneVisible() || AnalysisMode.active() !== 'standard' || !$('report-inspector').hidden;
     if (!desktop.matches) return;
     const visible=sceneVisible();if(rendering===visible)return;rendering=visible;lastFrame=0;
     if(!visible){if(raf)cancelAnimationFrame(raf);raf=0;return;}
     queueMicrotask(layout);draw(true);hall?.tick(performance.now(),true);
     if(!raf)raf=requestAnimationFrame(frame);
   }
-  if(desktop.matches)new MutationObserver(visibility).observe(document.body,{attributes:true,attributeFilter:['class','data-view']});
-  function view(name) { active = name === 'analysis'; if(desktop.matches){visibility();return;} if(active){queueMicrotask(layout);lastFrame=0;draw(true);} if (active && !raf) raf = requestAnimationFrame(frame); }
-  document.addEventListener('visibilitychange', () => { if(desktop.matches)visibility(); if (!document.hidden && active) { lastFrame = 0; draw(true);if (taskId) poll(taskId); if ((!desktop.matches||sceneVisible())&&!raf) raf = requestAnimationFrame(frame); } });
+  new MutationObserver(visibility).observe(document.body,{attributes:true,attributeFilter:['class','data-view']});
+  desktop.addEventListener('change',visibility);
+  function view(name) { active = name === 'analysis'; visibility(); if(desktop.matches)return; if(active){queueMicrotask(layout);lastFrame=0;draw(true);} if (active && !raf) raf = requestAnimationFrame(frame); }
+  document.addEventListener('visibilitychange', () => { visibility(); if (!document.hidden && active) { lastFrame = 0; draw(true);if (taskId) poll(taskId); if ((!desktop.matches||sceneVisible())&&!raf) raf = requestAnimationFrame(frame); } });
   $('office-show-output').onclick = () => window.Workbench.inspector(true);
   $('office-show-room').onclick = () => window.Workbench.inspector(false);
   window.addEventListener('pagehide', () => { if (raf) cancelAnimationFrame(raf); raf = 0;rendering=false;suspended=true; });
-  window.addEventListener('pageshow', () => { suspended=false;if(desktop.matches){visibility();return;} lastFrame = 0;if(active)draw(true); if (active && !raf) raf = requestAnimationFrame(frame); });
+  window.addEventListener('pageshow', () => { suspended=false;visibility();if(desktop.matches)return; lastFrame = 0;if(active)draw(true); if (active && !raf) raf = requestAnimationFrame(frame); });
   window.addEventListener('focus',()=>{if(active&&!document.hidden)draw(true);});
   reset(); view(document.body.dataset.view || 'analysis');
   return {reset, sync, view, layout, hall, disconnected: () => { connected = false;hall?.disconnected(); renderUI(); draw(true); }, snapshot: () => ({taskId, taskState, door: floor.door, actors: floor.actors.map(a => ({id: a.id, present: a.present, pose: a.pose, state: a.state, x: a.x, y: a.y, screen: PonyScreen.state(a, floor.time, connected), taskId: a.taskId, childId:a.childId, activity:a.activity}))})};

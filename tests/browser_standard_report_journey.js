@@ -162,26 +162,29 @@
       checks.push('任务记录可打开同一个历史来源版本');
     }
     click(button(details, '查看报告与证据'), '查看历史报告');
-    const dialog = await wait(() => document.querySelector('dialog.workflow-chat-dialog[aria-label="分析报告"][open]'), '历史报告弹窗');
-    await wait(() => dialog.querySelector('iframe.wfchat-report')?.srcdoc.includes(subject), '历史报告预览');
-    click(button(dialog, '下载原报告'), '下载历史原报告');
+    const historicalDownload = await wait(() => Workbench.result()?.id === taskId &&
+      visible($('analysis-pane-report')) && $('report').querySelector('.report-head h2')?.textContent.includes(subject) &&
+      button($('inspector-actions'), '下载 HTML 报告'), '历史报告阅读面板');
+    click(historicalDownload, '下载历史原报告');
     const second = await wait(() => downloads[1], '历史入口生成下载链接');
     assert(second.name === first.name && second.blob.type.startsWith('text/html') && await second.blob.text() === html,
       '历史入口的下载和工作台的原报告不同');
     assert(responses.length === 2 && responses.every(receipt => receipt.path === reportPath && receipt.status === 200 &&
       receipt.type?.startsWith('text/html')), '报告下载或预览请求未正确关联同一任务');
-    click(button(dialog, '关闭'), '关闭历史报告');
-
-    click(button(details, '打开分析会话'), '从任务记录打开分析会话');
     const back = await wait(() => {
       const control = document.querySelector('.desktop-report-back');
       return Workbench.result()?.id === taskId && visible($('analysis-pane-report')) && visible(control) && control;
-    }, '分析会话中的同一历史报告');
+    }, '历史报告返回入口');
     click(back, '返回任务记录');
     await wait(() => document.body.dataset.view === 'records' && visible(findRow()) && document.activeElement === findRow(), '返回同一任务记录并恢复焦点');
     assert($('record-query').value === taskId && completed.classList.contains('active'), '返回任务记录时丢失筛选');
     assert(document.documentElement.scrollWidth <= innerWidth, '任务页产生横向溢出');
     checks.push('历史预览和原始下载指向同一任务，返回后恢复筛选和焦点');
+    click(findRow(), '再次打开任务详情');
+    click(await wait(() => button(details, '打开分析会话'), '分析会话入口'), '从任务记录打开分析会话');
+    await wait(() => Workbench.result()?.id === taskId && visible($('analysis-pane-report')) &&
+      $('conversation-id').value === conversation, '恢复同一分析会话');
+    checks.push('从任务记录恢复原分析会话及报告');
     document.body.dataset.standardReportJourney = JSON.stringify({checks, taskId, conversation, viewport: innerWidth,
       download: {filename: first.name, bytes: bytes.byteLength, mime: first.blob.type, sha256}});
   } catch (error) {

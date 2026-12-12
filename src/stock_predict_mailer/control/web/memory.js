@@ -5173,11 +5173,19 @@ globalThis.PonyRig = (() => {
     const weight = smooth(age / .55) * smooth((2.8 - age) / .65);
     return {name, age, weight};
   }
+  function completionGesture(actor, time, reduced=false) {
+    const age = time - actor.completionAt;
+    if (reduced || actor.doorAction || actor.state !== 'completed' || actor.pose !== 'seated' || !(age > 0 && age < 1.7)) return null;
+    const beat = .8 - .2 * Math.cos(age * Math.PI * 3);
+    const weight = smooth(age / .24) * smooth((1.7 - age) / .33) * beat;
+    return {name:'confirm', age, weight};
+  }
   function gestureHoof(target, side, gesture) {
     if (!gesture) return target;
     const {name, age, weight} = gesture;
     if (name === 'stretch') return point(target, {x:side === 'left' ? -56 : 56, y:-85}, weight);
     if (name === 'think' && side === 'right') return point(target, {x:25, y:-85}, weight);
+    if (name === 'confirm' && side === 'right') return point(target, {x:52, y:-92}, weight);
     if (name === 'wave' && side === 'left') {
       const swing = Math.sin(age * Math.PI * 3.2);
       const lifted = point(target, {x:-45 + swing * 6, y:-70 + swing * 5}, weight);
@@ -5368,7 +5376,7 @@ globalThis.PonyRig = (() => {
   function render(rig,actor,time,sit,origin,scaleX,mode,reduced=false) {
     const moving=actor.pose==='walking'&&!reduced,action=actor.doorAction;
     const face=expression(actor,time,mode,reduced),sample=moving?sampleWalk(actor.phase):PonyReference.still;
-    const gesture=idleGesture(actor,time,reduced || face.sleep>.01);
+    const gesture=completionGesture(actor,time,reduced) || idleGesture(actor,time,reduced || face.sleep>.01);
     paintPose(rig,sample);
     attr(rig['reference-body'],'display',moving?'inline':'none');
     attr(rig['rest-body'],'display',moving?'none':'inline');
@@ -5426,7 +5434,7 @@ globalThis.PonyRig = (() => {
     if(rig.armsLayer.nextSibling!==anchor) rig.rig.insertBefore(rig.armsLayer,anchor);
     return {face,joints,moving,gesture:gesture?.name,sourceFrame:moving?sample.frame:null};
   }
-  return {scale,desk,solve,arms,operation,path,smooth,expression,legs,doorArm,markup,idleGesture,
+  return {scale,desk,solve,arms,operation,path,smooth,expression,legs,doorArm,markup,idleGesture,completionGesture,
     contour,compound,sampleWalk,seated,solidArm,bind,paintPose,paintReference,render};
 })();
 
@@ -6078,6 +6086,7 @@ window.PonyOffice = (() => {
   const {Floor, roles} = PonyFloor, floor = new Floor(), childProgress = new PonyChildren.Tracker(), taskProgress = new PonyTaskProgress.Tracker();
   const NS = 'http://www.w3.org/2000/svg';
   let taskId = null, replay = true, seen = new Set(), active = true, connected = true, taskState = 'idle', selected = 'main';
+  let awaitingCompletion = false;
   let lastFrame = 0, raf = 0, lastUI = 0, roleSignature = '', terminalFeedback = '';
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const desktop = matchMedia('(min-width: 761px)');
@@ -6217,8 +6226,9 @@ window.PonyOffice = (() => {
       row.append(name, state, note); row.onclick = () => { if (actor.id === 'assistant') window.AnalysisInput?.open('input'); selected = actor.id; renderUI(); }; host.append(row);
     }
   }
-  function reset(id = null, restoring = true) {
+  function reset(id = null, restoring = true, animateCompletion = false) {
     taskId = id; replay = restoring; seen = new Set(); taskState = id ? 'submitted' : 'idle'; connected = true; floor.reset();
+    awaitingCompletion = animateCompletion;
     for (const actor of floor.actors) actor.activity = PonyScreen.activityFor(actor);
     childProgress.reset(); taskProgress.reset();
     terminalFeedback='';hall?.reset();
@@ -6268,6 +6278,11 @@ window.PonyOffice = (() => {
     if (['completed', 'failed', 'canceled'].includes(taskState) && terminalFeedback!==task.id+taskState) {
       floor.finish(taskState);
       floor.set('main',taskState,taskState==='completed'?'分析任务已完成':taskState==='failed'?'分析任务失败':'分析任务已取消');
+      if (awaitingCompletion && taskState === 'completed' && !reduced.matches && sceneVisible()) {
+        const main = floor.actors.find(actor => actor.id === 'main');
+        if (main.present && main.pose === 'seated') main.completionAt = floor.time;
+      }
+      awaitingCompletion = false;
       terminalFeedback=task.id+taskState;
     }
     if (replay) for (const actor of floor.actors) if (!actor.resident && actor.state !== 'running') { actor.present = false; actor.pose = 'absent'; }

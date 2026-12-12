@@ -80,4 +80,21 @@ for(const [actor,time,name,left,right] of [
 }
 assert.notEqual(rig.idleGesture(sitting,2)?.name,rig.idleGesture({...sitting,seed:1},2)?.name,'roles do not gesture in sync');
 
+const finished={...sitting,state:'completed',completionAt:4};
+const receipt=rig.completionGesture(finished,4.36);
+const confirmation=sample(finished,4.36,receipt), neutral=sample(finished,4.36,null);
+assert.equal(receipt.name,'confirm');
+assert.deepEqual(confirmation.left.hoof,neutral.left.hoof,'confirmation keeps the left hoof on the keyboard');
+assert.ok(confirmation.right.hoof.y<neutral.right.hoof.y-8,'confirmation raises the right hoof');
+for(let i=0;i<103;i++) {
+  const time=4+i/60;
+  assert.ok(sample(finished,time,rig.completionGesture(finished,time)).right.reachable,'confirmation stays within reach');
+}
+for(const state of ['failed','canceled','running','idle']) {
+  assert.equal(rig.completionGesture({...finished,state},4.36),null);
+}
+assert.equal(rig.completionGesture({...finished,completionAt:undefined},4.36),null,'history has no completion marker');
+assert.equal(rig.completionGesture(finished,4.36,true),null,'reduced motion skips confirmation');
+assert.equal(rig.completionGesture(finished,5.8),null,'confirmation does not repeat');
+
 console.log(`Foreleg geometry passed: 55,440 samples; ${contacts} mouse contacts, fixed lengths, alternating typing and continuous device transitions.`);
